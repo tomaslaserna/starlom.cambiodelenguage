@@ -885,6 +885,46 @@ async function replaceOrderDetailLines(
   await insertOrderDetailLines(client, companyId, orderId, detail);
 }
 
+const availableOrderStock = "GREATEST(COALESCE(stock.stock_real, 0) - COALESCE(reserved.reserved, 0), 0)";
+function orderStockJoins() {
+  return `
+      LEFT JOIN LATERAL (
+        SELECT COALESCE(SUM(
+          CASE
+            WHEN sm.movement_type IN ('entrada_compra', 'ajuste_positivo') THEN sm.quantity
+            ELSE -sm.quantity
+          END
+        ), 0) AS stock_real
+        FROM stock_movements sm
+        WHERE sm.empresa_id = p.empresa_id AND sm.product_id = p.id
+      ) stock ON true
+      LEFT JOIN LATERAL (
+        SELECT COALESCE(SUM(si.quantity), 0) AS reserved
+        FROM sale_items si
+        JOIN sales s ON s.id = si.sale_id AND s.empresa_id = si.empresa_id
+        WHERE si.empresa_id = p.empresa_id
+          AND si.product_id = p.id
+          AND ${saleReservesStockSql("s")}
+          AND ($2::uuid IS NULL OR s.id <> $2::uuid)
+      ) reserved ON true`;
+}
+
+export type OfferProductOption = Pick<OrderFormProduct, "id" | "code" | "name" | "available">;
+
+export async function listOfferProductOptions(companyId: number): Promise<OfferProductOption[]> {
+  const result = await queryWithCompanyContext<Omit<OfferProductOption, "available"> & { available: string }>(
+    companyId,
+    `SELECT p.id::text, COALESCE(p.sku, p.category_code, '') AS code, p.name,
+            ${availableOrderStock}::text AS available
+     FROM products p
+     ${orderStockJoins()}
+     WHERE p.empresa_id = $1 AND p.active = true
+     ORDER BY p.name ASC, p.id ASC`,
+    [companyId, null],
+  );
+  return result.rows.map((row) => ({ ...row, available: Number(row.available) }));
+}
+
 export async function getOrderFormData(
   companyId: number,
   options: { excludeReservedSaleId?: string } = {},
@@ -933,7 +973,7 @@ export async function getOrderFormData(
              p.name,
              p.presentation_units,
              COALESCE(p.cost, 0)::text AS cost,
-             GREATEST(COALESCE(stock.stock_real, 0) - COALESCE(reserved.reserved, 0), 0)::text AS available,
+             ${availableOrderStock}::text AS available,
              COALESCE(price_map.list_prices, '{}'::jsonb) AS list_prices,
              0::text AS fallback_price
       FROM products p
@@ -953,25 +993,7 @@ export async function getOrderFormData(
         WHERE lp.empresa_id = p.empresa_id AND lp.activa = 1
           AND (lp.blocked_until IS NULL OR lp.blocked_until < CURRENT_DATE)
       ) price_map ON true
-      LEFT JOIN LATERAL (
-        SELECT COALESCE(SUM(
-          CASE
-            WHEN sm.movement_type IN ('entrada_compra', 'ajuste_positivo') THEN sm.quantity
-            ELSE -sm.quantity
-          END
-        ), 0) AS stock_real
-        FROM stock_movements sm
-        WHERE sm.empresa_id = p.empresa_id AND sm.product_id = p.id
-      ) stock ON true
-      LEFT JOIN LATERAL (
-        SELECT COALESCE(SUM(si.quantity), 0) AS reserved
-        FROM sale_items si
-        JOIN sales s ON s.id = si.sale_id AND s.empresa_id = si.empresa_id
-        WHERE si.empresa_id = p.empresa_id
-          AND si.product_id = p.id
-          AND ${saleReservesStockSql("s")}
-          AND ($2::uuid IS NULL OR s.id <> $2::uuid)
-      ) reserved ON true
+      ${orderStockJoins()}
       WHERE p.empresa_id = $1 AND p.active = true
       ORDER BY p.name ASC, p.id ASC
     `,

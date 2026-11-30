@@ -64,13 +64,6 @@ function numeric(value: string | null | undefined) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function priorityFor(currentStock: number, coverDays: number | null, suggestedQuantity: number): ReplenishmentPriority | null {
-  if (suggestedQuantity <= 0) return null;
-  if (currentStock <= 0) return "critico";
-  if (coverDays !== null && coverDays <= 7) return "alto";
-  return "medio";
-}
-
 function trendFor(sold30: number, soldPrevious30: number, sold90: number, currentStock: number): ProductTrend {
   if (sold90 <= 0 && currentStock > 0) return "estancado";
   if (sold30 <= 0 && soldPrevious30 <= 0) return "sin_datos";
@@ -103,6 +96,7 @@ function mapItem(row: {
   forecast_daily: string;
   cover_days: string | null;
   suggested_quantity: string;
+  priority: ReplenishmentPriority | null;
   last_sale_date: string | null;
   days_since_last_sale: string | null;
 }): ReplenishmentItem {
@@ -143,7 +137,7 @@ function mapItem(row: {
     coverDays,
     suggestedQuantity,
     suggestedCost: suggestedQuantity * unitCost,
-    priority: priorityFor(currentStock, coverDays, suggestedQuantity),
+    priority: row.priority,
     trend: trendFor(sold30, soldPrevious30, sold90, currentStock),
     trendPercent,
     lastSaleDate: row.last_sale_date,
@@ -152,10 +146,7 @@ function mapItem(row: {
   };
 }
 
-export async function getReplenishmentSuggestions(companyId: number): Promise<ReplenishmentSuggestions> {
-  const result = await queryWithCompanyContext<Parameters<typeof mapItem>[0]>(
-    companyId,
-    `
+const replenishmentScoresSql = `
       WITH stock AS (
         SELECT
           p.id AS product_id,
@@ -251,7 +242,42 @@ export async function getReplenishmentSuggestions(companyId: number): Promise<Re
             ) * presentation_units
           ) AS suggested_quantity
         FROM base
+      ),
+      coverage AS (
+        SELECT scored.*,
+               ROUND(forecast_daily, 4) AS rounded_forecast_daily,
+               CASE WHEN forecast_daily > 0 THEN ROUND(effective_stock / forecast_daily, 1) END AS cover_days
+        FROM scored
+      ),
+      classified AS (
+        SELECT coverage.*,
+               CASE WHEN suggested_quantity <= 0 THEN NULL
+                    WHEN current_stock <= 0 THEN 'critico'
+                    WHEN cover_days <= 7 THEN 'alto'
+                    ELSE 'medio' END AS priority
+        FROM coverage
       )
+    `;
+
+export async function getReplenishmentAlertCounts(companyId: number) {
+  const result = await queryWithCompanyContext<{ urgent: number; critical: number }>(
+    companyId,
+    `${replenishmentScoresSql}
+      SELECT COUNT(*) FILTER (WHERE priority IN ('critico', 'alto'))::int AS urgent,
+             COUNT(*) FILTER (WHERE priority = 'critico')::int AS critical
+      FROM classified
+      WHERE rounded_forecast_daily > 0
+    `,
+    [companyId],
+    { cache: false },
+  );
+  return result.rows[0];
+}
+
+export async function getReplenishmentSuggestions(companyId: number): Promise<ReplenishmentSuggestions> {
+  const result = await queryWithCompanyContext<Parameters<typeof mapItem>[0]>(
+    companyId,
+    `${replenishmentScoresSql}
       SELECT
         id::text AS product_id,
         supplier_id::text,
@@ -271,12 +297,13 @@ export async function getReplenishmentSuggestions(companyId: number): Promise<Re
         sold_30::text,
         sold_previous_30::text,
         sold_90::text,
-        ROUND(forecast_daily, 4)::text AS forecast_daily,
-        CASE WHEN forecast_daily > 0 THEN ROUND(effective_stock / forecast_daily, 1)::text ELSE NULL END AS cover_days,
+        rounded_forecast_daily::text AS forecast_daily,
+        cover_days::text,
         suggested_quantity::text,
+        priority,
         last_sale_date::text,
         CASE WHEN last_sale_date IS NOT NULL THEN (CURRENT_DATE - last_sale_date)::text ELSE NULL END AS days_since_last_sale
-      FROM scored
+      FROM classified
       ORDER BY suggested_quantity DESC, sold_30 DESC, name ASC
     `,
     [companyId],

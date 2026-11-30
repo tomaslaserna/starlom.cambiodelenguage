@@ -3,7 +3,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { normalizeRole, type AuthSession } from "@/lib/auth";
 import { LogoutButton } from "@/components/logout-button";
-import { NotificationBell } from "@/components/notification-bell";
+import { NotificationBell, NotificationBellProvider } from "@/components/notification-bell";
 import { PresenceIndicator, PresenceProvider } from "@/components/presence-indicator";
 import { SessionKeepAlive } from "@/components/session-keep-alive";
 import { ShellNavigation } from "@/components/shell-navigation";
@@ -121,6 +121,7 @@ export async function ModulePage({
     ).catch(() => emptyOperationalNotificationSnapshot()),
   ]);
   indicators = resolvedIndicators;
+  const employeeKey = `${session.companyId}:${session.userId}`;
 
   return (
     <PresenceProvider>
@@ -145,6 +146,7 @@ export async function ModulePage({
       </aside>
 
       <main className={cn("min-h-screen min-w-0 overflow-visible lg:h-screen", lockDesktopScroll ? "lg:overflow-hidden" : "lg:overflow-y-auto lg:overscroll-contain")}>
+        <NotificationBellProvider key={employeeKey} employeeKey={employeeKey} initialSnapshot={notifications}>
         <header className="sticky top-0 z-30 border-b border-[#d9e2ef] bg-white/95 shadow-[0_8px_24px_rgba(15,23,42,0.045)] lg:backdrop-blur">
           <div className="hidden min-h-[4.25rem] items-center justify-between gap-4 px-7 lg:flex">
             <div className="min-w-0">
@@ -153,7 +155,7 @@ export async function ModulePage({
             </div>
             <div className="flex shrink-0 items-center gap-2">
               <PresenceIndicator />
-              <NotificationBell initialSnapshot={notifications} employeeKey={`${session.companyId}:${session.userId}`} />
+              <NotificationBell />
               <div className="erp-text-caption flex h-10 max-w-[360px] items-center truncate rounded-[9px] border border-[#d9e2ef] bg-[#f8fafc] px-3 shadow-[var(--shadow-xs)]">
                 <span className="font-bold">{session.displayName}</span>
                 <span className="font-medium text-[#64748b]"> - {session.role} - {session.companyName}</span>
@@ -184,13 +186,14 @@ export async function ModulePage({
               <BrandBlock title={title} />
               <div className="ml-auto">
                 <div className="flex items-center gap-2">
-                  <NotificationBell compact initialSnapshot={notifications} employeeKey={`${session.companyId}:${session.userId}`} />
+                  <NotificationBell compact />
                   <PresenceIndicator compact />
                 </div>
               </div>
             </div>
           </div>
         </header>
+        </NotificationBellProvider>
 
         <section className="erp-shell-content mx-auto min-w-0 max-w-[1480px] px-4 pb-24 pt-5 sm:px-6 lg:px-7 lg:pb-28 lg:pt-6">
           {children}

@@ -1,21 +1,54 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { AppIcon, cn } from "@/components/ui";
+import { useVisibilityAwarePolling } from "@/components/use-visibility-aware-polling";
 import {
   type OperationalNotification,
   type OperationalNotificationSnapshot,
 } from "@/lib/operational-notifications";
 
-type NotificationBellProps = {
-  initialSnapshot: OperationalNotificationSnapshot;
+type NotificationBellState = {
+  snapshot: OperationalNotificationSnapshot;
   employeeKey: string;
-  compact?: boolean;
 };
 
+const NotificationBellContext = createContext<NotificationBellState | null>(null);
 const POLL_INTERVAL_MS = 60_000;
 const REMINDER_INTERVAL_MS = 60_000;
+
+export function NotificationBellProvider({ initialSnapshot, employeeKey, children }: {
+  initialSnapshot: OperationalNotificationSnapshot;
+  employeeKey: string;
+  children: ReactNode;
+}) {
+  const [refresh, setRefresh] = useState<{
+    initial: OperationalNotificationSnapshot;
+    result: OperationalNotificationSnapshot;
+  } | null>(null);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+
+  useVisibilityAwarePolling(async () => {
+    const controller = new AbortController();
+    request.current = controller;
+    try {
+      const response = await fetch("/api/notifications", { cache: "no-store", signal: controller.signal });
+      if (!response.ok) return;
+      const payload = await response.json() as { ok: boolean; data?: OperationalNotificationSnapshot };
+      if (!controller.signal.aborted && payload.ok && payload.data) {
+        setRefresh({ initial: initialSnapshot, result: payload.data });
+      }
+    } catch {
+      // Keep the current snapshot when the connection is unavailable.
+    }
+  }, { intervalMs: POLL_INTERVAL_MS, runImmediately: false, refreshOnFocus: true });
+
+  // A server refresh may arrive while a poll for the previous page is in flight.
+  const snapshot = refresh?.initial === initialSnapshot ? refresh.result : initialSnapshot;
+  return <NotificationBellContext.Provider value={{ snapshot, employeeKey }}>{children}</NotificationBellContext.Provider>;
+}
 
 function notificationTone(priority: OperationalNotification["priority"]) {
   if (priority === "urgent") return "border-l-[#dc2626] bg-[#fff7f7]";
@@ -59,8 +92,10 @@ function playChime(context: AudioContext, kind: keyof typeof chimes) {
   }
 }
 
-export function NotificationBell({ initialSnapshot, employeeKey, compact = false }: NotificationBellProps) {
-  const [snapshot, setSnapshot] = useState(initialSnapshot);
+export function NotificationBell({ compact = false }: { compact?: boolean }) {
+  const state = useContext(NotificationBellContext);
+  if (!state) throw new Error("NotificationBell requires NotificationBellProvider");
+  const { snapshot, employeeKey } = state;
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const [muted, setMuted] = useState(false);
   const storageKey = "starlim:bell:" + employeeKey;
@@ -137,29 +172,7 @@ export function NotificationBell({ initialSnapshot, employeeKey, compact = false
       window.removeEventListener("focus", notify);
       panel.removeEventListener("toggle", notify);
     };
-  }, [snapshot, initialSnapshot, employeeKey, storageKey, muted]);
-
-  useEffect(() => {
-    let active = true;
-    async function refresh() {
-      if (document.visibilityState !== "visible") return;
-      try {
-        const response = await fetch("/api/notifications", { cache: "no-store" });
-        if (!response.ok) return;
-        const payload = await response.json() as { ok: boolean; data?: OperationalNotificationSnapshot };
-        if (active && payload.ok && payload.data) setSnapshot(payload.data);
-      } catch {
-        // El encabezado sigue operativo con el ultimo estado conocido.
-      }
-    }
-    const interval = window.setInterval(refresh, POLL_INTERVAL_MS);
-    window.addEventListener("focus", refresh);
-    return () => {
-      active = false;
-      window.clearInterval(interval);
-      window.removeEventListener("focus", refresh);
-    };
-  }, []);
+  }, [snapshot, employeeKey, storageKey, muted]);
 
   const badge = snapshot.pendingCount > 99 ? "99+" : String(snapshot.pendingCount);
   return (

@@ -117,3 +117,53 @@ test("vendedor principal ve toda la cartera y no queda limitado por seller_name"
   await crm.assertVendorOwnsClient(session, "33333333-3333-3333-3333-333333333333");
   assert.equal(dbCalls.filter((call) => /FROM clients c/i.test(call.sql)).length, 0);
 });
+
+test("seguimiento trae una fila por cliente y conserva las fechas entregadas de su empresa", async () => {
+  const { PGlite } = await import("@electric-sql/pglite");
+  const db = new PGlite();
+  try {
+    await db.exec(`
+      CREATE TABLE clients (empresa_id int, id int, display_name text, phone text, seller_name text);
+      CREATE TABLE sales (empresa_id int, client_id int, sale_date date, order_status text, status text);
+      INSERT INTO clients VALUES (1, 1, 'Ana', '123', 'Sur'), (1, 2, 'Bruno', NULL, NULL),
+                                (1, 3, 'Caro', NULL, 'Sur'), (2, 1, 'Otra cartera', NULL, 'Norte');
+      INSERT INTO sales VALUES (1, 1, '2020-01-08', 'entregado', NULL),
+                               (1, 1, '2020-01-01', 'entregado', NULL),
+                               (1, 1, '2020-01-08', NULL, 'entregado'),
+                               (1, 1, '2020-01-15', 'cancelado', 'entregado'),
+                               (1, 2, NULL, 'entregado', NULL),
+                               (1, 3, '2020-01-08', NULL, 'entregado'),
+                               (2, 1, '2020-01-22', 'entregado', NULL);
+    `);
+    const timezone = loadTypeScriptModule("../src/lib/timezone.ts");
+    const { getCustomerFollowUp } = loadTypeScriptModule("../src/lib/customer-follow-up.ts", {
+      "@/lib/db": {
+        queryWithCompanyContext: async (companyId, sql, params) => {
+          assert.equal(companyId, 1);
+          const result = await db.query(sql, params);
+          assert.equal(result.rows.length, 3);
+          return result;
+        },
+      },
+      "@/lib/customer-rhythm": loadTypeScriptModule("../src/lib/customer-rhythm.ts"),
+      "@/lib/order-status": loadTypeScriptModule("../src/lib/order-status.ts"),
+      "@/lib/timezone": timezone,
+    });
+    const { groups, sellers, counts } = await getCustomerFollowUp(1);
+    assert.deepEqual(sellers, ["Sur"]);
+    assert.deepEqual(counts, { al_dia: 0, contactar: 0, riesgo: 0, perdido: 1, sin_historial: 2 });
+    const [customer] = groups.perdido;
+    assert.equal(customer.customerName, "Ana");
+    assert.equal(customer.phone, "123");
+    assert.equal(customer.purchases, 2);
+    assert.equal(customer.averageDays, 7);
+    assert.equal(customer.lastPurchase, timezone.localDateIso(new Date("2020-01-08")));
+    assert.deepEqual(groups.sin_historial.map(({ customerId, purchases, lastPurchase }) =>
+      [customerId, purchases, lastPurchase]), [
+      ["2", 0, null],
+      ["3", 1, timezone.localDateIso(new Date("2020-01-08"))],
+    ]);
+  } finally {
+    await db.close();
+  }
+});

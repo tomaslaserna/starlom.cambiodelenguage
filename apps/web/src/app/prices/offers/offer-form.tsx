@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { Button, Field, Input, MoneyInput, SearchableSelect, Select } from "@/components/ui";
 import { formatNumber } from "@/lib/format";
-import type { OrderFormProduct } from "@/lib/orders";
+import type { OfferProductOption } from "@/lib/orders";
 import type { PriceOffer } from "@/lib/price-offers";
 import { CUSTOMER_BUSINESS_SEGMENTS } from "@/lib/customer-segments";
 
@@ -15,7 +15,7 @@ export function OfferForm({
   offer,
 }: {
   action: (formData: FormData) => Promise<void>;
-  products: OrderFormProduct[];
+  products: OfferProductOption[];
   offer?: PriceOffer;
 }) {
   const productById = useMemo(() => new Map(products.map((product) => [product.id, product])), [products]);
