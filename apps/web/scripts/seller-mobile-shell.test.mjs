@@ -25,6 +25,7 @@ test("la barra inferior expone Motor de ventas y destinos canónicos del ERP", (
 });
 
 const salesEngine = readFileSync(new URL("../src/app/sales-engine/page.tsx", import.meta.url), "utf8");
+const dailyMissions = readFileSync(new URL("../src/app/sales-engine/daily-missions.tsx", import.meta.url), "utf8");
 const crmSource = readFileSync(new URL("../src/lib/crm.ts", import.meta.url), "utf8");
 
 test("el Motor de ventas muestra misiones explicadas con métricas reales", () => {
@@ -32,6 +33,13 @@ test("el Motor de ventas muestra misiones explicadas con métricas reales", () =
   assert.match(salesEngine, /Presupuestos accionables/);
   assert.match(salesEngine, /Recontactos sugeridos/);
   assert.match(salesEngine, /Cómo decide el motor/);
+  assert.match(salesEngine, /normalizeCrmMissionLane/);
+  assert.match(salesEngine, /defaultLane=/);
+  assert.match(dailyMissions, /Presupuestos/);
+  assert.match(dailyMissions, /Recompra/);
+  assert.match(dailyMissions, /Reactivación/);
+  assert.match(dailyMissions, /missionsForLane/);
+  assert.match(dailyMissions, /defaultLane/);
   assert.match(crmSource, /FROM vendor_goals/);
   assert.match(crmSource, /LIMIT 5/);
 });

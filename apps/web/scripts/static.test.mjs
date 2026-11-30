@@ -815,7 +815,7 @@ test("Cash flow exposes 7/15/30 horizons and a calendar view", () => {
   assert.match(accountsPayablePage, /Programar/);
 });
 
-test("customer follow-up can create reminders from recommerce risk rows", () => {
+test("customer follow-up feeds recompra and reactivacion missions in Motor de ventas", () => {
   const messages = read("apps/web/src/lib/customer-follow-up.ts");
   assert.match(messages, /export async function getCustomerFollowUp/);
   assert.match(messages, /customerId: customer\.id/);
@@ -830,12 +830,10 @@ test("customer follow-up can create reminders from recommerce risk rows", () => 
   assert.match(followUpActions, /redirect\("\/customers\/follow-up\?task=1"\)/);
 
   const followUpPage = read("apps/web/src/app/customers/follow-up/page.tsx");
-  assert.match(followUpPage, /createCustomerFollowUpTaskAction/);
-  assert.match(followUpPage, /Recordatorio creado en Inicio y Calendario/);
-  assert.match(followUpPage, /reminderPriority/);
-  assert.match(followUpPage, /reminderDeadline/);
-  assert.match(followUpPage, /Recordar/);
-  assert.match(followUpPage, /tableProps=\{\{ className: "table-fixed" \}\}/);
+  const missions = read("apps/web/src/lib/crm-missions.ts");
+  assert.match(followUpPage, /redirect\("\/sales-engine\?tab=recompra"\)/);
+  assert.match(missions, /bucket\.key === "perdido" \? "reactivacion" : "recompra"/);
+  assert.match(missions, /clients\.groups\[bucket\.key\]/);
 });
 
 test("form controls tolerate browser extension attributes during hydration", () => {
@@ -1217,7 +1215,10 @@ test("Motor de ventas concentra misiones sin crear un segundo mundo de navegaci�
   assert.match(engine, /Motor de ventas/);
   assert.match(engine, /Cómo decide el motor/);
   assert.match(missions, /Misiones de hoy/);
-  assert.match(missions, /No es una lista histórica/);
+  assert.match(missions, /Presupuestos/);
+  assert.match(missions, /Recompra/);
+  assert.match(missions, /Reactivación/);
+  assert.match(missions, /missionsForLane/);
   assert.doesNotMatch(modulePage, /CrmCommandBar/);
 });
 

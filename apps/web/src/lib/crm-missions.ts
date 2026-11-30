@@ -6,6 +6,11 @@ import type { SalesMissionStateMap } from "@/lib/sales-missions";
 
 export type CrmMissionKind = "lead" | "cliente" | "presupuesto" | "lista";
 export type CrmMissionUrgency = "ahora" | "hoy" | "proximo";
+export type CrmMissionLane = "presupuestos" | "recompra" | "reactivacion";
+
+export function normalizeCrmMissionLane(value: unknown): CrmMissionLane {
+  return value === "recompra" || value === "reactivacion" ? value : "presupuestos";
+}
 
 const SALES_ENGINE_ROLLOUT_DATE = "2026-10-15";
 
@@ -21,6 +26,7 @@ function missionToday() {
 export type CrmMission = {
   id: string;
   kind: CrmMissionKind;
+  lane: CrmMissionLane;
   urgency: CrmMissionUrgency;
   score: number;
   title: string;
@@ -34,6 +40,10 @@ export type CrmMission = {
   priceListSignalId?: string;
   completedBefore?: boolean;
 };
+
+export function missionsForLane(missions: CrmMission[], lane: CrmMissionLane) {
+  return missions.filter((mission) => mission.lane === lane);
+}
 
 type MissionInput = {
   clients: CrmClientsResult;
@@ -87,6 +97,7 @@ export function buildCrmMissions({ clients, leads, quotes, priceListSignals = []
     missions.push({
       id: `lead-${lead.id}`,
       kind: "lead",
+      lane: "presupuestos",
       urgency: "ahora",
       score: lead.nextFollowup ? 100 : 92,
       title: `Contactar a ${lead.name}`,
@@ -106,6 +117,7 @@ export function buildCrmMissions({ clients, leads, quotes, priceListSignals = []
     missions.push({
       id: `quote-${quote.id}`,
       kind: "presupuesto",
+      lane: "presupuestos",
       urgency: expired ? "ahora" : expiring ? "hoy" : "proximo",
       score: expired ? 96 + Math.min(3, Math.abs(daysRemaining)) : expiring ? 90 - Math.max(0, daysRemaining) : 74,
       title: expired ? `Reactivar ${quote.quoteNumber}` : `Dar seguimiento a ${quote.quoteNumber}`,
@@ -132,6 +144,7 @@ export function buildCrmMissions({ clients, leads, quotes, priceListSignals = []
     missions.push({
       id: `quote-${quote.id}`,
       kind: "presupuesto",
+      lane: "presupuestos",
       urgency: "ahora",
       score: 96 + Math.min(3, Math.abs(quote.daysRemaining ?? 0)),
       title: `Reactivar ${quote.quoteNumber}`,
@@ -148,6 +161,7 @@ export function buildCrmMissions({ clients, leads, quotes, priceListSignals = []
     missions.push({
       id: `quote-${quote.id}`,
       kind: "presupuesto",
+      lane: "presupuestos",
       urgency: "hoy",
       score: 90 - Math.max(0, quote.daysRemaining ?? 0),
       title: `Definir ${quote.quoteNumber}`,
@@ -164,6 +178,7 @@ export function buildCrmMissions({ clients, leads, quotes, priceListSignals = []
     missions.push({
       id: `price-list-${signal.id}`,
       kind: "lista",
+      lane: "presupuestos",
       urgency: "hoy",
       score: signal.recipientType === "prospecto" ? 89 : 82,
       title: `Revisar la lista enviada a ${signal.recipientName}`,
@@ -188,6 +203,7 @@ export function buildCrmMissions({ clients, leads, quotes, priceListSignals = []
       missions.push({
         id: `client-${client.customerId}`,
         kind: "cliente",
+        lane: bucket.key === "perdido" ? "reactivacion" : "recompra",
         urgency: bucket.urgency,
         score: bucket.score + Math.min(5, Math.max(0, client.daysSinceLastPurchase ?? 0) / 30),
         title: `${bucket.key === "perdido" ? "Recuperar" : "Recontactar"} a ${client.customerName}`,

@@ -1,12 +1,16 @@
+"use client";
+
+import { useState } from "react";
 import Link from "next/link";
 import { AppIcon, Button, ButtonLink, Card, cn } from "@/components/ui";
 import type { AppIconName } from "@/components/ui/app-icon";
-import type { CrmMission, CrmMissionKind, CrmMissionUrgency } from "@/lib/crm-missions";
+import { missionsForLane } from "@/lib/crm-missions";
+import type { CrmMission, CrmMissionKind, CrmMissionLane, CrmMissionUrgency } from "@/lib/crm-missions";
 import { completeSalesMissionAction } from "./actions";
 
 const KIND_META: Record<CrmMissionKind, { label: string; icon: AppIconName; explanation: string }> = {
   lead: { label: "Prospectos", icon: "trend", explanation: "Contactos cuya fecha de seguimiento llegó y todavía no fueron atendidos." },
-  cliente: { label: "Recompra", icon: "user", explanation: "Clientes que se alejaron de su ritmo real de compra." },
+  cliente: { label: "Recontacto de clientes", icon: "user", explanation: "Clientes que se alejaron de su ritmo real de compra." },
   presupuesto: { label: "Presupuestos", icon: "quote", explanation: "Propuestas nuevas a prospectos, próximas a vencer o vencidas que todavía esperan una decisión." },
   lista: { label: "Listas enviadas", icon: "download", explanation: "Listas compartidas cuyo plazo de seguimiento llegó hoy." },
 };
@@ -17,29 +21,57 @@ const URGENCY_META: Record<CrmMissionUrgency, { label: string; classes: string }
   proximo: { label: "Próximo paso", classes: "bg-[#edf5ff] text-[#075ac7]" },
 };
 
-export function DailyMissions({ missions, defaultNextFollowupOn, minFollowupOn }: { missions: CrmMission[]; defaultNextFollowupOn: string; minFollowupOn: string }) {
-  const urgent = missions.filter((mission) => mission.urgency === "ahora").length;
-  const breakdown = (Object.keys(KIND_META) as CrmMissionKind[]).map((kind) => ({ kind, count: missions.filter((mission) => mission.kind === kind).length, ...KIND_META[kind] }));
+const LANE_META: Array<{ lane: CrmMissionLane; label: string; explanation: string; icon: AppIconName }> = [
+  { lane: "presupuestos", label: "Presupuestos", explanation: "Presupuestos, prospectos y listas enviadas.", icon: "quote" },
+  { lane: "recompra", label: "Recompra", explanation: "Clientes en fecha de reposición o con demora inicial.", icon: "clock" },
+  { lane: "reactivacion", label: "Reactivación", explanation: "Clientes perdidos que se alejaron de su ritmo habitual.", icon: "trend" },
+];
+
+type DailyMissionsProps = {
+  missions: CrmMission[];
+  defaultLane: CrmMissionLane;
+  defaultNextFollowupOn: string;
+  minFollowupOn: string;
+};
+
+export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, minFollowupOn }: DailyMissionsProps) {
+  const [activeLane, setActiveLane] = useState<CrmMissionLane>(defaultLane);
+  const visibleMissions = missionsForLane(missions, activeLane);
+  const activeMeta = LANE_META.find((item) => item.lane === activeLane) ?? LANE_META[0];
+  const urgent = visibleMissions.filter((mission) => mission.urgency === "ahora").length;
 
   return (
     <div className="grid gap-4">
-      <section aria-label="Composición de las misiones" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {breakdown.map((item) => (
-          <Card className="p-4" key={item.kind}>
-            <div className="flex items-center justify-between gap-3"><span className="grid h-9 w-9 place-items-center rounded-full bg-[#edf5ff] text-[#075ac7]"><AppIcon className="h-4 w-4" name={item.icon} /></span><strong className="text-2xl font-black tabular-nums text-[#0f172a]">{item.count}</strong></div>
+      <section aria-label="Tipos de misión comercial" className="grid gap-3 sm:grid-cols-3" role="tablist">
+        {LANE_META.map((item) => (
+          <button
+            aria-controls="sales-missions-panel"
+            aria-selected={activeLane === item.lane}
+            className={cn(
+              "rounded-[14px] border p-4 text-left shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#075ac7] focus-visible:ring-offset-2",
+              activeLane === item.lane
+                ? "border-[#075ac7] bg-[#edf5ff] shadow-[0_12px_28px_rgba(7,90,199,0.12)]"
+                : "border-[#dce3ec] bg-white hover:border-[#9fc4ef] hover:bg-[#f8fbff]",
+            )}
+            key={item.lane}
+            onClick={() => setActiveLane(item.lane)}
+            role="tab"
+            type="button"
+          >
+            <div className="flex items-center justify-between gap-3"><span className="grid h-9 w-9 place-items-center rounded-full bg-white text-[#075ac7]"><AppIcon className="h-4 w-4" name={item.icon} /></span><strong className="text-2xl font-black tabular-nums text-[#0f172a]">{missionsForLane(missions, item.lane).length}</strong></div>
             <h2 className="mt-3 text-sm font-extrabold text-[#0f172a]">{item.label}</h2>
             <p className="mt-1 text-xs font-medium leading-relaxed text-[#64748b]">{item.explanation}</p>
-          </Card>
+          </button>
         ))}
       </section>
-      <Card className="overflow-hidden border-[#bcd8fa] shadow-[0_18px_44px_rgba(7,90,199,0.10)]">
+      <Card className="overflow-hidden border-[#bcd8fa] shadow-[0_18px_44px_rgba(7,90,199,0.10)]" id="sales-missions-panel" role="tabpanel">
         <div className="flex flex-col gap-4 border-b border-[#dce8f7] bg-[linear-gradient(120deg,#075ac7_0%,#0b70df_58%,#1687e8_100%)] px-5 py-5 text-white sm:flex-row sm:items-center sm:justify-between">
           <div><div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.14em] text-blue-100"><span className="h-2 w-2 animate-pulse rounded-full bg-[#ffbf47]" />Motor de ventas</div><h2 className="mt-2 text-2xl font-black tracking-[-0.025em]">Misiones de hoy</h2><p className="mt-1 max-w-2xl text-sm font-medium text-blue-50">Cada misión permanece hasta marcarla como realizada. Al cerrarla elegís cuándo debe volver a aparecer.</p></div>
-          <div className="rounded-[14px] border border-white/25 bg-white/12 px-4 py-3 text-center backdrop-blur-sm"><div className="text-2xl font-black tabular-nums">{missions.length}</div><div className="text-xs font-bold text-blue-100">misiones · {urgent} urgentes</div></div>
+          <div className="rounded-[14px] border border-white/25 bg-white/12 px-4 py-3 text-center backdrop-blur-sm"><div className="text-2xl font-black tabular-nums">{visibleMissions.length}</div><div className="text-xs font-bold text-blue-100">misiones · {urgent} urgentes</div></div>
         </div>
-        {missions.length ? (
+        {visibleMissions.length ? (
           <ol className="divide-y divide-[#e4ebf4]">
-            {missions.map((mission, index) => {
+            {visibleMissions.map((mission, index) => {
               const kind = KIND_META[mission.kind];
               const urgency = URGENCY_META[mission.urgency];
               return (
@@ -70,7 +102,7 @@ export function DailyMissions({ missions, defaultNextFollowupOn, minFollowupOn }
               );
             })}
           </ol>
-        ) : <div className="grid place-items-center gap-2 px-6 py-12 text-center"><span className="grid h-12 w-12 place-items-center rounded-full bg-[#e8f8f0] text-[#087a55]"><AppIcon name="chart" /></span><strong className="text-lg text-[#0f172a]">Todo al día</strong><p className="max-w-md text-sm text-[#64748b]">No hay intervenciones justificadas para hoy. El motor volverá a revisar seguimientos y ritmos de compra.</p><Link className="mt-2 text-sm font-extrabold text-[#075ac7] hover:underline" href="/customers">Consultar clientes</Link></div>}
+        ) : <div className="grid place-items-center gap-2 px-6 py-12 text-center"><span className="grid h-12 w-12 place-items-center rounded-full bg-[#e8f8f0] text-[#087a55]"><AppIcon name="chart" /></span><strong className="text-lg text-[#0f172a]">{activeMeta.label} al día</strong><p className="max-w-md text-sm text-[#64748b]">No hay misiones justificadas en esta pestaña. El motor seguirá revisando las señales comerciales.</p><Link className="mt-2 text-sm font-extrabold text-[#075ac7] hover:underline" href="/customers">Consultar clientes</Link></div>}
       </Card>
     </div>
   );

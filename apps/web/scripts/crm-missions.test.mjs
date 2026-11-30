@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildCrmMissions } from "../src/lib/crm-missions.ts";
+import * as crmMissions from "../src/lib/crm-missions.ts";
+
+const { buildCrmMissions } = crmMissions;
 
 const emptyClients = {
   groups: { al_dia: [], contactar: [], riesgo: [], perdido: [], sin_historial: [] },
@@ -79,6 +81,49 @@ test("una lista compartida se convierte en misión cuando llega su fecha", () =>
   assert.equal(missions[0].kind, "lista");
   assert.equal(missions[0].priceListSignalId, "share-1");
   assert.match(missions[0].reason, /L2 - ANCLA.*Primera propuesta/);
+});
+
+test("cada misión pertenece a una sola pestaña comercial", () => {
+  const recompraId = "11111111-1111-4111-8111-111111111111";
+  const riesgoId = "22222222-2222-4222-8222-222222222222";
+  const perdidoId = "33333333-3333-4333-8333-333333333333";
+  const missions = buildCrmMissions({
+    clients: {
+      groups: {
+        ...emptyClients.groups,
+        contactar: [{ customerId: recompraId, customerName: "Recompra", phone: "", zona: "Córdoba", relation: "propio", daysSinceLastPurchase: 15, averageDays: 14, expectedNextPurchase: "2026-11-30", lastPurchase: "2026-11-15" }],
+        riesgo: [{ customerId: riesgoId, customerName: "Riesgo", phone: "", zona: "Córdoba", relation: "propio", daysSinceLastPurchase: 30, averageDays: 20, expectedNextPurchase: "2026-11-20", lastPurchase: "2026-10-31" }],
+        perdido: [{ customerId: perdidoId, customerName: "Perdido", phone: "", zona: "Córdoba", relation: "propio", daysSinceLastPurchase: 90, averageDays: 30, expectedNextPurchase: "2026-10-31", lastPurchase: "2026-09-01" }],
+      },
+      counts: { contactar: 1, riesgo: 1, perdido: 1 },
+      zonas: ["Córdoba"],
+    },
+    leads: [lead()],
+    quotes: {
+      vigentes: [{ id: "quote-new", clientId: null, quoteNumber: "P-1000", clientName: "Prospecto", total: 1000, issueDate: "2026-11-30", expirationDate: "2026-12-15", daysRemaining: 15, status: "pendiente", approvedThisMonth: false }],
+      por_vencer: [],
+      vencidos: [],
+      aceptados: [],
+    },
+    priceListSignals: [{ id: "share-1", customerId: null, priceListId: 1, priceListName: "Lista", recipientType: "prospecto", recipientName: "Prospecto lista", recipientPhone: "", purpose: "Seguimiento", followUpOn: "2026-11-30", sharedAt: "2026-11-23T12:00:00Z" }],
+    today: "2026-11-30",
+  });
+
+  const lanes = Object.fromEntries(missions.map((mission) => [mission.id, mission.lane]));
+  assert.equal(lanes["lead-lead-1"], "presupuestos");
+  assert.equal(lanes["quote-quote-new"], "presupuestos");
+  assert.equal(lanes["price-list-share-1"], "presupuestos");
+  assert.equal(lanes[`client-${recompraId}`], "recompra");
+  assert.equal(lanes[`client-${riesgoId}`], "recompra");
+  assert.equal(lanes[`client-${perdidoId}`], "reactivacion");
+  assert.deepEqual(crmMissions.missionsForLane(missions, "reactivacion").map((mission) => mission.id), [`client-${perdidoId}`]);
+});
+
+test("una pestaña inválida cae en Presupuestos", () => {
+  assert.equal(crmMissions.normalizeCrmMissionLane("recompra"), "recompra");
+  assert.equal(crmMissions.normalizeCrmMissionLane("reactivacion"), "reactivacion");
+  assert.equal(crmMissions.normalizeCrmMissionLane("cualquier-cosa"), "presupuestos");
+  assert.equal(crmMissions.normalizeCrmMissionLane(undefined), "presupuestos");
 });
 
 test("una misión realizada permanece oculta hasta su fecha de recontacto", () => {

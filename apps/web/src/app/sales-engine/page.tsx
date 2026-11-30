@@ -4,7 +4,7 @@ import { ModulePage } from "@/components/module-page";
 import { AppIcon, ButtonLink, Card, PageHeader, StatCard } from "@/components/ui";
 import { requireStaffSession } from "@/lib/auth";
 import { getVendorClients, getVendorProfile, getVendorQuotes } from "@/lib/crm";
-import { buildCrmMissions } from "@/lib/crm-missions";
+import { buildCrmMissions, normalizeCrmMissionLane } from "@/lib/crm-missions";
 import { getLeadFollowupAgenda } from "@/lib/leads";
 import { formatCurrency } from "@/lib/format";
 import { sessionCanUseCrm } from "@/lib/route-auth";
@@ -19,7 +19,13 @@ function daysFromToday(days: number) {
   return localDateIso(date);
 }
 
-export default async function SalesEnginePage() {
+type SalesEnginePageProps = {
+  searchParams: Promise<{ tab?: string }>;
+};
+
+export default async function SalesEnginePage({ searchParams }: SalesEnginePageProps) {
+  const params = await searchParams;
+  const defaultLane = normalizeCrmMissionLane(params.tab);
   const session = await requireStaffSession();
   if (!(await sessionCanUseCrm(session))) redirect("/");
   const [profile, clients, leadAgenda, quotes, priceListSignals, missionStates] = await Promise.all([
@@ -47,7 +53,7 @@ export default async function SalesEnginePage() {
           <StatCard icon={<AppIcon name="trend" />} label="Cartera en observación" value={riskClients} detail={`${formatCurrency(profile.monthSalesTotal)} vendidos este mes`} tone={riskClients > 0 ? "warning" : "success"} />
         </div>
         {reputationAlerts.length > 0 && <Card className="grid gap-3 p-5"><h2 className="font-bold">Alertas de clientes</h2>{reputationAlerts.map(alert => <a key={alert.id} href={alert.href} className="text-sm hover:underline"><strong>{alert.title}</strong> · {alert.detail}</a>)}</Card>}
-        <DailyMissions defaultNextFollowupOn={daysFromToday(7)} minFollowupOn={localDateIso()} missions={missions} />
+        <DailyMissions defaultLane={defaultLane} defaultNextFollowupOn={daysFromToday(7)} minFollowupOn={localDateIso()} missions={missions} />
         <Card className="grid gap-3 p-5">
           <div><h2 className="text-base font-black text-[#0f172a]">Cómo decide el motor</h2><p className="mt-1 text-sm text-[#64748b]">Cada misión necesita una señal, una ventana temporal y una acción posible.</p></div>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

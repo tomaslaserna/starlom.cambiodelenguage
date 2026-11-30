@@ -11,6 +11,7 @@ test("la navegación concentra el seguimiento en Motor de ventas", () => {
   assert.match(line, /active: "sales-engine"/);
   assert.match(line, /CRM_READ_PERMISSION/);
   assert.doesNotMatch(nav, /href: "\/crm\/(perfil|clientes|leads|cobros|presupuestos)"/);
+  assert.doesNotMatch(nav, /href: "\/customers\/follow-up"/);
 });
 
 test("pagina /crm/cobros usa getVendorOpenAccounts (saldo corrido)", () => {
@@ -38,11 +39,14 @@ test("pagina /crm/clientes es DB pura del vendedor: tabla, sin tablero ni tira d
 test("el seguimiento comercial vive en Motor de ventas y Perfil redirige", () => {
   const src = read("../src/app/sales-engine/page.tsx");
   const legacy = read("../src/app/crm/perfil/page.tsx");
+  const customerFollowUp = read("../src/app/customers/follow-up/page.tsx");
   assert.match(src, /DailyMissions/);
   assert.match(src, /getVendorClients/);
   assert.match(src, /getVendorProfile/); // mantiene los numeros del vendedor
   assert.match(src, /sessionCanUseCrm\(session\)/);
   assert.match(legacy, /redirect\("\/sales-engine"\)/);
+  assert.match(customerFollowUp, /redirect\("\/sales-engine\?tab=recompra"\)/);
+  assert.doesNotMatch(customerFollowUp, /getCustomerFollowUp/);
 });
 
 test("registerCrmCustomerPaymentAction: gate crm.ver + guard de propiedad + registerCustomerPayment", () => {
