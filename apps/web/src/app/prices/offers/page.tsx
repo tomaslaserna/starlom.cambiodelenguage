@@ -11,7 +11,7 @@ import {
   StatusBadge,
   type StatusBadgeTone,
 } from "@/components/ui";
-import { getOrderFormData } from "@/lib/orders";
+import { listOfferProductOptions } from "@/lib/orders";
 import { listPriceOffers, type PriceOffer } from "@/lib/price-offers";
 import { formatCurrency, formatNumber } from "@/lib/format";
 import { isAdminRole, requireStaffSession } from "@/lib/auth";
@@ -42,7 +42,10 @@ export default async function OffersPage({ searchParams }: OffersPageProps) {
   const params = await searchParams;
   const canEdit = isAdminRole(session.role);
 
-  const [offers, formData] = await Promise.all([listPriceOffers(session.companyId), getOrderFormData(session.companyId)]);
+  const [offers, products] = await Promise.all([
+    listPriceOffers(session.companyId),
+    canEdit ? listOfferProductOptions(session.companyId) : [],
+  ]);
 
   return (
     <ModulePage
@@ -71,7 +74,7 @@ export default async function OffersPage({ searchParams }: OffersPageProps) {
               <CardDescription>Elegí los artículos del combo y su regla de precio y vigencia.</CardDescription>
             </CardHeader>
             <CardContent>
-              <OfferForm action={savePriceOfferAction} products={formData.products} />
+              <OfferForm action={savePriceOfferAction} products={products} />
             </CardContent>
           </Card>
         ) : null}
@@ -115,7 +118,7 @@ export default async function OffersPage({ searchParams }: OffersPageProps) {
                   </summary>
                   {canEdit ? (
                     <div className="border-t border-[color:var(--border)] p-4">
-                      <OfferForm action={savePriceOfferAction} offer={offer} products={formData.products} />
+                      <OfferForm action={savePriceOfferAction} offer={offer} products={products} />
                     </div>
                   ) : null}
                 </details>

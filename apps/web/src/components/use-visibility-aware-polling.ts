@@ -6,6 +6,7 @@ type VisibilityAwarePollingOptions = {
   enabled?: boolean;
   intervalMs: number;
   runImmediately?: boolean;
+  refreshOnFocus?: boolean;
   slowAfterMs?: number;
   slowIntervalMs?: number;
 };
@@ -16,6 +17,7 @@ export function useVisibilityAwarePolling(
     enabled = true,
     intervalMs,
     runImmediately = true,
+    refreshOnFocus = false,
     slowAfterMs,
     slowIntervalMs,
   }: VisibilityAwarePollingOptions,
@@ -46,10 +48,12 @@ export function useVisibilityAwarePolling(
         ? slowIntervalMs
         : intervalMs;
 
+    let nextRunAt = runImmediately ? startedAt : startedAt + nextDelay();
+
     const schedule = () => {
       clearTimer();
       if (!active || document.visibilityState !== "visible") return;
-      timer = window.setTimeout(() => void run(), nextDelay());
+      timer = window.setTimeout(() => void run(), Math.max(0, nextRunAt - Date.now()));
     };
 
     const run = async () => {
@@ -59,20 +63,21 @@ export function useVisibilityAwarePolling(
         await callbackRef.current();
       } finally {
         running = false;
+        nextRunAt = Date.now() + nextDelay();
         schedule();
       }
     };
 
     const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") {
-        clearTimer();
-        void run();
-      } else {
-        clearTimer();
-      }
+      clearTimer();
+      if (document.visibilityState !== "visible" || running) return;
+      // Focus and visibility often change together. Reuse a fresh result until it is due.
+      if (refreshOnFocus && Date.now() < nextRunAt) schedule();
+      else void run();
     };
 
     document.addEventListener("visibilitychange", onVisibilityChange);
+    if (refreshOnFocus) window.addEventListener("focus", onVisibilityChange);
     if (runImmediately) void run();
     else schedule();
 
@@ -80,6 +85,7 @@ export function useVisibilityAwarePolling(
       active = false;
       clearTimer();
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      if (refreshOnFocus) window.removeEventListener("focus", onVisibilityChange);
     };
-  }, [enabled, intervalMs, runImmediately, slowAfterMs, slowIntervalMs]);
+  }, [enabled, intervalMs, runImmediately, refreshOnFocus, slowAfterMs, slowIntervalMs]);
 }

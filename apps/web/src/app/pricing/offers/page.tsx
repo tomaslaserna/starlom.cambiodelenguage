@@ -28,7 +28,7 @@ import {
 } from "@/app/pricing/offers/actions";
 import { requireStaffSession } from "@/lib/auth";
 import { getOffer, listOffers } from "@/lib/offers";
-import { getOrderFormData } from "@/lib/orders";
+import { listOfferProductOptions } from "@/lib/orders";
 import { sessionCanReadProducts } from "@/lib/route-auth";
 
 type OffersPageProps = {
@@ -40,11 +40,10 @@ export default async function OffersPage({ searchParams }: OffersPageProps) {
   if (!(await sessionCanReadProducts(session))) redirect("/");
   const { edit } = await searchParams;
 
-  const [offers, formData] = await Promise.all([
+  const [offers, products] = await Promise.all([
     listOffers(session.companyId),
-    getOrderFormData(session.companyId),
+    listOfferProductOptions(session.companyId),
   ]);
-  const products = formData.products;
   const editing = edit ? await getOffer(session.companyId, edit).catch(() => null) : null;
 
   return (

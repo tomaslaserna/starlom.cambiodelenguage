@@ -9,7 +9,7 @@ import { getLeadFollowupAgenda } from "@/lib/leads";
 import type { NavigationAuthorization } from "@/lib/navigation";
 import { normalizedOrderStatusSql } from "@/lib/order-status";
 import { getPriceListFollowupSignals } from "@/lib/price-list-followups";
-import { getReplenishmentSuggestions } from "@/lib/replenishment-v2";
+import { getReplenishmentAlertCounts } from "@/lib/replenishment-v2";
 import { canonicalSalesSourceSql } from "@/lib/sales-source-sql";
 import { getSalesMissionStates } from "@/lib/sales-missions";
 import { listTasks } from "@/lib/tasks";
@@ -239,20 +239,18 @@ async function orderNotifications(companyId: number, includeOrders: boolean, inc
 }
 
 async function purchaseNotification(companyId: number): Promise<OperationalNotification[]> {
-  const suggestions = await getReplenishmentSuggestions(companyId);
-  const urgent = suggestions.items.filter((item) => item.priority === "critico" || item.priority === "alto");
-  if (!urgent.length) return [];
-  const critical = urgent.filter((item) => item.priority === "critico").length;
+  const { urgent, critical } = await getReplenishmentAlertCounts(companyId);
+  if (!urgent) return [];
   return [{
     id: "urgent-purchases",
-    title: `Hay ${urgent.length} ${urgent.length === 1 ? "compra urgente" : "compras urgentes"} a proveedores`,
+    title: `Hay ${urgent} ${urgent === 1 ? "compra urgente" : "compras urgentes"} a proveedores`,
     detail: critical > 0
       ? `${critical} ${critical === 1 ? "producto está" : "productos están"} sin cobertura de stock.`
       : "La cobertura estimada es de 7 días o menos.",
     href: "/purchases/replenishment",
     category: "purchases",
     priority: critical > 0 ? "urgent" : "high",
-    count: urgent.length,
+    count: urgent,
   }];
 }
 

@@ -10,44 +10,28 @@ function dayStart(date: Date) {
 export async function getCustomerFollowUp(companyId: number) {
   const result = await queryWithCompanyContext<{
     id: string;
-    nombre_cliente: string;
-    telefono: string;
-    vendedor: string;
-    fecha: string | null;
+    name: string;
+    phone: string;
+    seller: string;
+    dates: string[];
   }>(
     companyId,
     `
-      SELECT c.id::text AS id, c.display_name AS nombre_cliente, COALESCE(c.phone,'') AS telefono,
-             COALESCE(c.seller_name,'') AS vendedor, d.fecha::text
+      SELECT c.id::text AS id, c.display_name AS name, COALESCE(c.phone,'') AS phone,
+             COALESCE(c.seller_name,'') AS seller, COALESCE(d.dates, '{}'::text[]) AS dates
       FROM clients c
       LEFT JOIN (
-        SELECT DISTINCT empresa_id, client_id, sale_date AS fecha
+        SELECT empresa_id, client_id, array_agg(DISTINCT sale_date ORDER BY sale_date)::text[] AS dates
         FROM sales
-        WHERE empresa_id = $1
+        WHERE empresa_id = $1 AND sale_date IS NOT NULL
           AND ${normalizedOrderStatusSql("sales")} = 'entregado'
+        GROUP BY empresa_id, client_id
       ) d ON d.empresa_id = c.empresa_id AND d.client_id = c.id
       WHERE c.empresa_id = $1
-      ORDER BY c.display_name ASC, c.id ASC, d.fecha ASC
+      ORDER BY c.display_name ASC, c.id ASC
     `,
     [companyId],
   );
-
-  const customers = new Map<
-    string,
-    { id: string; name: string; phone: string; seller: string; timestamps: number[] }
-  >();
-  for (const row of result.rows) {
-    const current =
-      customers.get(row.id) ?? {
-        id: row.id,
-        name: row.nombre_cliente,
-        phone: row.telefono,
-        seller: row.vendedor,
-        timestamps: [],
-      };
-    if (row.fecha) current.timestamps.push(dayStart(new Date(row.fecha)));
-    customers.set(row.id, current);
-  }
 
   const today = dayStart(new Date());
   const groups: Record<string, unknown[]> = {
@@ -59,8 +43,8 @@ export async function getCustomerFollowUp(companyId: number) {
   };
   const sellers = new Set<string>();
 
-  for (const customer of customers.values()) {
-    const timestamps = [...new Set(customer.timestamps)].sort((a, b) => a - b);
+  for (const customer of result.rows) {
+    const timestamps = customer.dates.map((date) => dayStart(new Date(date)));
     const purchases = timestamps.length;
     if (customer.seller) sellers.add(customer.seller);
     const base = {
