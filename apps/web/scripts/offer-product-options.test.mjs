@@ -9,11 +9,11 @@ function loadLibrary(name, dependencies = {}) {
   const compiled = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  const module = { exports: {} };
+  const compiledModule = { exports: {} };
   Function("require", "module", "exports", compiled)(
-    (id) => dependencies[id] ?? {}, module, module.exports,
+    (id) => dependencies[id] ?? {}, compiledModule, compiledModule.exports,
   );
-  return module.exports;
+  return compiledModule.exports;
 }
 
 test("offers read only active company products with stock net of open reservations", async (t) => {
