@@ -24,6 +24,7 @@ import {
 } from "@/components/ui";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { listQuotes } from "@/lib/quotes";
+import { quoteOpportunityMetrics } from "@/lib/quote-opportunity-metrics";
 import { requireStaffSession } from "@/lib/auth";
 import { requirePagePermission } from "@/lib/page-auth";
 import {
@@ -115,8 +116,7 @@ export default async function QuotesPage({ searchParams }: QuotesPageProps) {
   ]);
   const accessIds = await customerAccessIds(session);
   const quotes = rawQuotes.filter((item) => quoteIsAccessible(item, accessIds, session.userId) && matchesQuery(item, query));
-  const total = quotes.reduce((sum, quote) => sum + quote.total, 0);
-  const expired = quotes.filter((quote) => quote.valid === false).length;
+  const opportunityMetrics = quoteOpportunityMetrics(quotes);
 
   return (
     <ModulePage
@@ -183,8 +183,8 @@ export default async function QuotesPage({ searchParams }: QuotesPageProps) {
 
         <div className="grid gap-3 md:grid-cols-3">
           <StatCard icon={<MetricIcon name="document" />} label="Presupuestos filtrados" tone="accent" value={quotes.length} />
-          <StatCard icon={<MetricIcon name="money" />} label="Total filtrado" tone="success" value={formatCurrency(total)} />
-          <StatCard icon={<MetricIcon name="calendar" />} label="Vencidos en filtro" tone={expired > 0 ? "danger" : "warning"} value={expired} />
+          <StatCard icon={<MetricIcon name="money" />} label="Monto no vencido" tone="success" value={formatCurrency(opportunityMetrics.activeTotal)} />
+          <StatCard icon={<MetricIcon name="calendar" />} label="Oportunidades vigentes" tone="success" value={opportunityMetrics.activeCount} />
         </div>
 
         <Card className="overflow-hidden">
