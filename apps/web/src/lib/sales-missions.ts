@@ -10,6 +10,7 @@ import {
   type CustomerRecontactDismissalReason,
   type SalesMissionResolution,
 } from "@/lib/sales-mission-resolution";
+import { CUSTOMER_MISSION_LOOKUP_SQL } from "@/lib/sales-mission-queries";
 import { localDateIso } from "@/lib/timezone";
 
 export type { CustomerRecontactDismissalReason, SalesMissionResolution } from "@/lib/sales-mission-resolution";
@@ -183,7 +184,7 @@ export async function completeSalesMission(session: AuthSession, input: Complete
     if (input.kind === "cliente") {
       customerId = input.entityId;
       const customer = await client.query<{ id: string }>(
-        `SELECT id::text FROM clients WHERE id = $1::uuid AND empresa_id = $2 AND active = true LIMIT 1`,
+        CUSTOMER_MISSION_LOOKUP_SQL,
         [input.entityId, session.companyId],
       );
       if (!customer.rows[0]) throw new ApiError(404, "Cliente no encontrado");
