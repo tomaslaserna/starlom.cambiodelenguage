@@ -222,7 +222,8 @@ export function buildCrmMissions({ clients, leads, quotes, priceListSignals = []
     .filter((mission) => {
       const state = missionStates[mission.id];
       if (!state) return true;
-      if (state.purchaseAfterCompletion) return false;
+      if (mission.kind === "cliente" && state.resolution === "service_rejected") return false;
+      if (state.purchaseAfterCompletion) return mission.kind === "cliente";
       return state.nextFollowupOn <= today;
     })
     .map((mission) => ({ ...mission, completedBefore: Boolean(missionStates[mission.id]) }))

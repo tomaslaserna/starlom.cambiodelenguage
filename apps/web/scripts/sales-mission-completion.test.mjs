@@ -36,7 +36,7 @@ test("marcar realizada exige casilla, registra operador y reprograma siete días
   assert.match(source, /UPDATE price_list_shares[\s\S]*follow_up_on/);
 });
 
-test("una compra posterior impide que vuelva a aparecer el recontacto", () => {
+test("el estado registra si hubo una compra posterior al cierre", () => {
   assert.match(source, /s\.created_at > latest\.completed_at/);
   assert.match(source, /purchase_after_completion/);
   assert.match(source, /normalizedOrderStatusSql\("s"\)/);

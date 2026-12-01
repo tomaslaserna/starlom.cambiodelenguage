@@ -166,7 +166,7 @@ test("una misión realizada permanece oculta hasta su fecha de recontacto", () =
   assert.equal(recurring[0].completedBefore, true);
 });
 
-test("una compra posterior cancela el recontacto programado", () => {
+test("una compra posterior consume el cierre y permite detectar una nueva inactividad del cliente", () => {
   const customerId = "22222222-2222-4222-8222-222222222222";
   const missions = buildCrmMissions({
     clients: {
@@ -185,9 +185,86 @@ test("una compra posterior cancela el recontacto programado", () => {
         lastCompletedAt: "2026-10-15T12:00:00Z",
         nextFollowupOn: "2026-10-22",
         purchaseAfterCompletion: true,
+        resolution: "already_customer",
       },
     },
     today: "2026-10-22",
+  });
+  assert.equal(missions.length, 1);
+  assert.equal(missions[0].id, `client-${customerId}`);
+});
+
+test("un cliente que rechazó el servicio no vuelve a generar recontactos", () => {
+  const customerId = "44444444-4444-4444-8444-444444444444";
+  const missions = buildCrmMissions({
+    clients: {
+      groups: {
+        ...emptyClients.groups,
+        perdido: [{ customerId, customerName: "Rechazó", phone: "", zona: "Córdoba", relation: "propio", daysSinceLastPurchase: 120, averageDays: 30, expectedNextPurchase: "2026-09-01", lastPurchase: "2026-08-01" }],
+      },
+      counts: { perdido: 1 },
+      zonas: ["Córdoba"],
+    },
+    leads: [],
+    quotes: { vigentes: [], por_vencer: [], vencidos: [], aceptados: [] },
+    missionStates: {
+      [`client-${customerId}`]: {
+        missionKey: `client-${customerId}`,
+        lastCompletedAt: "2026-10-01T12:00:00Z",
+        nextFollowupOn: "2026-10-01",
+        purchaseAfterCompletion: false,
+        resolution: "service_rejected",
+      },
+    },
+    today: "2026-12-01",
+  });
+  assert.equal(missions.length, 0);
+});
+
+test("un cliente actual se oculta hasta completar su próximo ciclo de compra", () => {
+  const customerId = "55555555-5555-4555-8555-555555555555";
+  const clients = {
+    groups: {
+      ...emptyClients.groups,
+      riesgo: [{ customerId, customerName: "Cliente actual", phone: "", zona: "Córdoba", relation: "propio", daysSinceLastPurchase: 40, averageDays: 30, expectedNextPurchase: "2026-11-20", lastPurchase: "2026-10-20" }],
+    },
+    counts: { riesgo: 1 },
+    zonas: ["Córdoba"],
+  };
+  const input = {
+    clients,
+    leads: [],
+    quotes: { vigentes: [], por_vencer: [], vencidos: [], aceptados: [] },
+    missionStates: {
+      [`client-${customerId}`]: {
+        missionKey: `client-${customerId}`,
+        lastCompletedAt: "2026-11-20T12:00:00Z",
+        nextFollowupOn: "2026-12-20",
+        purchaseAfterCompletion: false,
+        resolution: "already_customer",
+      },
+    },
+  };
+  assert.equal(buildCrmMissions({ ...input, today: "2026-12-19" }).length, 0);
+  assert.equal(buildCrmMissions({ ...input, today: "2026-12-20" })[0]?.id, `client-${customerId}`);
+});
+
+test("una compra posterior mantiene cerrada una misión que no es de cliente", () => {
+  const quote = { id: "quote-paid", clientId: null, quoteNumber: "P-0200", clientName: "Prospecto", total: 1500, issueDate: "2026-11-26", expirationDate: "2026-12-11", daysRemaining: 14, status: "pendiente", approvedThisMonth: false };
+  const missions = buildCrmMissions({
+    clients: emptyClients,
+    leads: [],
+    quotes: { vigentes: [quote], por_vencer: [], vencidos: [], aceptados: [] },
+    missionStates: {
+      "quote-quote-paid": {
+        missionKey: "quote-quote-paid",
+        lastCompletedAt: "2026-11-27T12:00:00Z",
+        nextFollowupOn: "2026-12-01",
+        purchaseAfterCompletion: true,
+        resolution: "completed",
+      },
+    },
+    today: "2026-12-01",
   });
   assert.equal(missions.length, 0);
 });
