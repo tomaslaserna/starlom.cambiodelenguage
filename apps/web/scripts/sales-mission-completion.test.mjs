@@ -70,3 +70,17 @@ test("la acción acepta únicamente los dos motivos aprobados para clientes", ()
   assert.match(actions, /dismissCustomerRecontact\(session/);
   assert.match(actions, /Tipo de eliminación inválido/);
 });
+
+test("las misiones de cliente concentran sus acciones en un menú y permiten eliminar el recontacto", () => {
+  assert.match(missions, /dismissCustomerRecontactAction/);
+  assert.match(missions, /mission\.kind === "cliente"/);
+  assert.match(missions, /aria-haspopup="menu"/);
+  assert.match(missions, /Más acciones para/);
+  assert.match(missions, /Ficha 360°/);
+  assert.match(missions, /Eliminar recontacto/);
+  assert.match(missions, /El cliente ya nos compra/);
+  assert.match(missions, /El cliente rechazó el servicio/);
+  assert.match(missions, /value="already_customer"/);
+  assert.match(missions, /value="service_rejected"/);
+  assert.match(missions, /mission\.phone \?/);
+});

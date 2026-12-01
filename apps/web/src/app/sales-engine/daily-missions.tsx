@@ -6,7 +6,7 @@ import { AppIcon, Button, ButtonLink, Card, cn } from "@/components/ui";
 import type { AppIconName } from "@/components/ui/app-icon";
 import { missionsForLane } from "@/lib/crm-missions";
 import type { CrmMission, CrmMissionKind, CrmMissionLane, CrmMissionUrgency } from "@/lib/crm-missions";
-import { completeSalesMissionAction } from "./actions";
+import { completeSalesMissionAction, dismissCustomerRecontactAction } from "./actions";
 
 const KIND_META: Record<CrmMissionKind, { label: string; icon: AppIconName; explanation: string }> = {
   lead: { label: "Prospectos", icon: "trend", explanation: "Contactos cuya fecha de seguimiento llegó y todavía no fueron atendidos." },
@@ -36,6 +36,8 @@ type DailyMissionsProps = {
 
 export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, minFollowupOn }: DailyMissionsProps) {
   const [activeLane, setActiveLane] = useState<CrmMissionLane>(defaultLane);
+  const [openActionsFor, setOpenActionsFor] = useState<string | null>(null);
+  const [dismissMission, setDismissMission] = useState<CrmMission | null>(null);
   const visibleMissions = missionsForLane(missions, activeLane);
   const activeMeta = LANE_META.find((item) => item.lane === activeLane) ?? LANE_META[0];
   const urgent = visibleMissions.filter((mission) => mission.urgency === "ahora").length;
@@ -80,8 +82,45 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
                   <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className={cn("rounded-full px-2 py-1 text-[11px] font-extrabold", urgency.classes)}>{urgency.label}</span><span className="inline-flex items-center gap-1 text-xs font-bold text-[#64748b]"><AppIcon className="h-3.5 w-3.5" name={kind.icon} />{kind.label}</span>{mission.completedBefore ? <span className="rounded-full bg-[#e8f8f0] px-2 py-1 text-[11px] font-extrabold text-[#087a55]">Seguimiento recurrente</span> : null}</div><h3 className="mt-2 text-base font-extrabold text-[#0f172a]">{mission.title}</h3><p className="mt-0.5 text-sm font-semibold text-[#475569]">{mission.reason}</p><p className="mt-0.5 text-xs font-medium text-[#7a8798]">{mission.detail}</p></div>
                   <div className="grid gap-2 sm:col-start-2 xl:col-start-auto">
                     <div className="flex flex-wrap gap-2 xl:justify-end">
-                    {mission.phone ? <ButtonLink href={`https://wa.me/${mission.phone}`} rel="noreferrer" size="sm" target="_blank" variant="secondary">WhatsApp</ButtonLink> : null}
-                    <ButtonLink href={mission.href} size="sm" variant="secondary">{mission.actionLabel}</ButtonLink>
+                    {mission.kind === "cliente" ? (
+                      <div className="grid justify-items-end gap-2">
+                        <Button
+                          aria-expanded={openActionsFor === mission.id}
+                          aria-haspopup="menu"
+                          aria-label={`Más acciones para ${mission.title}`}
+                          onClick={() => setOpenActionsFor((current) => current === mission.id ? null : mission.id)}
+                          size="sm"
+                          type="button"
+                          variant="secondary"
+                        >
+                          …
+                        </Button>
+                        {openActionsFor === mission.id ? (
+                          <div className="grid min-w-48 gap-1 rounded-xl border border-[#cbd8e8] bg-white p-2 shadow-lg" role="menu">
+                            {mission.phone ? <ButtonLink href={`https://wa.me/${mission.phone}`} rel="noreferrer" role="menuitem" size="sm" target="_blank" variant="secondary">WhatsApp</ButtonLink> : null}
+                            <ButtonLink href={mission.href} role="menuitem" size="sm" variant="secondary">Ficha 360°</ButtonLink>
+                            <Button
+                              className="text-[#b42318]"
+                              onClick={() => {
+                                setDismissMission(mission);
+                                setOpenActionsFor(null);
+                              }}
+                              role="menuitem"
+                              size="sm"
+                              type="button"
+                              variant="secondary"
+                            >
+                              Eliminar recontacto
+                            </Button>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <>
+                        {mission.phone ? <ButtonLink href={`https://wa.me/${mission.phone}`} rel="noreferrer" size="sm" target="_blank" variant="secondary">WhatsApp</ButtonLink> : null}
+                        <ButtonLink href={mission.href} size="sm" variant="secondary">{mission.actionLabel}</ButtonLink>
+                      </>
+                    )}
                     </div>
                     <form action={completeSalesMissionAction} className="flex flex-wrap items-end gap-2 rounded-xl border border-[#cfe0f4] bg-[#f8fbff] p-2.5">
                       <input name="missionKey" type="hidden" value={mission.id} />
@@ -104,6 +143,36 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
           </ol>
         ) : <div className="grid place-items-center gap-2 px-6 py-12 text-center"><span className="grid h-12 w-12 place-items-center rounded-full bg-[#e8f8f0] text-[#087a55]"><AppIcon name="chart" /></span><strong className="text-lg text-[#0f172a]">{activeMeta.label} al día</strong><p className="max-w-md text-sm text-[#64748b]">No hay misiones justificadas en esta pestaña. El motor seguirá revisando las señales comerciales.</p><Link className="mt-2 text-sm font-extrabold text-[#075ac7] hover:underline" href="/customers">Consultar clientes</Link></div>}
       </Card>
+      {dismissMission ? (
+        <div aria-labelledby="dismiss-recontact-title" aria-modal="true" className="fixed inset-0 z-[90] grid place-items-center p-4" role="dialog">
+          <button aria-label="Cerrar eliminación de recontacto" className="absolute inset-0 bg-[#0f172a]/45" onClick={() => setDismissMission(null)} type="button" />
+          <Card className="relative z-10 grid w-full max-w-lg gap-5 p-5 sm:p-6">
+            <div>
+              <h2 className="text-xl font-black text-[#0f172a]" id="dismiss-recontact-title">Eliminar recontacto</h2>
+              <p className="mt-1 text-sm font-medium text-[#64748b]">Indicá por qué {dismissMission.title.toLocaleLowerCase("es")} ya no debe aparecer en este ciclo.</p>
+            </div>
+            <form action={dismissCustomerRecontactAction} className="grid gap-4" onSubmit={() => setDismissMission(null)}>
+              <input name="missionKey" type="hidden" value={dismissMission.id} />
+              <input name="customerId" type="hidden" value={dismissMission.entityId} />
+              <fieldset className="grid gap-2">
+                <legend className="mb-2 text-sm font-extrabold text-[#0f172a]">Motivo</legend>
+                <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-[#cbd8e8] p-3 hover:bg-[#f8fbff]">
+                  <input className="mt-1 h-4 w-4 accent-[#075ac7]" name="reason" required type="radio" value="already_customer" />
+                  <span><strong className="block text-sm text-[#0f172a]">El cliente ya nos compra</strong><span className="mt-0.5 block text-xs leading-relaxed text-[#64748b]">Se oculta este ciclo. Si más adelante deja de comprar, el Motor volverá a sugerirlo según su ritmo.</span></span>
+                </label>
+                <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-[#cbd8e8] p-3 hover:bg-[#f8fbff]">
+                  <input className="mt-1 h-4 w-4 accent-[#b42318]" name="reason" required type="radio" value="service_rejected" />
+                  <span><strong className="block text-sm text-[#0f172a]">El cliente rechazó el servicio</strong><span className="mt-0.5 block text-xs leading-relaxed text-[#64748b]">No volverá a aparecer automáticamente como recontacto.</span></span>
+                </label>
+              </fieldset>
+              <div className="flex justify-end gap-2">
+                <Button onClick={() => setDismissMission(null)} type="button" variant="secondary">Cancelar</Button>
+                <Button type="submit">Confirmar eliminación</Button>
+              </div>
+            </form>
+          </Card>
+        </div>
+      ) : null}
     </div>
   );
 }

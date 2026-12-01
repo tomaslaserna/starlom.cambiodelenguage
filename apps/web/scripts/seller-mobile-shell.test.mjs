@@ -40,6 +40,9 @@ test("el Motor de ventas muestra misiones explicadas con métricas reales", () =
   assert.match(dailyMissions, /Reactivación/);
   assert.match(dailyMissions, /missionsForLane/);
   assert.match(dailyMissions, /defaultLane/);
+  assert.match(dailyMissions, /Más acciones para/);
+  assert.match(dailyMissions, /Ficha 360°/);
+  assert.match(dailyMissions, /Eliminar recontacto/);
   assert.match(crmSource, /FROM vendor_goals/);
   assert.match(crmSource, /LIMIT 5/);
 });
