@@ -4,9 +4,15 @@ import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { ApiError } from "@/lib/api-response";
 import { requireApiSession } from "@/lib/route-auth";
-import { completeSalesMission, type SalesMissionKind } from "@/lib/sales-missions";
+import {
+  completeSalesMission,
+  dismissCustomerRecontact,
+  type CustomerRecontactDismissalReason,
+  type SalesMissionKind,
+} from "@/lib/sales-missions";
 
 const MISSION_KINDS = new Set<SalesMissionKind>(["lead", "cliente", "presupuesto", "lista"]);
+const DISMISSAL_REASONS = new Set<CustomerRecontactDismissalReason>(["already_customer", "service_rejected"]);
 
 export async function completeSalesMissionAction(formData: FormData) {
   const session = await requireApiSession([{ resource: "crm", action: "ver" }]);
@@ -19,6 +25,19 @@ export async function completeSalesMissionAction(formData: FormData) {
     entityId: String(formData.get("entityId") ?? ""),
     nextFollowupOn: String(formData.get("nextFollowupOn") ?? ""),
     notes: String(formData.get("notes") ?? ""),
+  });
+  revalidatePath("/sales-engine");
+  (await cookies()).set(`starlim-sound-${session.companyId}-${session.userId}`, "mission", { path: "/", sameSite: "lax", maxAge: 30 });
+}
+
+export async function dismissCustomerRecontactAction(formData: FormData) {
+  const session = await requireApiSession([{ resource: "crm", action: "ver" }]);
+  const reason = String(formData.get("reason") ?? "") as CustomerRecontactDismissalReason;
+  if (!DISMISSAL_REASONS.has(reason)) throw new ApiError(400, "Tipo de eliminación inválido");
+  await dismissCustomerRecontact(session, {
+    missionKey: String(formData.get("missionKey") ?? ""),
+    customerId: String(formData.get("customerId") ?? ""),
+    reason,
   });
   revalidatePath("/sales-engine");
   (await cookies()).set(`starlim-sound-${session.companyId}-${session.userId}`, "mission", { path: "/", sameSite: "lax", maxAge: 30 });

@@ -5,7 +5,14 @@ import { assertVendorOwnsClient, sellerCandidates } from "@/lib/crm";
 import { queryWithCompanyContext, withCompanyContext } from "@/lib/db";
 import { normalizedOrderStatusSql } from "@/lib/order-status";
 import { canonicalSalesSourceSql } from "@/lib/sales-source-sql";
+import {
+  customerRecontactReviewDays,
+  type CustomerRecontactDismissalReason,
+  type SalesMissionResolution,
+} from "@/lib/sales-mission-resolution";
 import { localDateIso } from "@/lib/timezone";
+
+export type { CustomerRecontactDismissalReason, SalesMissionResolution } from "@/lib/sales-mission-resolution";
 
 export type SalesMissionKind = "lead" | "cliente" | "presupuesto" | "lista";
 
@@ -14,6 +21,7 @@ export type SalesMissionState = {
   lastCompletedAt: string;
   nextFollowupOn: string;
   purchaseAfterCompletion: boolean;
+  resolution: SalesMissionResolution;
 };
 
 export type SalesMissionStateMap = Record<string, SalesMissionState>;
@@ -24,6 +32,12 @@ type CompleteMissionInput = {
   entityId: string;
   nextFollowupOn: string;
   notes?: string;
+};
+
+type DismissCustomerRecontactInput = {
+  missionKey: string;
+  customerId: string;
+  reason: CustomerRecontactDismissalReason;
 };
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -61,18 +75,21 @@ export async function getSalesMissionStates(session: AuthSession): Promise<Sales
     completed_at: string;
     next_followup_on: string;
     purchase_after_completion: boolean;
+    resolution: SalesMissionResolution;
   }>(
     session.companyId,
     `WITH latest AS (
        SELECT DISTINCT ON (mission_key)
-              mission_key, empresa_id, customer_id, completed_at, next_followup_on, id
+              mission_key, empresa_id, customer_id, completed_at, next_followup_on, resolution, id
          FROM sales_mission_completions
-        WHERE empresa_id = $1 AND seller_id = $2::uuid
+        WHERE empresa_id = $1
+          AND (mission_kind = 'cliente' OR (seller_id = $2::uuid AND mission_kind <> 'cliente'))
         ORDER BY mission_key, completed_at DESC, id DESC
      )
      SELECT latest.mission_key,
             latest.completed_at::text,
             latest.next_followup_on::text,
+            latest.resolution,
             EXISTS (
               SELECT 1
                 FROM sales s
@@ -93,7 +110,64 @@ export async function getSalesMissionStates(session: AuthSession): Promise<Sales
     lastCompletedAt: row.completed_at,
     nextFollowupOn: row.next_followup_on,
     purchaseAfterCompletion: row.purchase_after_completion,
+    resolution: row.resolution,
   }]));
+}
+
+function addDays(dateIso: string, days: number) {
+  const date = new Date(`${dateIso}T12:00:00-03:00`);
+  date.setDate(date.getDate() + days);
+  return localDateIso(date);
+}
+
+export async function dismissCustomerRecontact(session: AuthSession, input: DismissCustomerRecontactInput) {
+  if (!UUID_PATTERN.test(input.customerId) || input.missionKey !== `client-${input.customerId}`) {
+    throw new ApiError(400, "Misión de cliente inválida");
+  }
+  if (input.reason !== "already_customer" && input.reason !== "service_rejected") {
+    throw new ApiError(400, "Tipo de eliminación inválido");
+  }
+  await assertVendorOwnsClient(session, input.customerId);
+
+  await withCompanyContext(session.companyId, async (client) => {
+    const customer = await client.query<{ dates: string[] }>(
+      `SELECT COALESCE(array_agg(DISTINCT s.sale_date ORDER BY s.sale_date)
+                         FILTER (WHERE s.sale_date IS NOT NULL), '{}'::date[])::text[] AS dates
+         FROM clients c
+         LEFT JOIN sales s
+           ON s.client_id = c.id
+          AND s.empresa_id = c.empresa_id
+          AND ${normalizedOrderStatusSql("s")} = 'entregado'
+        WHERE c.id = $1::uuid AND c.empresa_id = $2 AND c.active = true
+        GROUP BY c.id`,
+      [input.customerId, session.companyId],
+    );
+    if (!customer.rows[0]) throw new ApiError(404, "Cliente no encontrado");
+
+    const today = localDateIso();
+    const nextFollowupOn = input.reason === "already_customer"
+      ? addDays(today, customerRecontactReviewDays(customer.rows[0].dates))
+      : today;
+    const notes = input.reason === "already_customer"
+      ? "Recontacto eliminado: el cliente ya nos compra."
+      : "Recontacto eliminado: el cliente rechazó el servicio.";
+
+    await client.query(
+      `INSERT INTO sales_mission_completions
+         (empresa_id, seller_id, mission_key, mission_kind, entity_id,
+          customer_id, next_followup_on, notes, resolution)
+       VALUES ($1, $2::uuid, $3, 'cliente', $4::uuid, $4::uuid, $5::date, $6, $7)`,
+      [
+        session.companyId,
+        session.userId,
+        input.missionKey,
+        input.customerId,
+        nextFollowupOn,
+        notes,
+        input.reason,
+      ],
+    );
+  });
 }
 
 export async function completeSalesMission(session: AuthSession, input: CompleteMissionInput) {

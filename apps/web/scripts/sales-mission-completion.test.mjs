@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 const migration = readFileSync(
@@ -9,6 +9,12 @@ const migration = readFileSync(
 const source = readFileSync(new URL("../src/lib/sales-missions.ts", import.meta.url), "utf8");
 const actions = readFileSync(new URL("../src/app/sales-engine/actions.ts", import.meta.url), "utf8");
 const missions = readFileSync(new URL("../src/app/sales-engine/daily-missions.tsx", import.meta.url), "utf8");
+const dismissalMigrationUrl = new URL(
+  "../../../supabase/migrations/20261201000100_sales_mission_dismissal_reasons.sql",
+  import.meta.url,
+);
+const dismissalMigration = existsSync(dismissalMigrationUrl) ? readFileSync(dismissalMigrationUrl, "utf8") : "";
+const resolutionModuleUrl = new URL("../src/lib/sales-mission-resolution.ts", import.meta.url);
 
 test("las misiones guardan un historial multiempresa y su próxima fecha", () => {
   assert.match(migration, /CREATE TABLE public\.sales_mission_completions/);
@@ -35,4 +41,32 @@ test("una compra posterior impide que vuelva a aparecer el recontacto", () => {
   assert.match(source, /purchase_after_completion/);
   assert.match(source, /normalizedOrderStatusSql\("s"\)/);
   assert.match(source, /<> 'cancelado'/);
+});
+
+test("la eliminación registra un motivo auditable sin borrar el cliente", () => {
+  assert.match(dismissalMigration, /ADD COLUMN resolution TEXT NOT NULL DEFAULT 'completed'/);
+  assert.match(dismissalMigration, /completed.*already_customer.*service_rejected/s);
+  assert.match(source, /export type \{[^}]*SalesMissionResolution/);
+  assert.match(source, /dismissCustomerRecontact/);
+  assert.match(source, /mission_kind = 'cliente'/);
+  assert.match(source, /seller_id = \$2::uuid[\s\S]*mission_kind <> 'cliente'/);
+  assert.doesNotMatch(source, /DELETE FROM (clients|sales_mission_completions)/);
+});
+
+test("el ritmo de revisión usa 30 días sin historial y limita extremos entre 7 y 90", async () => {
+  assert.equal(existsSync(resolutionModuleUrl), true, "falta el dominio puro de resolución de misiones");
+  if (!existsSync(resolutionModuleUrl)) return;
+  const { customerRecontactReviewDays } = await import(resolutionModuleUrl.href);
+  assert.equal(customerRecontactReviewDays([]), 30);
+  assert.equal(customerRecontactReviewDays(["2026-10-01"]), 30);
+  assert.equal(customerRecontactReviewDays(["2026-10-01", "2026-10-02", "2026-10-03"]), 7);
+  assert.equal(customerRecontactReviewDays(["2026-01-01", "2026-05-01", "2026-09-01"]), 90);
+});
+
+test("la acción acepta únicamente los dos motivos aprobados para clientes", () => {
+  assert.match(actions, /dismissCustomerRecontactAction/);
+  assert.match(actions, /already_customer/);
+  assert.match(actions, /service_rejected/);
+  assert.match(actions, /dismissCustomerRecontact\(session/);
+  assert.match(actions, /Tipo de eliminación inválido/);
 });
