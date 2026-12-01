@@ -42,6 +42,11 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
   const activeMeta = LANE_META.find((item) => item.lane === activeLane) ?? LANE_META[0];
   const urgent = visibleMissions.filter((mission) => mission.urgency === "ahora").length;
 
+  async function submitRecontactDismissal(formData: FormData) {
+    await dismissCustomerRecontactAction(formData);
+    setDismissMission(null);
+  }
+
   return (
     <div className="grid gap-4">
       <section aria-label="Tipos de misión comercial" className="grid gap-3 sm:grid-cols-3" role="tablist">
@@ -151,7 +156,7 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
               <h2 className="text-xl font-black text-[#0f172a]" id="dismiss-recontact-title">Eliminar recontacto</h2>
               <p className="mt-1 text-sm font-medium text-[#64748b]">Indicá por qué {dismissMission.title.toLocaleLowerCase("es")} ya no debe aparecer en este ciclo.</p>
             </div>
-            <form action={dismissCustomerRecontactAction} className="grid gap-4" onSubmit={() => setDismissMission(null)}>
+            <form action={submitRecontactDismissal} className="grid gap-4">
               <input name="missionKey" type="hidden" value={dismissMission.id} />
               <input name="customerId" type="hidden" value={dismissMission.entityId} />
               <fieldset className="grid gap-2">

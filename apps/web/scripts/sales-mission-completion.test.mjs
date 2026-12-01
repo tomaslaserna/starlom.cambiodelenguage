@@ -83,4 +83,6 @@ test("las misiones de cliente concentran sus acciones en un menú y permiten eli
   assert.match(missions, /value="already_customer"/);
   assert.match(missions, /value="service_rejected"/);
   assert.match(missions, /mission\.phone \?/);
+  assert.match(missions, /await dismissCustomerRecontactAction\(formData\)[\s\S]*setDismissMission\(null\)/);
+  assert.doesNotMatch(missions, /onSubmit=\{\(\) => setDismissMission\(null\)\}/);
 });
