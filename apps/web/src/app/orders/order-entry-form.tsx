@@ -16,7 +16,7 @@ type OrderEntryFormProps = {
 };
 
 export function OrderEntryForm({ action, children, className }: OrderEntryFormProps) {
-  const [state, formAction] = useActionState(action, initialOrderEntryActionState);
+  const [state, formAction, pending] = useActionState(action, initialOrderEntryActionState);
 
   return (
     <form action={formAction} className={className}>
@@ -28,7 +28,9 @@ export function OrderEntryForm({ action, children, className }: OrderEntryFormPr
           {state.error}
         </div>
       ) : null}
-      {children}
+      <fieldset className="contents" disabled={pending}>
+        {children}
+      </fieldset>
     </form>
   );
 }

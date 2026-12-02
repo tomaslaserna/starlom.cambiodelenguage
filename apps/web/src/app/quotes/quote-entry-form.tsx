@@ -13,7 +13,7 @@ type QuoteEntryFormProps = {
 };
 
 export function QuoteEntryForm({ action, children, className, id }: QuoteEntryFormProps) {
-  const [state, formAction] = useActionState(action, initialCreateQuoteState);
+  const [state, formAction, pending] = useActionState(action, initialCreateQuoteState);
 
   return (
     <form action={formAction} className={className} id={id}>
@@ -25,7 +25,9 @@ export function QuoteEntryForm({ action, children, className, id }: QuoteEntryFo
           {state.error}
         </div>
       ) : null}
-      {children}
+      <fieldset className="contents" disabled={pending}>
+        {children}
+      </fieldset>
     </form>
   );
 }

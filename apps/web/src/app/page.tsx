@@ -1,4 +1,5 @@
 import { ModulePage } from "@/components/module-page";
+import { PwaInstallCard } from "@/components/pwa-install-card";
 import {
   AppIcon,
   Button,
@@ -176,6 +177,7 @@ export default async function Home() {
       title="Inicio"
     >
       <div className="grid gap-4">
+        <PwaInstallCard />
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard icon={<AppIcon className="h-5 w-5" name="warning" />} label="Vencidos" tone="danger" value={overdueCount} />
           <StatCard icon={<AppIcon className="h-5 w-5" name="clock" />} label="Pendientes para vos" tone="accent" value={pendingTasks.length} />
