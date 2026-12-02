@@ -116,7 +116,7 @@ export function mergeProspectCandidates(candidates: ProspectCandidateInput[]): M
   return [...groups.values()].map((group) => {
     const ordered = [...group].sort((a, b) => SOURCE_PRIORITY[a.sourceType] - SOURCE_PRIORITY[b.sourceType]);
     const primary = ordered[0]!;
-    const first = <K extends keyof ProspectCandidateInput>(key: K): ProspectCandidateInput[K] =>
+    const first = <K extends keyof ProspectCandidateInput>(key: K): ProspectCandidateInput[K] | undefined =>
       ordered.find((candidate) => candidate[key] !== undefined && candidate[key] !== null && String(candidate[key]).trim() !== "")?.[key];
     const phone = ordered.map((candidate) => normalizeProspectPhone(candidate.phone)).find(Boolean) ?? "";
     const email = ordered.map((candidate) => String(candidate.email ?? "").trim().toLowerCase()).find((value) => value.includes("@")) ?? "";
