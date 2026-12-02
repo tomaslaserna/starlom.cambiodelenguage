@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist_Mono, Manrope, Poppins } from "next/font/google";
 import { Suspense } from "react";
 import { NavigationProgress } from "@/components/navigation-progress";
+import { pwaMetadata } from "@/lib/pwa-metadata";
 import "./globals.css";
 
 const poppins = Poppins({
@@ -26,6 +27,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Starlim",
   description: "Panel operativo de Starlim.",
+  ...pwaMetadata,
 };
 
 export const viewport: Viewport = {
