@@ -6,9 +6,12 @@ import { PGlite } from "@electric-sql/pglite";
 const migrationsUrl = new URL("../../../supabase/migrations/", import.meta.url);
 
 function migrationSql() {
-  const matches = readdirSync(migrationsUrl).filter((name) => name.endsWith("_mobile_push_subscriptions.sql"));
-  assert.equal(matches.length, 1, `expected one mobile push migration, found ${matches.length}`);
-  return readFileSync(new URL(matches[0], migrationsUrl), "utf8");
+  const matches = readdirSync(migrationsUrl).filter((name) =>
+    name.endsWith("_mobile_push_subscriptions.sql")
+    || name.endsWith("_mobile_push_foreign_key_indexes.sql"),
+  ).sort();
+  assert.ok(matches.length >= 1, "expected mobile push migrations");
+  return matches.map((name) => readFileSync(new URL(name, migrationsUrl), "utf8")).join("\n");
 }
 
 test("push subscriptions stay server-only and deduplicate endpoints and deliveries", async () => {
@@ -75,6 +78,37 @@ test("push subscriptions stay server-only and deduplicate endpoints and deliveri
       db.exec("UPDATE push_subscriptions SET collections_enabled = false, calendar_enabled = false"),
       /one_preference|push preference/i,
     );
+
+    const uncovered = await db.query(`
+      SELECT con.conname
+      FROM pg_constraint con
+      WHERE con.contype = 'f'
+        AND con.conrelid IN ('push_subscriptions'::regclass, 'push_notification_deliveries'::regclass)
+        AND NOT EXISTS (
+          SELECT 1 FROM pg_index idx
+          WHERE idx.indrelid = con.conrelid
+            AND con.conkey <@ idx.indkey::smallint[]
+        )
+      ORDER BY con.conname
+    `);
+    assert.deepEqual(uncovered.rows, []);
+
+    const expectedIndexes = await db.query(`
+      SELECT indexname
+      FROM pg_indexes
+      WHERE schemaname = 'public'
+        AND indexname IN (
+          'push_subscriptions_user_idx',
+          'push_notification_deliveries_user_idx',
+          'push_notification_deliveries_subscription_tenant_idx'
+        )
+      ORDER BY indexname
+    `);
+    assert.deepEqual(expectedIndexes.rows, [
+      { indexname: 'push_notification_deliveries_subscription_tenant_idx' },
+      { indexname: 'push_notification_deliveries_user_idx' },
+      { indexname: 'push_subscriptions_user_idx' },
+    ]);
   } finally {
     await db.close();
   }

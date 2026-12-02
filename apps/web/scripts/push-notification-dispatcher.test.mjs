@@ -43,7 +43,7 @@ function loadDispatcher({ reservations = [true], send = async () => undefined } 
     },
   };
   const dispatcher = compile("../src/lib/push-notification-dispatcher.ts", {
-    "web-push": { __esModule: true, default: webPush },
+    "web-push": webPush,
     "@/lib/env": { envValue: (key) => ({ NEXT_PUBLIC_VAPID_PUBLIC_KEY: "public", VAPID_PRIVATE_KEY: "private", VAPID_SUBJECT: "mailto:admin@starlim.com.ar" })[key] },
     "@/lib/push-notification-events": { listDuePushEvents: async () => [event] },
     "@/lib/db": {

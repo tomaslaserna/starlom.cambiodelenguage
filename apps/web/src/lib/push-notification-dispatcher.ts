@@ -1,4 +1,4 @@
-import webPush from "web-push";
+import * as webPush from "web-push";
 import { withCompanyContext } from "@/lib/db";
 import { envValue } from "@/lib/env";
 import { listDuePushEvents, type PushEvent } from "@/lib/push-notification-events";

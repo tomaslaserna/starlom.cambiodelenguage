@@ -183,9 +183,10 @@ export async function listDuePushEvents(now: Date = new Date()): Promise<PushEve
     for (const reminder of reminders) {
       const occurrence = reminderOccurrence(reminder, now);
       if (!occurrence) continue;
+      if (!reminder.recipient_username) continue;
       const recipientsForReminder = recipients.filter((recipient) =>
         recipient.calendar_enabled
-        && (!reminder.recipient_username || recipient.username === reminder.recipient_username),
+        && recipient.username === reminder.recipient_username,
       );
       for (const recipient of recipientsForReminder) {
         events.push({

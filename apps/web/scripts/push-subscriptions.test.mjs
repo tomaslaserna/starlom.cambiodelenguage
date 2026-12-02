@@ -124,6 +124,7 @@ test("the subscription route authenticates writes and never returns the private 
 
   assert.equal(authenticated, 2);
   assert.equal(saved, 1);
+  assert.deepEqual(response.body, { ok: true });
   assert.deepEqual(status.body, { ok: true, publicKey: "public-vapid-key", subscriptions: [] });
   assert.equal(JSON.stringify(status.body).includes("private"), false);
 });

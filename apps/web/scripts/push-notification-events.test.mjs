@@ -60,6 +60,7 @@ test("calendar reminders dispatch in the current five-minute window to their ass
       { source: "personal", id: "42", recipient_username: "otro", scheduled_at: "2026-12-02T12:03:00.000Z" },
       { source: "assigned", id: "43", recipient_username: "operador", scheduled_at: "2026-12-02T11:58:59.000Z" },
       { source: "personal", id: "44", recipient_username: "augusto", scheduled_at: null, recurrence_type: "diaria", recurrence_time: "09:02", recurrence_active: true },
+      { source: "personal", id: "45", recipient_username: "", scheduled_at: "2026-12-02T12:04:00.000Z" },
     ],
   });
 
