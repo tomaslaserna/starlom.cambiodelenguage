@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist_Mono, Manrope, Poppins } from "next/font/google";
 import { Suspense } from "react";
 import { NavigationProgress } from "@/components/navigation-progress";
+import { PwaLifecycle } from "@/components/pwa-lifecycle";
 import { pwaMetadata } from "@/lib/pwa-metadata";
 import "./globals.css";
 
@@ -48,7 +49,7 @@ export default function RootLayout({
         <Suspense fallback={null}>
           <NavigationProgress />
         </Suspense>
-        {children}
+        <PwaLifecycle>{children}</PwaLifecycle>
       </body>
     </html>
   );
