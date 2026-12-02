@@ -84,7 +84,13 @@ export type CalendarActivityCommand =
       type: "edit";
       patch: Partial<Pick<CalendarActivityDraft, "title" | "description" | "priority" | "startsAt" | "dueAt" | "remindAt" | "recurrence">>;
     }
-  | { type: "complete"; note?: string };
+  | { type: "start" }
+  | { type: "wait"; followUpAt: string }
+  | { type: "complete"; note?: string }
+  | { type: "snooze"; until: string }
+  | { type: "reschedule"; startsAt?: string | null; dueAt: string; remindAt?: string | null }
+  | { type: "reassign"; assigneeProfileId: string }
+  | { type: "cancel"; reason: string };
 
 type CalendarActivityRow = {
   id: string;
@@ -257,6 +263,20 @@ export async function listCalendarActivities(
   return result.rows.map(mapActivity);
 }
 
+export async function listCalendarAssignees(session: AuthSession) {
+  const result = await queryWithCompanyContext<{ id: string; name: string }>(
+    session.companyId,
+    `SELECT p.id::text, COALESCE(NULLIF(p.full_name, ''), p.username, p.email) AS name
+     FROM profiles p
+     JOIN usuario_empresa ue ON ue.id_usuario = p.id
+     WHERE ue.empresa_id = $1 AND ue.activo = true AND p.active = true
+     ORDER BY name`,
+    [session.companyId],
+    { cache: false },
+  );
+  return result.rows;
+}
+
 export async function createCalendarActivity(
   session: AuthSession,
   draft: CalendarActivityDraft,
@@ -341,6 +361,21 @@ export async function createCalendarActivity(
   });
 }
 
+function nextOccurrence(value: string, recurrence: CalendarRecurrence) {
+  const date = new Date(value);
+  const interval = Math.max(1, recurrence.interval ?? 1);
+  if (recurrence.type === "daily") date.setUTCDate(date.getUTCDate() + interval);
+  else if (recurrence.type === "weekly") date.setUTCDate(date.getUTCDate() + 7 * interval);
+  else if (recurrence.type === "monthly") date.setUTCMonth(date.getUTCMonth() + interval);
+  else return null;
+  return date.toISOString();
+}
+
+function shiftedTimestamp(value: string | null, base: string, nextBase: string) {
+  if (!value) return null;
+  return new Date(Date.parse(value) + Date.parse(nextBase) - Date.parse(base)).toISOString();
+}
+
 export async function updateCalendarActivity(
   session: AuthSession,
   id: string,
@@ -356,96 +391,164 @@ export async function updateCalendarActivity(
   return withCompanyContext(session.companyId, async (client) => {
     const manager = MANAGER_ROLES.has(normalizedRole(session.role));
     const current = await client.query<CalendarActivityRow>(
-      `
-        SELECT *
-        FROM calendar_activities
-        WHERE id = $1::uuid
-          AND empresa_id = $2
-          AND ($3::boolean OR creator_profile_id = $4::uuid OR owner_profile_id = $4::uuid OR assignee_profile_id = $4::uuid)
-        FOR UPDATE
-      `,
+      `SELECT * FROM calendar_activities
+       WHERE id = $1::uuid AND empresa_id = $2
+         AND ($3::boolean OR creator_profile_id = $4::uuid OR owner_profile_id = $4::uuid OR assignee_profile_id = $4::uuid)
+       FOR UPDATE`,
       [id, session.companyId, manager, session.userId],
     );
     const existing = current.rows[0];
     if (!existing) throw new ApiError(404, "Actividad no encontrada o no autorizada");
-    if (Number(existing.version) !== expectedVersion) {
-      throw new ApiError(409, "La actividad fue modificada por otra persona. Actualiza la agenda e intenta de nuevo");
-    }
-    if (existing.workflow_status === "completed" || existing.workflow_status === "cancelled") {
-      throw new ApiError(409, "La actividad ya esta cerrada");
-    }
+    if (Number(existing.version) !== expectedVersion) throw new ApiError(409, "La actividad fue modificada por otra persona. Actualiza la agenda e intenta de nuevo");
+    if (existing.workflow_status === "completed" || existing.workflow_status === "cancelled") throw new ApiError(409, "La actividad ya esta cerrada");
+    const creatorOrManager = manager || existing.creator_profile_id === session.userId;
+
+    const audit = async (row: CalendarActivityRow, eventType: string, payload: Record<string, unknown>) => {
+      await client.query(
+        `INSERT INTO calendar_activity_events (
+           activity_id, empresa_id, actor_profile_id, event_type,
+           previous_version, resulting_version, payload
+         ) VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, $7::jsonb)`,
+        [id, session.companyId, session.userId, eventType, expectedVersion, row.version, JSON.stringify(payload)],
+      );
+      return mapActivity(row);
+    };
 
     if (command.type === "complete") {
       const note = String(command.note ?? "").trim();
       if (existing.requires_completion_note && !note) throw new ApiError(400, "La nota de cierre es obligatoria");
       const completed = await client.query<CalendarActivityRow>(
-        `
-          UPDATE calendar_activities
-          SET workflow_status = 'completed', completion_note = $1,
-              completed_at = now(), completed_by_profile_id = $2::uuid,
-              version = version + 1, updated_at = now()
-          WHERE id = $3::uuid AND empresa_id = $4 AND version = $5
-          RETURNING *
-        `,
+        `UPDATE calendar_activities
+         SET workflow_status = 'completed', completion_note = $1,
+             completed_at = now(), completed_by_profile_id = $2::uuid,
+             version = version + 1, updated_at = now()
+         WHERE id = $3::uuid AND empresa_id = $4 AND version = $5
+         RETURNING *`,
         [note || null, session.userId, id, session.companyId, expectedVersion],
       );
       const row = completed.rows[0];
       if (!row) throw new ApiError(409, "La actividad fue modificada por otra persona. Actualiza la agenda e intenta de nuevo");
-      await client.query(
-        `INSERT INTO calendar_activity_events (
-           activity_id, empresa_id, actor_profile_id, event_type,
-           previous_version, resulting_version, payload
-         ) VALUES ($1::uuid, $2, $3::uuid, 'completed', $4, $5, $6::jsonb)`,
-        [id, session.companyId, session.userId, expectedVersion, row.version, JSON.stringify({ note: note || null })],
-      );
-      return mapActivity(row);
+      const base = existing.starts_at || existing.due_at || existing.remind_at;
+      const nextStart = base ? nextOccurrence(base, existing.recurrence) : null;
+      if (nextStart) {
+        await client.query(
+          `INSERT INTO calendar_activities (
+             empresa_id, creator_profile_id, owner_profile_id, assignee_profile_id,
+             kind, workflow_status, priority, title, description, starts_at, due_at,
+             remind_at, recurrence, entity_type, entity_id, source_type, source_id,
+             source_metadata, requires_completion_note
+           ) VALUES (
+             $1, $2::uuid, $3::uuid, $4::uuid, $5, 'planned', $6, $7, $8,
+             $9::timestamptz, $10::timestamptz, $11::timestamptz, $12::jsonb,
+             $13, $14, 'recurrence', $15, $16::jsonb, $17
+           )
+           ON CONFLICT (empresa_id, source_type, source_id)
+             WHERE source_type IS NOT NULL AND source_id IS NOT NULL
+           DO NOTHING
+           RETURNING id`,
+          [
+            session.companyId, existing.creator_profile_id, existing.owner_profile_id, existing.assignee_profile_id,
+            existing.kind, existing.priority, existing.title, existing.description,
+            existing.starts_at ? shiftedTimestamp(existing.starts_at, base!, nextStart) : nextStart,
+            shiftedTimestamp(existing.due_at, base!, nextStart), shiftedTimestamp(existing.remind_at, base!, nextStart),
+            JSON.stringify(existing.recurrence), existing.entity_type, existing.entity_id,
+            `${id}:${nextStart}`, JSON.stringify({ previousActivityId: id }), existing.requires_completion_note,
+          ],
+        );
+      }
+      return audit(row, "completed", { note: note || null, nextOccurrenceAt: nextStart });
     }
 
-    const result = await client.query<CalendarActivityRow>(
-      `
-        UPDATE calendar_activities
-        SET title = COALESCE($1, title),
-            description = COALESCE($2, description),
-            priority = COALESCE($3, priority),
-            starts_at = CASE WHEN $4::boolean THEN $5::timestamptz ELSE starts_at END,
-            due_at = CASE WHEN $6::boolean THEN $7::timestamptz ELSE due_at END,
-            remind_at = CASE WHEN $8::boolean THEN $9::timestamptz ELSE remind_at END,
-            recurrence = COALESCE($10::jsonb, recurrence),
-            version = version + 1,
-            updated_at = now()
-        WHERE id = $11::uuid
-          AND empresa_id = $12
-          AND version = $13
-        RETURNING *
-      `,
-      [
-        patch.title?.trim() || null,
-        patch.description?.trim() ?? null,
-        patch.priority ?? null,
-        patch.startsAt !== undefined,
-        timestampOrNull(patch.startsAt, "Inicio"),
-        patch.dueAt !== undefined,
-        timestampOrNull(patch.dueAt, "Vencimiento"),
-        patch.remindAt !== undefined,
-        timestampOrNull(patch.remindAt, "Aviso"),
-        patch.recurrence ? JSON.stringify(validatedRecurrence(patch.recurrence)) : null,
-        id,
-        session.companyId,
-        expectedVersion,
-      ],
-    );
+    let result: { rows: CalendarActivityRow[] };
+    let eventType: string = command.type;
+    let payload: Record<string, unknown> = {};
+
+    if (command.type === "start") {
+      result = await client.query<CalendarActivityRow>(
+        `UPDATE calendar_activities SET workflow_status = 'in_progress', version = version + 1, updated_at = now()
+         WHERE id = $1::uuid AND empresa_id = $2 AND version = $3 RETURNING *`,
+        [id, session.companyId, expectedVersion],
+      );
+    } else if (command.type === "wait") {
+      const followUpAt = timestampOrNull(command.followUpAt, "Seguimiento");
+      if (!followUpAt || Date.parse(followUpAt) <= Date.now()) throw new ApiError(400, "El seguimiento debe tener una fecha futura");
+      result = await client.query<CalendarActivityRow>(
+        `UPDATE calendar_activities SET workflow_status = 'waiting', due_at = $1::timestamptz,
+           remind_at = $1::timestamptz, version = version + 1, updated_at = now()
+         WHERE id = $2::uuid AND empresa_id = $3 AND version = $4 RETURNING *`,
+        [followUpAt, id, session.companyId, expectedVersion],
+      );
+      payload = { followUpAt };
+    } else if (command.type === "snooze") {
+      const until = timestampOrNull(command.until, "Aviso");
+      if (!until || Date.parse(until) <= Date.now()) throw new ApiError(400, "El nuevo aviso debe tener una fecha futura");
+      result = await client.query<CalendarActivityRow>(
+        `UPDATE calendar_activities SET remind_at = $1::timestamptz,
+           version = version + 1, updated_at = now()
+         WHERE id = $2::uuid AND empresa_id = $3 AND version = $4 RETURNING *`,
+        [until, id, session.companyId, expectedVersion],
+      );
+      payload = { until };
+    } else if (command.type === "reschedule") {
+      const dueAt = timestampOrNull(command.dueAt, "Vencimiento");
+      const startsAt = timestampOrNull(command.startsAt, "Inicio");
+      const remindAt = timestampOrNull(command.remindAt, "Aviso");
+      if (!dueAt) throw new ApiError(400, "La nueva fecha es obligatoria");
+      result = await client.query<CalendarActivityRow>(
+        `UPDATE calendar_activities SET starts_at = $1::timestamptz, due_at = $2::timestamptz,
+           remind_at = $3::timestamptz, workflow_status = 'planned', version = version + 1, updated_at = now()
+         WHERE id = $4::uuid AND empresa_id = $5 AND version = $6 RETURNING *`,
+        [startsAt, dueAt, remindAt, id, session.companyId, expectedVersion],
+      );
+      payload = { startsAt, dueAt, remindAt };
+    } else if (command.type === "reassign") {
+      if (!creatorOrManager) throw new ApiError(403, "Solo quien creó la actividad o un responsable de equipo puede reasignarla");
+      if (!UUID_PATTERN.test(command.assigneeProfileId)) throw new ApiError(400, "Responsable invalido");
+      const assignee = await client.query(
+        `SELECT p.id FROM profiles p JOIN usuario_empresa ue ON ue.id_usuario = p.id
+         WHERE p.id = $1::uuid AND ue.empresa_id = $2 AND ue.activo = true AND p.active = true LIMIT 1`,
+        [command.assigneeProfileId, session.companyId],
+      );
+      if (!assignee.rows[0]) throw new ApiError(404, "El responsable seleccionado ya no esta activo en esta empresa");
+      result = await client.query<CalendarActivityRow>(
+        `UPDATE calendar_activities SET assignee_profile_id = $1::uuid, kind = 'delegated',
+           version = version + 1, updated_at = now()
+         WHERE id = $2::uuid AND empresa_id = $3 AND version = $4 RETURNING *`,
+        [command.assigneeProfileId, id, session.companyId, expectedVersion],
+      );
+      payload = { assigneeProfileId: command.assigneeProfileId };
+    } else if (command.type === "cancel") {
+      if (!creatorOrManager) throw new ApiError(403, "Solo quien creó la actividad o un responsable de equipo puede cancelarla");
+      const reason = String(command.reason ?? "").trim();
+      if (!reason) throw new ApiError(400, "El motivo de cancelación es obligatorio");
+      result = await client.query<CalendarActivityRow>(
+        `UPDATE calendar_activities SET workflow_status = 'cancelled', cancellation_reason = $1,
+           cancelled_at = now(), cancelled_by_profile_id = $2::uuid,
+           version = version + 1, updated_at = now()
+         WHERE id = $3::uuid AND empresa_id = $4 AND version = $5 RETURNING *`,
+        [reason, session.userId, id, session.companyId, expectedVersion],
+      );
+      payload = { reason };
+    } else {
+      result = await client.query<CalendarActivityRow>(
+        `UPDATE calendar_activities SET title = COALESCE($1, title), description = COALESCE($2, description),
+           priority = COALESCE($3, priority), starts_at = CASE WHEN $4::boolean THEN $5::timestamptz ELSE starts_at END,
+           due_at = CASE WHEN $6::boolean THEN $7::timestamptz ELSE due_at END,
+           remind_at = CASE WHEN $8::boolean THEN $9::timestamptz ELSE remind_at END,
+           recurrence = COALESCE($10::jsonb, recurrence), version = version + 1, updated_at = now()
+         WHERE id = $11::uuid AND empresa_id = $12 AND version = $13 RETURNING *`,
+        [patch.title?.trim() || null, patch.description?.trim() ?? null, patch.priority ?? null,
+          patch.startsAt !== undefined, timestampOrNull(patch.startsAt, "Inicio"), patch.dueAt !== undefined,
+          timestampOrNull(patch.dueAt, "Vencimiento"), patch.remindAt !== undefined,
+          timestampOrNull(patch.remindAt, "Aviso"), patch.recurrence ? JSON.stringify(validatedRecurrence(patch.recurrence)) : null,
+          id, session.companyId, expectedVersion],
+      );
+      eventType = "edited";
+      payload = { fields: Object.keys(patch) };
+    }
     const row = result.rows[0];
     if (!row) throw new ApiError(409, "La actividad fue modificada por otra persona. Actualiza la agenda e intenta de nuevo");
-    await client.query(
-      `
-        INSERT INTO calendar_activity_events (
-          activity_id, empresa_id, actor_profile_id, event_type,
-          previous_version, resulting_version, payload
-        ) VALUES ($1::uuid, $2, $3::uuid, 'edited', $4, $5, $6::jsonb)
-      `,
-      [id, session.companyId, session.userId, expectedVersion, row.version, JSON.stringify({ fields: Object.keys(patch) })],
-    );
-    return mapActivity(row);
+    return audit(row, eventType, payload);
   });
 }
 

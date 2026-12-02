@@ -3,6 +3,7 @@ import { ModulePage } from "@/components/module-page";
 import { normalizeRole, requireStaffSession } from "@/lib/auth";
 import {
   listCalendarActivities,
+  listCalendarAssignees,
   type CalendarActivityView,
 } from "@/lib/calendar-activities";
 
@@ -31,14 +32,17 @@ export default async function CalendarPage({
     : "today";
   const requestedMode = single(params.mode);
   const mode = MODES.has(requestedMode ?? "agenda") ? requestedMode ?? "agenda" : "agenda";
-  const activities = await listCalendarActivities(session, {
-    view,
-    search: single(params.search),
-    assigneeProfileId: single(params.assignee),
-    from: single(params.from),
-    to: single(params.to),
-    limit: 250,
-  });
+  const [activities, assignees] = await Promise.all([
+    listCalendarActivities(session, {
+      view,
+      search: single(params.search),
+      assigneeProfileId: single(params.assignee),
+      from: single(params.from),
+      to: single(params.to),
+      limit: 250,
+    }),
+    listCalendarAssignees(session),
+  ]);
 
   return (
     <ModulePage
@@ -49,6 +53,7 @@ export default async function CalendarPage({
     >
       <CalendarWorkspace
         activities={activities}
+        assignees={assignees}
         canViewTeam={canViewTeam}
         crmMode={crmMode}
         mode={mode as "agenda" | "week" | "month"}
