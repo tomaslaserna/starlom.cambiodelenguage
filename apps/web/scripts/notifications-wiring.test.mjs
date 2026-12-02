@@ -35,6 +35,7 @@ test("both bell views receive only their employee's snapshot from one polling pr
   const require = createRequire(import.meta.url);
   const pollingOptions = [];
   const imports = {
+    "@/components/push-notification-settings": { PushNotificationSettings: () => null },
     "@/components/use-visibility-aware-polling": {
       useVisibilityAwarePolling: (_refresh, options) => pollingOptions.push(options),
     },

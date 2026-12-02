@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { AppIcon, cn } from "@/components/ui";
+import { PushNotificationSettings } from "@/components/push-notification-settings";
 import { useVisibilityAwarePolling } from "@/components/use-visibility-aware-polling";
 import {
   type OperationalNotification,
@@ -226,7 +227,8 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
             </div>
           )}
         </div>
-        <div className="border-t border-[#e2e8f0] px-4 py-2.5 text-center text-[11px] font-medium text-[#64748b]">
+        <div className="space-y-2 border-t border-[#e2e8f0] px-4 py-2.5 text-center text-[11px] font-medium text-[#64748b]">
+          <PushNotificationSettings />
           <button type="button" aria-pressed={!muted} onClick={() => {
             setMuted(!muted);
             try {

@@ -46,3 +46,43 @@ self.addEventListener("fetch", (event) => {
     }),
   );
 });
+
+const PUSH_DESTINATIONS = new Set(["/payments/accounts", "/calendar"]);
+
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try {
+    payload = event.data?.json() || {};
+  } catch {
+    payload = {};
+  }
+  const category = payload.category === "collections" ? "collections" : "calendar";
+  const href = PUSH_DESTINATIONS.has(payload.href) ? payload.href : "/";
+  const title = typeof payload.title === "string" && payload.title ? payload.title : "Starlim";
+  const body = typeof payload.body === "string" && payload.body
+    ? payload.body
+    : "Abrí Starlim para revisar tus tareas.";
+  event.waitUntil(self.registration.showNotification(title, {
+    body,
+    icon: "/icons/icon-192.png",
+    badge: "/icons/icon-192.png",
+    tag: `starlim-${category}`,
+    renotify: false,
+    data: { href },
+  }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const rawHref = event.notification.data?.href;
+  const href = PUSH_DESTINATIONS.has(rawHref) ? rawHref : "/";
+  const destination = new URL(href, self.location.origin).href;
+  event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (windows) => {
+    const existing = windows.find((client) => new URL(client.url).origin === self.location.origin);
+    if (existing) {
+      if ("navigate" in existing) await existing.navigate(destination);
+      return existing.focus();
+    }
+    return self.clients.openWindow(destination);
+  }));
+});

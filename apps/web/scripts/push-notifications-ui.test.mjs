@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import vm from "node:vm";
+
+const webRoot = join(import.meta.dirname, "..");
+
+test("push availability explains iPhone installation and unsupported browsers", async () => {
+  const helperPath = join(webRoot, "src/lib/push-browser.ts");
+  assert.equal(existsSync(helperPath), true, "push browser helper must exist");
+  const helper = await import(new URL(`../src/lib/push-browser.ts?${Date.now()}`, import.meta.url));
+
+  assert.equal(helper.pushAvailability({ platform: "ios-manual", serviceWorker: true, pushManager: true, notifications: true }), "install-required");
+  assert.equal(helper.pushAvailability({ platform: "installed", serviceWorker: true, pushManager: true, notifications: true }), "available");
+  assert.equal(helper.pushAvailability({ platform: "browser", serviceWorker: false, pushManager: false, notifications: false }), "unsupported");
+  assert.deepEqual(Array.from(helper.urlBase64ToUint8Array("AQIDBA")), [1, 2, 3, 4]);
+});
+
+function loadWorker() {
+  const listeners = new Map();
+  const shown = [];
+  const opened = [];
+  const focused = [];
+  const context = {
+    URL,
+    fetch: async () => ({ ok: true, clone: () => ({}) }),
+    caches: {
+      open: async () => ({ addAll: async () => undefined, put: async () => undefined }),
+      keys: async () => [],
+      delete: async () => true,
+      match: async () => null,
+    },
+    self: {
+      location: { origin: "https://starlim.vercel.app" },
+      addEventListener: (name, listener) => listeners.set(name, listener),
+      clients: {
+        claim: async () => undefined,
+        matchAll: async () => [{ url: "https://starlim.vercel.app/", focus: async () => focused.push(true), navigate: async (url) => opened.push(url) }],
+        openWindow: async (url) => opened.push(url),
+      },
+      registration: { showNotification: async (title, options) => shown.push({ title, options }) },
+    },
+  };
+  vm.runInNewContext(readFileSync(join(webRoot, "public/sw.js"), "utf8"), context);
+  return { listeners, shown, opened, focused };
+}
+
+test("service worker shows private generic pushes and opens only internal destinations", async () => {
+  const worker = loadWorker();
+  let pushPromise;
+  worker.listeners.get("push")({
+    data: { json: () => ({ title: "Cobros pendientes", body: "Abrí Starlim para revisar tus tareas.", href: "/payments/accounts", category: "collections" }) },
+    waitUntil: (promise) => { pushPromise = promise; },
+  });
+  await pushPromise;
+  assert.equal(worker.shown.length, 1);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(worker.shown[0])),
+    {
+      title: "Cobros pendientes",
+      options: {
+        body: "Abrí Starlim para revisar tus tareas.",
+        icon: "/icons/icon-192.png",
+        badge: "/icons/icon-192.png",
+        tag: "starlim-collections",
+        renotify: false,
+        data: { href: "/payments/accounts" },
+      },
+    },
+  );
+
+  let clickPromise;
+  let closed = false;
+  worker.listeners.get("notificationclick")({
+    notification: { data: { href: "https://evil.example/steal" }, close: () => { closed = true; } },
+    waitUntil: (promise) => { clickPromise = promise; },
+  });
+  await clickPromise;
+  assert.equal(closed, true);
+  assert.deepEqual(worker.opened, ["https://starlim.vercel.app/"]);
+  assert.deepEqual(worker.focused, [true]);
+});
