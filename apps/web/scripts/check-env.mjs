@@ -15,6 +15,10 @@ requiredAny(
 );
 required("SUPABASE_SERVICE_ROLE_KEY");
 required("STARLIM_SESSION_SECRET");
+required("NEXT_PUBLIC_VAPID_PUBLIC_KEY");
+required("VAPID_PRIVATE_KEY");
+required("VAPID_SUBJECT");
+required("CRON_SECRET");
 
 if (!value("DATABASE_URL")) {
   required("SUPABASE_DB_HOST");
