@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { completeTask, completionInputFromBody, createTask } from "@/lib/tasks";
-import { positiveId, uuidParam } from "@/lib/request-body";
+import { uuidParam } from "@/lib/request-body";
 import { requireApiSession } from "@/lib/route-auth";
 import { scheduleLeadReminder } from "@/lib/leads";
 
@@ -37,7 +37,7 @@ export async function createCalendarTaskAction(formData: FormData) {
 
 export async function completeCalendarTaskAction(formData: FormData) {
   const session = await requireApiSession();
-  const id = positiveId(String(formData.get("id") ?? ""), "Tarea");
+  const id = uuidParam(String(formData.get("id") ?? ""), "Tarea");
   await completeTask(session, id, completionInputFromBody({ message: String(formData.get("message") ?? "") }));
   revalidatePath("/");
   revalidatePath("/calendar");

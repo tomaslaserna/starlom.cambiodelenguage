@@ -82,14 +82,14 @@ ALTER TABLE public.calendar_activity_events ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS calendar_activities_starlim_app_tenant ON public.calendar_activities;
 CREATE POLICY calendar_activities_starlim_app_tenant ON public.calendar_activities
   FOR ALL TO starlim_app
-  USING (empresa_id = NULLIF(current_setting('app.empresa_id', true), '')::bigint)
-  WITH CHECK (empresa_id = NULLIF(current_setting('app.empresa_id', true), '')::bigint);
+  USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::bigint)
+  WITH CHECK (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::bigint);
 
 DROP POLICY IF EXISTS calendar_activity_events_starlim_app_tenant ON public.calendar_activity_events;
 CREATE POLICY calendar_activity_events_starlim_app_tenant ON public.calendar_activity_events
   FOR ALL TO starlim_app
-  USING (empresa_id = NULLIF(current_setting('app.empresa_id', true), '')::bigint)
-  WITH CHECK (empresa_id = NULLIF(current_setting('app.empresa_id', true), '')::bigint);
+  USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::bigint)
+  WITH CHECK (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::bigint);
 
 REVOKE ALL ON TABLE public.calendar_activities FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON TABLE public.calendar_activity_events FROM PUBLIC, anon, authenticated, service_role;

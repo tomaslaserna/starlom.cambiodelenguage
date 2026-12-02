@@ -1,7 +1,7 @@
 import { type NextRequest } from "next/server";
 import { handleApiError, ok } from "@/lib/api-response";
 import { completeTask, completionInputFromBody } from "@/lib/tasks";
-import { positiveId, readRequestBody } from "@/lib/request-body";
+import { readRequestBody, uuidParam } from "@/lib/request-body";
 import { requireApiSession } from "@/lib/route-auth";
 
 export const runtime = "nodejs";
@@ -17,7 +17,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     const body = await readRequestBody(request);
     const data = await completeTask(
       session,
-      positiveId(id, "Tarea"),
+      uuidParam(id, "Tarea"),
       completionInputFromBody(body),
     );
     return ok({ data });

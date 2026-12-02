@@ -57,7 +57,7 @@ function urgencyRank(task: PendingTask): number {
   return 3;
 }
 
-function TaskCompletionForm({ id }: { id: number }) {
+function TaskCompletionForm({ id }: { id: string }) {
   return (
     <form action={completeCalendarTaskAction} className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
       <input name="id" type="hidden" value={id} />

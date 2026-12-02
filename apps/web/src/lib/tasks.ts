@@ -1,6 +1,13 @@
 import { ApiError } from "@/lib/api-response";
 import type { AuthSession } from "@/lib/auth";
-import { queryWithCompanyContext, withCompanyContext } from "@/lib/db";
+import {
+  createCalendarActivity,
+  updateCalendarActivity,
+  type CalendarActivity,
+  type CalendarPriority,
+  type CalendarRecurrence,
+} from "@/lib/calendar-activities";
+import { queryWithCompanyContext } from "@/lib/db";
 import { textField, type RequestBody } from "@/lib/request-body";
 
 const PRIORITIES = new Set(["urgente", "alta", "normal"]);
@@ -19,15 +26,26 @@ function taskStatus(priority: string, deadline: string | null, completed = false
   return priority;
 }
 
+function canonicalPriority(priority: string): CalendarPriority {
+  if (priority === "urgente") return "urgent";
+  if (priority === "alta") return "high";
+  return "normal";
+}
+
+function legacyPriority(priority: CalendarPriority) {
+  if (priority === "urgent") return "urgente";
+  if (priority === "high") return "alta";
+  return "normal";
+}
+
 function taskInputFromBody(body: RequestBody) {
   const title = textField(body, "title") || textField(body, "titulo");
   if (!title) throw new ApiError(400, "El titulo es obligatorio");
   const priority = textField(body, "priority") || textField(body, "prioridad") || "normal";
   const recurrenceType = textField(body, "recurrenceType") || textField(body, "recurrencia_tipo") || "unica";
   const recurrenceDayMonth = Number(body.recurrenceDayMonth ?? body.recurrencia_dia_mes ?? 0);
-  const recurrenceDayWeek = Number(body.recurrenceDayWeek ?? body.recurrencia_dia_semana ?? 0);
+  const recurrenceDayWeek = Number(body.recurrenceDayWeek ?? body.recurrencia_dia_semana ?? -1);
   const recurrenceTime = textField(body, "recurrenceTime") || textField(body, "recurrencia_hora");
-
   return {
     title,
     description: textField(body, "description") || textField(body, "descripcion"),
@@ -35,275 +53,145 @@ function taskInputFromBody(body: RequestBody) {
     deadline: dateTimeOrNull(textField(body, "deadline") || textField(body, "fecha_limite")),
     sendAt: dateTimeOrNull(textField(body, "sendAt") || textField(body, "fecha_envio")),
     assignedTo: textField(body, "assignedTo") || textField(body, "asignado_a"),
-    recurrenceType: RECURRENCE_TYPES.has(recurrenceType) ? recurrenceType : "unica",
+    recurrenceType: (RECURRENCE_TYPES.has(recurrenceType) ? recurrenceType : "unica") as "unica" | "diaria" | "semanal" | "mensual",
     recurrenceDayMonth: Number.isInteger(recurrenceDayMonth) && recurrenceDayMonth >= 1 && recurrenceDayMonth <= 31 ? recurrenceDayMonth : null,
     recurrenceDayWeek: Number.isInteger(recurrenceDayWeek) && recurrenceDayWeek >= 0 && recurrenceDayWeek <= 6 ? recurrenceDayWeek : null,
     recurrenceTime: /^\d{2}:\d{2}$/.test(recurrenceTime) ? recurrenceTime : null,
   };
 }
 
-async function assertActiveEmployee(client: { query: (sql: string, params?: unknown[]) => Promise<{ rows: unknown[] }> }, companyId: number, username: string) {
-  const result = await client.query(
-    `
-      SELECT u.id
-      FROM usuarios u
-      JOIN usuario_empresa ue ON ue.id_usuario = u.id
-      WHERE u.usuario = $1 AND ue.empresa_id = $2 AND ue.activo = TRUE
-      LIMIT 1
-    `,
-    [username, companyId],
-  );
-  if (!result.rows[0]) throw new ApiError(404, "El destinatario no existe");
+function canonicalRecurrence(input: ReturnType<typeof taskInputFromBody>): CalendarRecurrence {
+  const type = ({ unica: "none", diaria: "daily", semanal: "weekly", mensual: "monthly" } as const)[input.recurrenceType];
+  return { type, dayOfMonth: input.recurrenceDayMonth, dayOfWeek: input.recurrenceDayWeek, time: input.recurrenceTime };
 }
+
+type TaskFacadeRow = {
+  id: string;
+  creator_profile_id: string | null;
+  owner_profile_id: string | null;
+  assignee_profile_id: string | null;
+  title: string;
+  description: string;
+  priority: CalendarPriority;
+  workflow_status: string;
+  due_at: string | null;
+  created_at: string;
+  completion_note: string | null;
+  completed_at: string | null;
+  creator_username: string | null;
+  assignee_username: string | null;
+};
 
 export async function listTaskAssignees(session: AuthSession): Promise<string[]> {
   const result = await queryWithCompanyContext<{ usuario: string }>(
     session.companyId,
-    `
-      SELECT u.usuario
-      FROM usuarios u
-      JOIN usuario_empresa ue ON ue.id_usuario = u.id
-      WHERE ue.empresa_id = $1
-        AND ue.activo = TRUE
-        AND COALESCE(u.rango, '') NOT IN ('Minorista','Mayorista')
-      ORDER BY u.usuario ASC
-    `,
-    [session.companyId],
+    `SELECT COALESCE(NULLIF(p.username, ''), p.email) AS usuario
+     FROM profiles p
+     JOIN usuario_empresa ue ON ue.id_usuario = p.id
+     WHERE ue.empresa_id = $1 AND ue.activo = true AND p.active = true
+       AND p.id <> $2::uuid
+       AND COALESCE(ue.role::text, p.role::text, '') NOT IN ('Minorista','Mayorista')
+     ORDER BY usuario ASC`,
+    [session.companyId, session.userId],
   );
-  return result.rows.map((row) => row.usuario).filter((username) => username && username !== session.username);
+  return result.rows.map((row) => row.usuario).filter(Boolean);
 }
 
 export async function listTasks(session: AuthSession, search = "", order = "prioridad") {
   const like = `%${search.replaceAll("%", "\\%").replaceAll("_", "\\_")}%`;
-  const personalOrder =
-    order === "reciente"
-      ? "fecha_creacion DESC"
-      : `CASE WHEN fecha_limite IS NOT NULL AND fecha_limite < NOW() THEN 0 ELSE 1 END,
-         CASE WHEN prioridad = 'urgente' THEN 0 WHEN prioridad = 'alta' THEN 1 ELSE 2 END,
-         fecha_creacion DESC`;
-
-  const personal = await queryWithCompanyContext<{
-    id: number;
-    titulo: string;
-    descripcion: string;
-    prioridad: string;
-    fecha_creacion: string;
-    fecha_limite: string | null;
-  }>(
+  const result = await queryWithCompanyContext<TaskFacadeRow>(
     session.companyId,
-    `
-      SELECT id, titulo, descripcion, prioridad, fecha_creacion::text, fecha_limite::text
-      FROM recordatorios
-      WHERE completado = 0
-        AND empresa_id = $1
-        AND (usuario = '' OR usuario = $2)
-        AND (fecha_envio IS NULL OR fecha_envio <= NOW())
-        AND ($3 = '' OR titulo ILIKE $4 ESCAPE '\\')
-      ORDER BY ${personalOrder}
-    `,
-    [session.companyId, session.username, search, like],
+    `SELECT a.id::text, a.creator_profile_id, a.owner_profile_id, a.assignee_profile_id,
+            a.title, a.description, a.priority, a.workflow_status,
+            a.due_at::text, a.created_at::text, a.completion_note, a.completed_at::text,
+            COALESCE(pc.username, pc.email) AS creator_username,
+            COALESCE(pa.username, pa.email) AS assignee_username
+     FROM calendar_activities a
+     LEFT JOIN profiles pc ON pc.id = a.creator_profile_id
+     LEFT JOIN profiles pa ON pa.id = a.assignee_profile_id
+     WHERE a.empresa_id = $1
+       AND (a.owner_profile_id = $2::uuid OR a.creator_profile_id = $2::uuid OR a.assignee_profile_id = $2::uuid)
+       AND ($3 = '' OR a.title ILIKE $4 ESCAPE '\\')
+     ORDER BY
+       CASE WHEN $5 = 'reciente' THEN 0 ELSE CASE a.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 ELSE 2 END END,
+       a.created_at DESC`,
+    [session.companyId, session.userId, search, like, order],
+    { cache: false },
   );
-
-  const received = await queryWithCompanyContext<{
-    id: number;
-    titulo: string;
-    descripcion: string;
-    prioridad: string;
-    fecha_creacion: string;
-    fecha_limite: string | null;
-    asignado_por: string;
-  }>(
-    session.companyId,
-    `
-      SELECT id, titulo, descripcion, prioridad, fecha_creacion::text,
-             fecha_limite::text, asignado_por
-      FROM tareas_asignadas
-      WHERE empresa_id = $1
-        AND asignado_a = $2
-        AND completado = 0
-        AND (fecha_envio IS NULL OR fecha_envio <= NOW())
-      ORDER BY CASE WHEN fecha_limite IS NOT NULL AND fecha_limite < NOW() THEN 0 ELSE 1 END,
-               CASE WHEN prioridad = 'urgente' THEN 0 WHEN prioridad = 'alta' THEN 1 ELSE 2 END,
-               fecha_creacion DESC
-    `,
-    [session.companyId, session.username],
-  );
-
-  const assigned = await queryWithCompanyContext<{
-    id: number;
-    titulo: string;
-    descripcion: string;
-    prioridad: string;
-    fecha_creacion: string;
-    fecha_limite: string | null;
-    asignado_a: string;
-    completado: number;
-    mensaje_completado: string;
-    fecha_completado: string | null;
-  }>(
-    session.companyId,
-    `
-      SELECT id, titulo, descripcion, prioridad, fecha_creacion::text,
-             fecha_limite::text, asignado_a, completado,
-             mensaje_completado, fecha_completado::text
-      FROM tareas_asignadas
-      WHERE empresa_id = $1 AND asignado_por = $2
-      ORDER BY completado ASC,
-               CASE WHEN fecha_limite IS NOT NULL AND fecha_limite < NOW() THEN 0 ELSE 1 END,
-               CASE WHEN prioridad = 'urgente' THEN 0 WHEN prioridad = 'alta' THEN 1 ELSE 2 END,
-               fecha_creacion DESC
-    `,
-    [session.companyId, session.username],
-  );
-
+  const mapped = result.rows.map((row) => ({
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    priority: legacyPriority(row.priority),
+    createdAt: row.created_at,
+    deadline: row.due_at,
+    status: taskStatus(legacyPriority(row.priority), row.due_at, row.workflow_status === "completed"),
+    completed: row.workflow_status === "completed",
+    completionMessage: row.completion_note ?? "",
+    completedAt: row.completed_at,
+    assignedBy: row.creator_username ?? "",
+    assignedTo: row.assignee_username ?? "",
+    creatorProfileId: row.creator_profile_id,
+    ownerProfileId: row.owner_profile_id,
+    assigneeProfileId: row.assignee_profile_id,
+  }));
   return {
-    personal: personal.rows.map((row) => ({
-      id: row.id,
-      title: row.titulo,
-      description: row.descripcion,
-      priority: row.prioridad,
-      createdAt: row.fecha_creacion,
-      deadline: row.fecha_limite,
-      status: taskStatus(row.prioridad, row.fecha_limite),
-    })),
-    received: received.rows.map((row) => ({
-      id: row.id,
-      title: row.titulo,
-      description: row.descripcion,
-      priority: row.prioridad,
-      createdAt: row.fecha_creacion,
-      deadline: row.fecha_limite,
-      assignedBy: row.asignado_por,
-      status: taskStatus(row.prioridad, row.fecha_limite),
-    })),
-    assigned: assigned.rows.map((row) => ({
-      id: row.id,
-      title: row.titulo,
-      description: row.descripcion,
-      priority: row.prioridad,
-      createdAt: row.fecha_creacion,
-      deadline: row.fecha_limite,
-      assignedTo: row.asignado_a,
-      completed: Number(row.completado) === 1,
-      completionMessage: row.mensaje_completado,
-      completedAt: row.fecha_completado,
-      status: taskStatus(row.prioridad, row.fecha_limite, Number(row.completado) === 1),
-    })),
+    personal: mapped.filter((task) => task.ownerProfileId === session.userId && !task.assigneeProfileId && !task.completed),
+    received: mapped.filter((task) => task.assigneeProfileId === session.userId && task.creatorProfileId !== session.userId && !task.completed),
+    assigned: mapped.filter((task) => task.creatorProfileId === session.userId && Boolean(task.assigneeProfileId)),
   };
 }
 
 export async function createTask(session: AuthSession, body: RequestBody) {
   const input = taskInputFromBody(body);
-
-  return withCompanyContext(session.companyId, async (client) => {
-    if (input.assignedTo) {
-      await assertActiveEmployee(client, session.companyId, input.assignedTo);
-      const result = await client.query<{ id: number }>(
-        `
-          INSERT INTO tareas_asignadas (
-            titulo, descripcion, prioridad, fecha_limite, fecha_envio,
-            asignado_por, asignado_a, recurrencia_tipo, recurrencia_dia_mes,
-            recurrencia_dia_semana, recurrencia_hora, recurrencia_activa, empresa_id
-          )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-          RETURNING id
-        `,
-        [
-          input.title,
-          input.description,
-          input.priority,
-          input.deadline,
-          input.sendAt,
-          session.username,
-          input.assignedTo,
-          input.recurrenceType,
-          input.recurrenceDayMonth,
-          input.recurrenceDayWeek,
-          input.recurrenceTime,
-          input.recurrenceType !== "unica",
-          session.companyId,
-        ],
-      );
-
-      return { id: result.rows[0].id, type: "assigned" };
-    }
-
-    const result = await client.query<{ id: number }>(
-      `
-        INSERT INTO recordatorios (
-          titulo, descripcion, prioridad, fecha_limite, fecha_envio, usuario,
-          recurrencia_tipo, recurrencia_dia_mes, recurrencia_dia_semana,
-          recurrencia_hora, recurrencia_activa, empresa_id
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-        RETURNING id
-      `,
-      [
-        input.title,
-        input.description,
-        input.priority,
-        input.deadline,
-        input.sendAt,
-        session.username,
-        input.recurrenceType,
-        input.recurrenceDayMonth,
-        input.recurrenceDayWeek,
-        input.recurrenceTime,
-        input.recurrenceType !== "unica",
-        session.companyId,
-      ],
+  let assigneeProfileId: string | null = null;
+  if (input.assignedTo) {
+    const assignee = await queryWithCompanyContext<{ id: string }>(
+      session.companyId,
+      `SELECT p.id::text
+       FROM profiles p
+       JOIN usuario_empresa ue ON ue.id_usuario = p.id
+       WHERE ue.empresa_id = $1 AND ue.activo = true AND p.active = true
+         AND lower(COALESCE(NULLIF(p.username, ''), p.email)) = lower($2)
+       LIMIT 1`,
+      [session.companyId, input.assignedTo],
+      { cache: false },
     );
-    return { id: result.rows[0].id, type: "personal" };
+    assigneeProfileId = assignee.rows[0]?.id ?? null;
+    if (!assigneeProfileId) throw new ApiError(404, "El responsable seleccionado ya no esta activo en esta empresa");
+  }
+  const activity = await createCalendarActivity(session, {
+    kind: assigneeProfileId ? "delegated" : "reminder",
+    title: input.title,
+    description: input.description,
+    priority: canonicalPriority(input.priority),
+    dueAt: input.deadline,
+    remindAt: input.sendAt,
+    assigneeProfileId,
+    recurrence: canonicalRecurrence(input),
+    requiresCompletionNote: Boolean(assigneeProfileId),
   });
+  return { id: activity.id, type: assigneeProfileId ? "assigned" : "personal" };
 }
 
 export function completionInputFromBody(body: RequestBody) {
   return { message: textField(body, "message") || textField(body, "mensaje") };
 }
 
-export async function completeTask(
-  session: AuthSession,
-  id: number,
-  input: ReturnType<typeof completionInputFromBody>,
-) {
-  return withCompanyContext(session.companyId, async (client) => {
-    const task = await client.query<{ id: number; titulo: string; asignado_por: string }>(
-      `
-        SELECT id, titulo, asignado_por
-        FROM tareas_asignadas
-        WHERE id = $1 AND empresa_id = $2 AND asignado_a = $3 AND completado = 0
-        LIMIT 1
-      `,
-      [id, session.companyId, session.username],
-    );
-
-    if (task.rows[0]) {
-      await client.query(
-        `
-          UPDATE tareas_asignadas
-          SET completado = 1, mensaje_completado = $1, fecha_completado = NOW()
-          WHERE id = $2 AND empresa_id = $3
-        `,
-        [input.message, id, session.companyId],
-      );
-
-      return { id, type: "assigned" };
-    }
-
-    const reminder = await client.query<{ id: number }>(
-      `
-        UPDATE recordatorios
-        SET completado = 1
-        WHERE id = $1
-          AND empresa_id = $2
-          AND (usuario = '' OR usuario = $3)
-          AND completado = 0
-        RETURNING id
-      `,
-      [id, session.companyId, session.username],
-    );
-
-    if (!reminder.rows[0]) throw new ApiError(404, "Tarea no encontrada o no autorizada");
-    return { id, type: "personal" };
-  });
+export async function completeTask(session: AuthSession, id: string, input: ReturnType<typeof completionInputFromBody>) {
+  const result = await queryWithCompanyContext<Pick<CalendarActivity, "id" | "version" | "kind">>(
+    session.companyId,
+    `SELECT id::text, version, kind
+     FROM calendar_activities
+     WHERE id = $1::uuid AND empresa_id = $2
+       AND (owner_profile_id = $3::uuid OR creator_profile_id = $3::uuid OR assignee_profile_id = $3::uuid)
+       AND workflow_status NOT IN ('completed', 'cancelled')
+     LIMIT 1`,
+    [id, session.companyId, session.userId],
+    { cache: false },
+  );
+  const activity = result.rows[0];
+  if (!activity) throw new ApiError(404, "Tarea no encontrada o no autorizada");
+  await updateCalendarActivity(session, id, Number(activity.version), { type: "complete", note: input.message });
+  return { id, type: activity.kind === "reminder" ? "personal" : "assigned" };
 }

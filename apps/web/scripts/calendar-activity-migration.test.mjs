@@ -10,7 +10,10 @@ function migrationSql() {
     .filter((name) => name.endsWith("_operational_calendar.sql"))
     .sort();
   assert.equal(matches.length, 1, "expected one operational calendar migration");
-  return readFileSync(new URL(matches[0], migrationsUrl), "utf8");
+  const sql = readFileSync(new URL(matches[0], migrationsUrl), "utf8");
+  assert.match(sql, /app\.current_empresa_id/);
+  assert.doesNotMatch(sql, /app\.empresa_id/);
+  return sql;
 }
 
 async function createFixture(db) {
