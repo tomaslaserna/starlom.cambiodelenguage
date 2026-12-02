@@ -53,14 +53,11 @@ test("collection summaries dispatch only in the 09:00 Argentina window and only 
 });
 
 test("calendar reminders dispatch in the current five-minute window to their assigned user", async () => {
+  const assignedActivityId = "11111111-1111-4111-8111-111111111111";
   const events = loadEvents({
     recipients,
     reminders: [
-      { source: "assigned", id: "41", recipient_username: "operador", scheduled_at: "2026-12-02T12:02:00.000Z" },
-      { source: "personal", id: "42", recipient_username: "otro", scheduled_at: "2026-12-02T12:03:00.000Z" },
-      { source: "assigned", id: "43", recipient_username: "operador", scheduled_at: "2026-12-02T11:58:59.000Z" },
-      { source: "personal", id: "44", recipient_username: "augusto", scheduled_at: null, recurrence_type: "diaria", recurrence_time: "09:02", recurrence_active: true },
-      { source: "personal", id: "45", recipient_username: "", scheduled_at: "2026-12-02T12:04:00.000Z" },
+      { id: assignedActivityId, recipient_user_id: recipients[1].user_id, scheduled_at: "2026-12-02T12:02:00.000Z" },
     ],
   });
 
@@ -68,22 +65,13 @@ test("calendar reminders dispatch in the current five-minute window to their ass
 
   assert.deepEqual(due, [
     {
-      eventKey: "calendar:assigned:41:2026-12-02T12:02:00.000Z",
+      eventKey: `calendar:${assignedActivityId}:2026-12-02T12:02:00.000Z`,
       companyId: 1,
       userId: recipients[1].user_id,
       category: "calendar",
       title: "Recordatorio de calendario",
       body: "Tenés un recordatorio para revisar en Starlim.",
-      href: "/calendar",
-    },
-    {
-      eventKey: "calendar:personal:44:2026-12-02T09:02",
-      companyId: 1,
-      userId: recipients[0].user_id,
-      category: "calendar",
-      title: "Recordatorio de calendario",
-      body: "Tenés un recordatorio para revisar en Starlim.",
-      href: "/calendar",
+      href: `/calendar?activity=${assignedActivityId}`,
     },
   ]);
   assert.equal(JSON.stringify(due).includes("cliente"), false);

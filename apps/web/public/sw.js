@@ -48,6 +48,21 @@ self.addEventListener("fetch", (event) => {
 });
 
 const PUSH_DESTINATIONS = new Set(["/payments/accounts", "/calendar"]);
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function safePushHref(rawHref) {
+  if (typeof rawHref !== "string") return "/";
+  if (PUSH_DESTINATIONS.has(rawHref)) return rawHref;
+  try {
+    const url = new URL(rawHref, self.location.origin);
+    if (url.origin !== self.location.origin || url.pathname !== "/calendar") return "/";
+    const activity = url.searchParams.get("activity");
+    if (!activity || !UUID_PATTERN.test(activity)) return "/calendar";
+    return `/calendar?activity=${encodeURIComponent(activity)}`;
+  } catch {
+    return "/";
+  }
+}
 
 self.addEventListener("push", (event) => {
   let payload = {};
@@ -57,7 +72,7 @@ self.addEventListener("push", (event) => {
     payload = {};
   }
   const category = payload.category === "collections" ? "collections" : "calendar";
-  const href = PUSH_DESTINATIONS.has(payload.href) ? payload.href : "/";
+  const href = safePushHref(payload.href);
   const title = typeof payload.title === "string" && payload.title ? payload.title : "Starlim";
   const body = typeof payload.body === "string" && payload.body
     ? payload.body
@@ -75,7 +90,7 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const rawHref = event.notification.data?.href;
-  const href = PUSH_DESTINATIONS.has(rawHref) ? rawHref : "/";
+  const href = safePushHref(rawHref);
   const destination = new URL(href, self.location.origin).href;
   event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (windows) => {
     const existing = windows.find((client) => new URL(client.url).origin === self.location.origin);

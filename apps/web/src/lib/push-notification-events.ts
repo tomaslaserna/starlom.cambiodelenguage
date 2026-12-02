@@ -13,7 +13,7 @@ export type PushEvent = {
   category: PushEventCategory;
   title: string;
   body: string;
-  href: "/payments/accounts" | "/calendar";
+  href: "/payments/accounts" | "/calendar" | `/calendar?activity=${string}`;
 };
 
 type RecipientRow = {
@@ -26,16 +26,10 @@ type RecipientRow = {
   calendar_enabled: boolean;
 };
 
-type ReminderRow = {
-  source: "personal" | "assigned";
+type CalendarPushRow = {
   id: string;
-  recipient_username: string;
-  scheduled_at: string | null;
-  recurrence_type?: string | null;
-  recurrence_day_month?: number | null;
-  recurrence_day_week?: number | null;
-  recurrence_time?: string | null;
-  recurrence_active?: boolean | null;
+  recipient_user_id: string;
+  scheduled_at: string;
 };
 
 const localClock = new Intl.DateTimeFormat("en-CA", {
@@ -63,30 +57,6 @@ function localParts(now: Date) {
 export function isCollectionDispatchWindow(now: Date) {
   const local = localParts(now);
   return local.hour === 9 && local.minute >= 0 && local.minute < 5;
-}
-
-function recurringOccurrence(row: ReminderRow, now: Date) {
-  if (!row.recurrence_active || !row.recurrence_time) return null;
-  const match = /^(\d{2}):(\d{2})/.exec(row.recurrence_time);
-  if (!match) return null;
-  const local = localParts(now);
-  const scheduledMinutes = Number(match[1]) * 60 + Number(match[2]);
-  const nowMinutes = local.hour * 60 + local.minute;
-  if (!(scheduledMinutes > nowMinutes - 5 && scheduledMinutes <= nowMinutes)) return null;
-  if (row.recurrence_type === "semanal" && row.recurrence_day_week !== local.weekday) return null;
-  if (row.recurrence_type === "mensual" && row.recurrence_day_month !== local.day) return null;
-  if (!['diaria', 'semanal', 'mensual'].includes(row.recurrence_type ?? "")) return null;
-  return `${local.date}T${match[1]}:${match[2]}`;
-}
-
-function reminderOccurrence(row: ReminderRow, now: Date) {
-  if (row.scheduled_at) {
-    const timestamp = Date.parse(row.scheduled_at);
-    if (Number.isFinite(timestamp) && timestamp > now.getTime() - 5 * 60_000 && timestamp <= now.getTime()) {
-      return new Date(timestamp).toISOString();
-    }
-  }
-  return recurringOccurrence(row, now);
 }
 
 function recipientSession(company: { id: number; name: string }, recipient: RecipientRow): AuthSession {
@@ -124,26 +94,22 @@ async function listRecipients(companyId: number) {
 async function listCalendarReminders(companyId: number, now: Date) {
   const from = new Date(now.getTime() - 5 * 60_000).toISOString();
   const to = now.toISOString();
-  const result = await queryWithCompanyContext<ReminderRow>(companyId, `
-    SELECT 'personal'::text AS source, id::text, COALESCE(usuario, '') AS recipient_username,
-           COALESCE(fecha_envio, fecha_limite)::text AS scheduled_at,
-           recurrencia_tipo AS recurrence_type, recurrencia_dia_mes AS recurrence_day_month,
-           recurrencia_dia_semana AS recurrence_day_week, recurrencia_hora AS recurrence_time,
-           recurrencia_activa AS recurrence_active
-    FROM recordatorios
-    WHERE empresa_id = $1 AND completado = 0
-      AND ((COALESCE(fecha_envio, fecha_limite) > $2::timestamptz AND COALESCE(fecha_envio, fecha_limite) <= $3::timestamptz)
-        OR recurrencia_activa = TRUE)
-    UNION ALL
-    SELECT 'assigned'::text AS source, id::text, COALESCE(asignado_a, '') AS recipient_username,
-           COALESCE(fecha_envio, fecha_limite)::text AS scheduled_at,
-           recurrencia_tipo AS recurrence_type, recurrencia_dia_mes AS recurrence_day_month,
-           recurrencia_dia_semana AS recurrence_day_week, recurrencia_hora AS recurrence_time,
-           recurrencia_activa AS recurrence_active
-    FROM tareas_asignadas
-    WHERE empresa_id = $1 AND completado = 0
-      AND ((COALESCE(fecha_envio, fecha_limite) > $2::timestamptz AND COALESCE(fecha_envio, fecha_limite) <= $3::timestamptz)
-        OR recurrencia_activa = TRUE)
+  const result = await queryWithCompanyContext<CalendarPushRow>(companyId, `
+    SELECT
+      a.id::text,
+      a.assignee_profile_id::text AS recipient_user_id,
+      COALESCE(a.remind_at, a.due_at, a.starts_at)::text AS scheduled_at
+    FROM calendar_activities a
+    JOIN profiles p ON p.id = a.assignee_profile_id AND p.active = TRUE
+    JOIN usuario_empresa ue
+      ON ue.id_usuario = p.id
+      AND ue.empresa_id = a.empresa_id
+      AND ue.activo = TRUE
+    WHERE a.empresa_id = $1
+      AND a.assignee_profile_id IS NOT NULL
+      AND a.workflow_status IN ('planned', 'in_progress', 'waiting')
+      AND COALESCE(a.remind_at, a.due_at, a.starts_at) > $2::timestamptz
+      AND COALESCE(a.remind_at, a.due_at, a.starts_at) <= $3::timestamptz
   `, [companyId, from, to], { cache: false });
   return result.rows;
 }
@@ -181,22 +147,20 @@ export async function listDuePushEvents(now: Date = new Date()): Promise<PushEve
 
     const reminders = await listCalendarReminders(company.id, now);
     for (const reminder of reminders) {
-      const occurrence = reminderOccurrence(reminder, now);
-      if (!occurrence) continue;
-      if (!reminder.recipient_username) continue;
+      const occurrence = new Date(reminder.scheduled_at).toISOString();
       const recipientsForReminder = recipients.filter((recipient) =>
         recipient.calendar_enabled
-        && recipient.username === reminder.recipient_username,
+        && recipient.user_id === reminder.recipient_user_id,
       );
       for (const recipient of recipientsForReminder) {
         events.push({
-          eventKey: `calendar:${reminder.source}:${reminder.id}:${occurrence}`,
+          eventKey: `calendar:${reminder.id}:${occurrence}`,
           companyId: company.id,
           userId: recipient.user_id,
           category: "calendar",
           title: "Recordatorio de calendario",
           body: "Tenés un recordatorio para revisar en Starlim.",
-          href: "/calendar",
+          href: `/calendar?activity=${reminder.id}`,
         });
       }
     }

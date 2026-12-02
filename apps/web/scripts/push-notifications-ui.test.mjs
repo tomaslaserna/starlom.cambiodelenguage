@@ -81,3 +81,23 @@ test("service worker shows private generic pushes and opens only internal destin
   assert.deepEqual(worker.opened, ["https://starlim.vercel.app/"]);
   assert.deepEqual(worker.focused, [true]);
 });
+
+test("service worker opens a validated calendar activity and rejects malformed deep-links", async () => {
+  const activityId = "11111111-1111-4111-8111-111111111111";
+  const worker = loadWorker();
+  let pushPromise;
+  worker.listeners.get("push")({
+    data: { json: () => ({ href: `/calendar?activity=${activityId}`, category: "calendar" }) },
+    waitUntil: (promise) => { pushPromise = promise; },
+  });
+  await pushPromise;
+  assert.equal(worker.shown[0].options.data.href, `/calendar?activity=${activityId}`);
+
+  let clickPromise;
+  worker.listeners.get("notificationclick")({
+    notification: { data: { href: "/calendar?activity=not-a-uuid" }, close: () => undefined },
+    waitUntil: (promise) => { clickPromise = promise; },
+  });
+  await clickPromise;
+  assert.deepEqual(worker.opened, ["https://starlim.vercel.app/calendar"]);
+});
