@@ -8,6 +8,7 @@ import { PresenceIndicator, PresenceProvider } from "@/components/presence-indic
 import { SessionKeepAlive } from "@/components/session-keep-alive";
 import { ShellNavigation } from "@/components/shell-navigation";
 import { SellerMobileNavigation } from "@/components/seller-mobile-navigation";
+import { CalendarQuickAdd } from "@/components/calendar-quick-add";
 import { ButtonLink, cn } from "@/components/ui";
 import {
   emptyNavigationIndicators,
@@ -151,6 +152,7 @@ export async function ModulePage({
               <p className="erp-text-body-sm mt-0.5 truncate font-medium text-[#64748b]">{description}</p>
             </div>
             <div className="flex shrink-0 items-center gap-2">
+              <CalendarQuickAdd />
               <PresenceIndicator />
               <NotificationBell />
               <div className="erp-text-caption flex h-10 max-w-[360px] items-center truncate rounded-[9px] border border-[#d9e2ef] bg-[#f8fafc] px-3 shadow-[var(--shadow-xs)]">

@@ -62,6 +62,10 @@ export function SellerMobileNavigation({ navigation }: { navigation: MobileNavig
             <span className="text-xs font-semibold text-[#64748b]">Elegí qué querés cargar</span>
           </div>
           <div className="grid gap-2">
+            <button className="seller-mobile-navigation__quick-action text-left" onClick={() => { closeMenus(); window.dispatchEvent(new CustomEvent("starlim:calendar-open")); }} type="button">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#eaf2ff] text-[#075ac7]"><AppIcon className="h-5 w-5" name="clock" /></span>
+              <span className="min-w-0"><strong className="block text-sm text-[#0f172a]">Agendar</strong><span className="block text-xs font-medium text-[#64748b]">Recordatorio o tarea</span></span>
+            </button>
             {navigation.quickActions.map((action) => (
               <Link className="seller-mobile-navigation__quick-action" href={action.href} key={action.href} onClick={closeMenus}>
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#eaf2ff] text-[#075ac7]"><AppIcon className="h-5 w-5" name={action.icon} /></span>
@@ -96,9 +100,8 @@ export function SellerMobileNavigation({ navigation }: { navigation: MobileNavig
       <span className="seller-mobile-navigation__create-slot">
         <button
           aria-expanded={quickOpen}
-          aria-label="Crear cliente, presupuesto, pedido o pago"
+          aria-label="Crear gestión o agendar recordatorio"
           className={cn("seller-mobile-navigation__create", quickOpen && "is-open")}
-          disabled={navigation.quickActions.length === 0}
           onClick={() => { setMoreOpen(false); setQuickOpen((value) => !value); }}
           type="button"
         >+</button>
