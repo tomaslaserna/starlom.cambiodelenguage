@@ -22,10 +22,10 @@ function pngDimensions(relativePath) {
 }
 
 test("manifest exposes standalone branded install metadata", async () => {
-  const module = await loadModule("src/app/manifest.ts");
-  assert.ok(module, "src/app/manifest.ts must exist");
+  const loaded = await loadModule("src/app/manifest.ts");
+  assert.ok(loaded, "src/app/manifest.ts must exist");
 
-  const manifest = module.default();
+  const manifest = loaded.default();
   assert.equal(manifest.name, "Starlim");
   assert.equal(manifest.short_name, "Starlim");
   assert.equal(manifest.start_url, "/");
@@ -45,14 +45,14 @@ test("manifest exposes standalone branded install metadata", async () => {
 });
 
 test("root metadata advertises the iOS installed experience", async () => {
-  const module = await loadModule("src/lib/pwa-metadata.ts");
-  assert.ok(module, "src/lib/pwa-metadata.ts must exist");
-  assert.deepEqual(module.pwaMetadata.appleWebApp, {
+  const loaded = await loadModule("src/lib/pwa-metadata.ts");
+  assert.ok(loaded, "src/lib/pwa-metadata.ts must exist");
+  assert.deepEqual(loaded.pwaMetadata.appleWebApp, {
     capable: true,
     statusBarStyle: "default",
     title: "Starlim",
   });
-  assert.equal(module.pwaMetadata.manifest, "/manifest.webmanifest");
+  assert.equal(loaded.pwaMetadata.manifest, "/manifest.webmanifest");
 });
 
 test("required install icons exist with their declared dimensions", () => {
@@ -136,11 +136,11 @@ test("install precache contains only the offline shell", async () => {
 });
 
 test("PWA platform detection supports installed and manual iPhone flows", async () => {
-  const module = await loadModule("src/lib/pwa-platform.ts");
-  assert.ok(module, "src/lib/pwa-platform.ts must exist");
-  assert.equal(module.detectPwaPlatform({ userAgent: "Mozilla/5.0 (iPhone)", standalone: false, displayModeStandalone: false }), "ios-manual");
-  assert.equal(module.detectPwaPlatform({ userAgent: "Mozilla/5.0 (Linux; Android 14)", standalone: false, displayModeStandalone: false }), "browser");
-  assert.equal(module.detectPwaPlatform({ userAgent: "Mozilla/5.0 (iPhone)", standalone: true, displayModeStandalone: false }), "installed");
-  assert.equal(module.shouldRegisterServiceWorker({ isProduction: true, serviceWorkerSupported: true }), true);
-  assert.equal(module.shouldRegisterServiceWorker({ isProduction: false, serviceWorkerSupported: true }), false);
+  const loaded = await loadModule("src/lib/pwa-platform.ts");
+  assert.ok(loaded, "src/lib/pwa-platform.ts must exist");
+  assert.equal(loaded.detectPwaPlatform({ userAgent: "Mozilla/5.0 (iPhone)", standalone: false, displayModeStandalone: false }), "ios-manual");
+  assert.equal(loaded.detectPwaPlatform({ userAgent: "Mozilla/5.0 (Linux; Android 14)", standalone: false, displayModeStandalone: false }), "browser");
+  assert.equal(loaded.detectPwaPlatform({ userAgent: "Mozilla/5.0 (iPhone)", standalone: true, displayModeStandalone: false }), "installed");
+  assert.equal(loaded.shouldRegisterServiceWorker({ isProduction: true, serviceWorkerSupported: true }), true);
+  assert.equal(loaded.shouldRegisterServiceWorker({ isProduction: false, serviceWorkerSupported: true }), false);
 });

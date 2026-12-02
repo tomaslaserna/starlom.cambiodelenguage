@@ -1182,14 +1182,16 @@ test("public store shows commercial scales and persists server-calculated prices
 
 test("seller mobile CRM has an elevated quick-sale button and a viewport-safe drawer", () => {
   const navigation = read("apps/web/src/components/seller-mobile-navigation.tsx");
+  const navigationModel = read("apps/web/src/lib/mobile-navigation.ts");
   const modulePage = read("apps/web/src/components/module-page.tsx");
   const styles = read("apps/web/src/app/globals.css");
   const leadsPage = read("apps/web/src/app/crm/leads/page.tsx");
   const leadsBoard = read("apps/web/src/app/crm/leads/leads-board.tsx");
 
-  assert.match(navigation, /Crear cliente/);
-  assert.match(navigation, /Hacer presupuesto/);
-  assert.match(navigation, /Cargar pedido/);
+  assert.match(navigationModel, /Crear cliente/);
+  assert.match(navigationModel, /Hacer presupuesto/);
+  assert.match(navigationModel, /Cargar pedido/);
+  assert.match(navigation, /navigation\.quickActions\.map/);
   assert.match(navigation, /seller-mobile-navigation__create/);
   assert.doesNotMatch(navigation, /href: "\/crm\/leads", label: "Leads"/);
   assert.match(navigation, /seller-mobile-navigation__create-slot/);
