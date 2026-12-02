@@ -9,6 +9,7 @@ import { getLeadFollowupAgenda } from "@/lib/leads";
 import { formatCurrency } from "@/lib/format";
 import { sessionCanUseCrm } from "@/lib/route-auth";
 import { getPriceListFollowupSignals } from "@/lib/price-list-followups";
+import { getSharedProspectBase } from "@/lib/prospect-base";
 import { getSalesMissionStates } from "@/lib/sales-missions";
 import { localDateIso } from "@/lib/timezone";
 import { DailyMissions } from "./daily-missions";
@@ -28,13 +29,14 @@ export default async function SalesEnginePage({ searchParams }: SalesEnginePageP
   const defaultLane = normalizeCrmMissionLane(params.tab);
   const session = await requireStaffSession();
   if (!(await sessionCanUseCrm(session))) redirect("/");
-  const [profile, clients, leadAgenda, quotes, priceListSignals, missionStates] = await Promise.all([
+  const [profile, clients, leadAgenda, quotes, priceListSignals, missionStates, prospectBase] = await Promise.all([
     getVendorProfile(session),
     getVendorClients(session),
     getLeadFollowupAgenda(session),
     getVendorQuotes(session),
     getPriceListFollowupSignals(session),
     getSalesMissionStates(session),
+    getSharedProspectBase(session),
   ]);
   const missions = buildCrmMissions({ clients, leads: leadAgenda, quotes: quotes.buckets, priceListSignals, missionStates });
   const reputationAlerts = await vendorReputationAlerts(session.companyId, clients);
@@ -53,7 +55,7 @@ export default async function SalesEnginePage({ searchParams }: SalesEnginePageP
           <StatCard icon={<AppIcon name="trend" />} label="Cartera en observación" value={riskClients} detail={`${formatCurrency(profile.monthSalesTotal)} vendidos este mes`} tone={riskClients > 0 ? "warning" : "success"} />
         </div>
         {reputationAlerts.length > 0 && <Card className="grid gap-3 p-5"><h2 className="font-bold">Alertas de clientes</h2>{reputationAlerts.map(alert => <a key={alert.id} href={alert.href} className="text-sm hover:underline"><strong>{alert.title}</strong> · {alert.detail}</a>)}</Card>}
-        <DailyMissions defaultLane={defaultLane} defaultNextFollowupOn={daysFromToday(7)} minFollowupOn={localDateIso()} missions={missions} />
+        <DailyMissions defaultLane={params.tab === "prospectos" ? "prospectos" : defaultLane} defaultNextFollowupOn={daysFromToday(7)} minFollowupOn={localDateIso()} missions={missions} prospectBase={prospectBase} />
         <Card className="grid gap-3 p-5">
           <div><h2 className="text-base font-black text-[#0f172a]">Cómo decide el motor</h2><p className="mt-1 text-sm text-[#64748b]">Cada misión necesita una señal, una ventana temporal y una acción posible.</p></div>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

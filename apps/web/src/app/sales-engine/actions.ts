@@ -5,6 +5,12 @@ import { cookies } from "next/headers";
 import { ApiError } from "@/lib/api-response";
 import { requireApiSession } from "@/lib/route-auth";
 import {
+  excludeProspect,
+  markProspectContacted,
+  updateProspectNotes,
+  type ProspectExclusionReason,
+} from "@/lib/prospect-base";
+import {
   completeSalesMission,
   dismissCustomerRecontact,
   type CustomerRecontactDismissalReason,
@@ -13,6 +19,7 @@ import {
 
 const MISSION_KINDS = new Set<SalesMissionKind>(["lead", "cliente", "presupuesto", "lista"]);
 const DISMISSAL_REASONS = new Set<CustomerRecontactDismissalReason>(["already_customer", "service_rejected"]);
+const PROSPECT_EXCLUSION_REASONS = new Set<ProspectExclusionReason>(["already_customer", "service_rejected"]);
 
 export async function completeSalesMissionAction(formData: FormData) {
   const session = await requireApiSession([{ resource: "crm", action: "ver" }]);
@@ -41,4 +48,34 @@ export async function dismissCustomerRecontactAction(formData: FormData) {
   });
   revalidatePath("/sales-engine");
   (await cookies()).set(`starlim-sound-${session.companyId}-${session.userId}`, "mission", { path: "/", sameSite: "lax", maxAge: 30 });
+}
+
+export async function markProspectContactedAction(formData: FormData) {
+  const session = await requireApiSession([{ resource: "crm", action: "ver" }]);
+  if (formData.get("contacted") !== "yes") throw new ApiError(400, "Marcá el prospecto como contactado");
+  await markProspectContacted(session, String(formData.get("prospectKey") ?? ""));
+  revalidatePath("/sales-engine");
+}
+
+export async function updateProspectNotesAction(formData: FormData) {
+  const session = await requireApiSession([{ resource: "crm", action: "ver" }]);
+  await updateProspectNotes(
+    session,
+    String(formData.get("prospectKey") ?? ""),
+    String(formData.get("notes") ?? ""),
+  );
+  revalidatePath("/sales-engine");
+}
+
+export async function excludeProspectAction(formData: FormData) {
+  const session = await requireApiSession([{ resource: "crm", action: "ver" }]);
+  const reason = String(formData.get("reason") ?? "") as ProspectExclusionReason;
+  if (!PROSPECT_EXCLUSION_REASONS.has(reason)) throw new ApiError(400, "Motivo de exclusión inválido");
+  await excludeProspect(
+    session,
+    String(formData.get("prospectKey") ?? ""),
+    reason,
+    String(formData.get("notes") ?? ""),
+  );
+  revalidatePath("/sales-engine");
 }

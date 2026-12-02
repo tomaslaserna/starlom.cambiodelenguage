@@ -1,15 +1,13 @@
 import type { PoolClient } from "pg";
 import { ApiError } from "@/lib/api-response";
 import type { AuthSession } from "@/lib/auth";
-import { queryWithCompanyContext, withCompanyContext } from "@/lib/db";
+import { withCompanyContext } from "@/lib/db";
 import {
-  isInactiveProspect,
   mergeProspectCandidates,
   type MergedProspectCandidate,
   type ProspectCandidateInput,
   type ProspectSourceType,
 } from "@/lib/prospect-base-domain";
-import { localDateIso } from "@/lib/timezone";
 
 export type ProspectExclusionReason = "already_customer" | "service_rejected";
 
@@ -87,7 +85,8 @@ SELECT 'client:' || c.id::text AS source_key, 'client'::text AS source_type,
  WHERE c.empresa_id = $1
    AND (ds.last_purchase_at IS NULL OR ds.last_purchase_at::date < CURRENT_DATE - INTERVAL '90 days')
 UNION ALL
-SELECT 'lead:' || l.id::text, 'lead', l.name, COALESCE(l.phone,''), COALESCE(l.email,''),
+SELECT 'lead:' || l.id::text, CASE WHEN l.source_key IS NULL THEN 'lead' ELSE 'external' END,
+       l.name, COALESCE(l.phone,''), COALESCE(l.email,''),
        COALESCE(l.address,''), COALESCE(l.locality,''), COALESCE(l.business_segment,''),
        COALESCE(l.notes,''), NULL, '0', NULL, NULL, '', '/crm/leads'
   FROM crm_leads l
@@ -128,7 +127,6 @@ function mapCandidate(row: CandidateRow): ProspectCandidateInput {
     href: row.href,
   };
 }
-
 async function loadCandidates(client: PoolClient, companyId: number) {
   const rows = await client.query<CandidateRow>(PROSPECT_CANDIDATES_SQL, [companyId]);
   return mergeProspectCandidates(rows.rows.map(mapCandidate));
@@ -300,7 +298,3 @@ export async function excludeProspect(
   });
 }
 
-export async function prospectBaseCounts(companyId: number) {
-  const result = await queryWithCompanyContext<{ total: string }>(companyId, `SELECT COUNT(*)::text AS total FROM crm_leads WHERE empresa_id = $1`, [companyId]);
-  return Number(result.rows[0]?.total ?? 0);
-}

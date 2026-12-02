@@ -6,7 +6,9 @@ import { AppIcon, Button, ButtonLink, Card, cn } from "@/components/ui";
 import type { AppIconName } from "@/components/ui/app-icon";
 import { missionsForLane } from "@/lib/crm-missions";
 import type { CrmMission, CrmMissionKind, CrmMissionLane, CrmMissionUrgency } from "@/lib/crm-missions";
+import type { SharedProspectBase } from "@/lib/prospect-base";
 import { completeSalesMissionAction, dismissCustomerRecontactAction } from "./actions";
+import { ProspectBasePanel } from "./prospect-base";
 
 const KIND_META: Record<CrmMissionKind, { label: string; icon: AppIconName; explanation: string }> = {
   lead: { label: "Prospectos", icon: "trend", explanation: "Contactos cuya fecha de seguimiento llegó y todavía no fueron atendidos." },
@@ -21,24 +23,28 @@ const URGENCY_META: Record<CrmMissionUrgency, { label: string; classes: string }
   proximo: { label: "Próximo paso", classes: "bg-[#edf5ff] text-[#075ac7]" },
 };
 
-const LANE_META: Array<{ lane: CrmMissionLane; label: string; explanation: string; icon: AppIconName }> = [
+type SalesEngineLane = CrmMissionLane | "prospectos";
+
+const LANE_META: Array<{ lane: SalesEngineLane; label: string; explanation: string; icon: AppIconName }> = [
   { lane: "presupuestos", label: "Presupuestos", explanation: "Presupuestos, prospectos y listas enviadas.", icon: "quote" },
+  { lane: "prospectos", label: "Base prospectos", explanation: "Contactos compartidos sin compra o con más de 90 días.", icon: "user" },
   { lane: "recompra", label: "Recompra", explanation: "Clientes en fecha de reposición o con demora inicial.", icon: "clock" },
   { lane: "reactivacion", label: "Reactivación", explanation: "Clientes perdidos que se alejaron de su ritmo habitual.", icon: "trend" },
 ];
 
 type DailyMissionsProps = {
   missions: CrmMission[];
-  defaultLane: CrmMissionLane;
+  defaultLane: SalesEngineLane;
   defaultNextFollowupOn: string;
   minFollowupOn: string;
+  prospectBase: SharedProspectBase;
 };
 
-export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, minFollowupOn }: DailyMissionsProps) {
-  const [activeLane, setActiveLane] = useState<CrmMissionLane>(defaultLane);
+export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, minFollowupOn, prospectBase }: DailyMissionsProps) {
+  const [activeLane, setActiveLane] = useState<SalesEngineLane>(defaultLane);
   const [openActionsFor, setOpenActionsFor] = useState<string | null>(null);
   const [dismissMission, setDismissMission] = useState<CrmMission | null>(null);
-  const visibleMissions = missionsForLane(missions, activeLane);
+  const visibleMissions = activeLane === "prospectos" ? [] : missionsForLane(missions, activeLane);
   const activeMeta = LANE_META.find((item) => item.lane === activeLane) ?? LANE_META[0];
   const urgent = visibleMissions.filter((mission) => mission.urgency === "ahora").length;
 
@@ -49,7 +55,7 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
 
   return (
     <div className="grid gap-4">
-      <section aria-label="Tipos de misión comercial" className="grid gap-3 sm:grid-cols-3" role="tablist">
+      <section aria-label="Tipos de misión comercial" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" role="tablist">
         {LANE_META.map((item) => (
           <button
             aria-controls="sales-missions-panel"
@@ -65,13 +71,13 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
             role="tab"
             type="button"
           >
-            <div className="flex items-center justify-between gap-3"><span className="grid h-9 w-9 place-items-center rounded-full bg-white text-[#075ac7]"><AppIcon className="h-4 w-4" name={item.icon} /></span><strong className="text-2xl font-black tabular-nums text-[#0f172a]">{missionsForLane(missions, item.lane).length}</strong></div>
+            <div className="flex items-center justify-between gap-3"><span className="grid h-9 w-9 place-items-center rounded-full bg-white text-[#075ac7]"><AppIcon className="h-4 w-4" name={item.icon} /></span><strong className="text-2xl font-black tabular-nums text-[#0f172a]">{item.lane === "prospectos" ? prospectBase.prospects.length : missionsForLane(missions, item.lane).length}</strong></div>
             <h2 className="mt-3 text-sm font-extrabold text-[#0f172a]">{item.label}</h2>
             <p className="mt-1 text-xs font-medium leading-relaxed text-[#64748b]">{item.explanation}</p>
           </button>
         ))}
       </section>
-      <Card className="overflow-hidden border-[#bcd8fa] shadow-[0_18px_44px_rgba(7,90,199,0.10)]" id="sales-missions-panel" role="tabpanel">
+      {activeLane === "prospectos" ? <ProspectBasePanel data={prospectBase} /> : <Card className="overflow-hidden border-[#bcd8fa] shadow-[0_18px_44px_rgba(7,90,199,0.10)]" id="sales-missions-panel" role="tabpanel">
         <div className="flex flex-col gap-4 border-b border-[#dce8f7] bg-[linear-gradient(120deg,#075ac7_0%,#0b70df_58%,#1687e8_100%)] px-5 py-5 text-white sm:flex-row sm:items-center sm:justify-between">
           <div><div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.14em] text-blue-100"><span className="h-2 w-2 animate-pulse rounded-full bg-[#ffbf47]" />Motor de ventas</div><h2 className="mt-2 text-2xl font-black tracking-[-0.025em]">Misiones de hoy</h2><p className="mt-1 max-w-2xl text-sm font-medium text-blue-50">Cada misión permanece hasta marcarla como realizada. Al cerrarla elegís cuándo debe volver a aparecer.</p></div>
           <div className="rounded-[14px] border border-white/25 bg-white/12 px-4 py-3 text-center backdrop-blur-sm"><div className="text-2xl font-black tabular-nums">{visibleMissions.length}</div><div className="text-xs font-bold text-blue-100">misiones · {urgent} urgentes</div></div>
@@ -147,7 +153,7 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
             })}
           </ol>
         ) : <div className="grid place-items-center gap-2 px-6 py-12 text-center"><span className="grid h-12 w-12 place-items-center rounded-full bg-[#e8f8f0] text-[#087a55]"><AppIcon name="chart" /></span><strong className="text-lg text-[#0f172a]">{activeMeta.label} al día</strong><p className="max-w-md text-sm text-[#64748b]">No hay misiones justificadas en esta pestaña. El motor seguirá revisando las señales comerciales.</p><Link className="mt-2 text-sm font-extrabold text-[#075ac7] hover:underline" href="/customers">Consultar clientes</Link></div>}
-      </Card>
+      </Card>}
       {dismissMission ? (
         <div aria-labelledby="dismiss-recontact-title" aria-modal="true" className="fixed inset-0 z-[90] grid place-items-center p-4" role="dialog">
           <button aria-label="Cerrar eliminación de recontacto" className="absolute inset-0 bg-[#0f172a]/45" onClick={() => setDismissMission(null)} type="button" />
