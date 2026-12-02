@@ -4,6 +4,7 @@ import type { CostPaymentWorkspace } from "@/lib/cost-obligations-read";
 import {SupplierPayments} from "./supplier-payments";
 import { PaymentCorrections } from "./payment-corrections";
 import type { CostObligation } from "@/lib/cost-obligations-core";
+import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeader, DataTableRow } from "@/components/ui";
 const money = (n: number) =>
   new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS" }).format(
     n / 100,
@@ -311,44 +312,28 @@ export function CostObligationsWorkspace({
               Ver pagadas y anuladas
             </label>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[800px] text-sm">
-              <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
-                <tr>
-                  {[
-                    "Concepto",
-                    "Vencimiento",
-                    "Importe",
-                    "Pagado",
-                    "Pendiente",
-                    "",
-                  ].map((h) => (
-                    <th key={h} className="px-5 py-3">
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
+          <DataTable caption="Obligaciones del mes" className="rounded-none border-0 shadow-none" minWidth="800px" tableLabel="Obligaciones del mes">
+              <DataTableHeader><DataTableRow><DataTableHead>Concepto</DataTableHead><DataTableHead>Vencimiento</DataTableHead><DataTableHead align="right">Importe</DataTableHead><DataTableHead align="right">Pagado</DataTableHead><DataTableHead align="right">Pendiente</DataTableHead><DataTableHead>Acciones</DataTableHead></DataTableRow></DataTableHeader>
+              <DataTableBody>
                 {visible.map((o) => (
-                  <tr key={o.id} className="border-t border-slate-100">
-                    <td className="p-5 font-semibold">
+                  <DataTableRow key={o.id}>
+                    <DataTableCell className="font-semibold">
                       {o.concept}
                       <small className="mt-1 block font-normal text-slate-500">
                         Costo de {o.month}
                       </small>
-                    </td>
-                    <td className="p-5">
+                    </DataTableCell>
+                    <DataTableCell>
                       {o.dueDate.split("-").reverse().join("/")}
-                    </td>
-                    <td className="p-5 tabular-nums">{money(o.amountCents)}</td>
-                    <td className="p-5 tabular-nums text-slate-500">
+                    </DataTableCell>
+                    <DataTableCell align="right" className="tabular-nums">{money(o.amountCents)}</DataTableCell>
+                    <DataTableCell align="right" className="tabular-nums text-slate-500">
                       {money(o.paidCents)}
-                    </td>
-                    <td className="p-5 font-bold tabular-nums">
+                    </DataTableCell>
+                    <DataTableCell align="right" className="font-bold tabular-nums">
                       {money(o.balanceCents)}
-                    </td>
-                    <td className="p-5">
+                    </DataTableCell>
+                    <DataTableCell>
                       {o.balanceCents > 0 ? (
                         <button className={primary} onClick={() => openPay(o)}>
                           Registrar pago
@@ -356,17 +341,12 @@ export function CostObligationsWorkspace({
                       ) : (
                         <span className="text-slate-500">{o.cancelled ? "Anulada" : "Pagada"}</span>
                       )}
-                    </td>
-                  </tr>
+                    </DataTableCell>
+                  </DataTableRow>
                 ))}
-              </tbody>
-            </table>
-            {!visible.length ? (
-              <p className="p-6 text-sm text-slate-500">
-                No hay obligaciones pendientes para este mes.
-              </p>
-            ) : null}
-          </div>
+                {!visible.length ? <DataTableRow><DataTableCell className="py-8 text-center text-slate-500" colSpan={6}>No hay obligaciones pendientes para este mes.</DataTableCell></DataTableRow> : null}
+              </DataTableBody>
+          </DataTable>
         </section>
         {paying ? (
           <section className="rounded-2xl border-2 border-blue-200 bg-white p-5">

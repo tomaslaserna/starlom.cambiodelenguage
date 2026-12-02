@@ -5,6 +5,7 @@ import type { CustomerStatement } from "@/lib/customer-accounts";
 import { statementMovementPresentation } from "@/lib/customer-statement-presentation";
 import { formatCurrency, formatDate } from "@/lib/format";
 import type { PortalHistoryScope } from "@/lib/portal-history";
+import {DataTable,DataTableBody,DataTableCell,DataTableHead,DataTableHeader,DataTableRow} from "@/components/ui";
 
 type AccountData = {
   clientId: string; customerName: string; currentBalance: number; statement: CustomerStatement;
@@ -86,23 +87,23 @@ export function PortalAccountStatement({ clientId, accessToken, updatedAt, onHis
         <p className="text-xs text-[#64748b]">{data.statement.lines.length} movimientos{!completeHistory && data.lastZeroDate ? ` · Último cierre: ${formatDate(data.lastZeroDate)}` : ""}</p>
       </div>
       {!completeHistory && data.hiddenCount > 0 ? <p className="px-5 pb-4 text-xs text-[#64748b]">{data.hiddenCount} movimientos anteriores disponibles en «Historial completo».</p> : null}
-      <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-sm" aria-label="Estado de cuenta de mi sucursal">
-        <thead className="bg-[#f3f7fc] text-xs text-[#64748b]"><tr><th scope="col" className="px-5 py-3 text-left">Fecha</th><th scope="col" className="px-5 py-3 text-left">Movimiento</th><th scope="col" className="px-5 py-3 text-right">Importe</th><th scope="col" className="px-5 py-3 text-right">Saldo</th></tr></thead>
-        <tbody className="divide-y divide-[#edf1f6]">
-          <tr className="text-[#64748b]"><td className="px-5 py-3">—</td><th scope="row" className="px-5 py-3 text-left font-medium">Saldo anterior</th><td className="px-5 py-3 text-right">—</td><td className="whitespace-nowrap px-5 py-3 text-right tabular-nums">{formatCurrency(data.statement.openingBalance)}</td></tr>
+      <DataTable caption="Estado de cuenta de mi sucursal" className="rounded-none border-0 shadow-none" minWidth="640px" tableLabel="Estado de cuenta de mi sucursal">
+        <DataTableHeader><DataTableRow><DataTableHead>Fecha</DataTableHead><DataTableHead>Movimiento</DataTableHead><DataTableHead align="right">Importe</DataTableHead><DataTableHead align="right">Saldo</DataTableHead></DataTableRow></DataTableHeader>
+        <DataTableBody>
+          <DataTableRow className="text-[#64748b]"><DataTableCell>—</DataTableCell><DataTableCell className="font-medium">Saldo anterior</DataTableCell><DataTableCell align="right">—</DataTableCell><DataTableCell align="right" className="whitespace-nowrap tabular-nums">{formatCurrency(data.statement.openingBalance)}</DataTableCell></DataTableRow>
           {data.statement.lines.map((item) => {
             const display = statementMovementPresentation(item);
-            return <tr key={item.id}>
-              <td className="whitespace-nowrap px-5 py-4 text-xs text-[#64748b]">{formatDate(item.date)}</td>
-              <td className="px-5 py-4"><span className="font-bold">{display.title}</span><details className="mt-1 text-xs text-[#64748b]"><summary className="cursor-pointer">Ver detalle</summary><p className="mt-2 max-w-lg whitespace-pre-wrap break-words">{item.description}</p></details></td>
-              <td className={`whitespace-nowrap px-5 py-4 text-right font-semibold tabular-nums ${display.amount < 0 ? "text-emerald-700" : ""}`}>{display.amount < 0 ? "- " : display.amount > 0 ? "+ " : ""}{formatCurrency(Math.abs(display.amount))}</td>
-              <td className="whitespace-nowrap px-5 py-4 text-right font-bold tabular-nums">{formatCurrency(item.balance)}{item.balance < 0 ? <span className="block text-xs font-normal text-emerald-700">a favor</span> : null}</td>
-            </tr>;
+            return <DataTableRow key={item.id}>
+              <DataTableCell className="whitespace-nowrap text-xs text-[#64748b]">{formatDate(item.date)}</DataTableCell>
+              <DataTableCell><span className="font-bold">{display.title}</span><details className="mt-1 text-xs text-[#64748b]"><summary className="cursor-pointer">Ver detalle</summary><p className="mt-2 max-w-lg whitespace-pre-wrap break-words">{item.description}</p></details></DataTableCell>
+              <DataTableCell align="right" className={`whitespace-nowrap font-semibold tabular-nums ${display.amount < 0 ? "text-emerald-700" : ""}`}>{display.amount < 0 ? "- " : display.amount > 0 ? "+ " : ""}{formatCurrency(Math.abs(display.amount))}</DataTableCell>
+              <DataTableCell align="right" className="whitespace-nowrap font-bold tabular-nums">{formatCurrency(item.balance)}{item.balance < 0 ? <span className="block text-xs font-normal text-emerald-700">a favor</span> : null}</DataTableCell>
+            </DataTableRow>;
           })}
-          {!data.statement.lines.length ? <tr><td colSpan={4} className="px-5 py-7 text-center text-[#64748b]">{data.currentBalance === 0 ? "Cuenta al día. Podés consultar el historial completo." : "No hay movimientos para mostrar."}</td></tr> : null}
-        </tbody>
+          {!data.statement.lines.length ? <DataTableRow><DataTableCell colSpan={4} className="px-5 py-7 text-center text-[#64748b]">{data.currentBalance === 0 ? "Cuenta al día. Podés consultar el historial completo." : "No hay movimientos para mostrar."}</DataTableCell></DataTableRow> : null}
+        </DataTableBody>
         <tfoot className="border-t border-[#dbe5f1] bg-[#f3f7fc]"><tr><th colSpan={3} scope="row" className="px-5 py-4 text-left">Saldo final</th><td className="whitespace-nowrap px-5 py-4 text-right text-lg font-black tabular-nums">{formatCurrency(data.statement.finalBalance)}</td></tr></tfoot>
-      </table></div>
+      </DataTable>
     </> : null}
   </section>;
 }

@@ -80,7 +80,7 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
       pageSize: "25",
       businessSegment: params.segment,
     }),
-    fastOr(listPriceLists(session.companyId, true), [], 1_500),
+    listPriceLists(session.companyId, true),
     sessionAllows(session, [{ resource: "clientes", action: "crear" }]),
     getCustomerDatabaseStats(session.companyId, accessIds),
   ]);

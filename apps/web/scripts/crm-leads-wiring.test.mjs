@@ -99,7 +99,8 @@ test("el calendario conserva la programación de contactos sin crear una navegac
 
 test("las pantallas históricas siguen disponibles pero salen de la navegación principal", () => {
   assert.doesNotMatch(crmCustomersPage, /href="\/quotes|href=\{`\/customers/);
-  assert.match(mobileNavigation, /href: "\/sales-engine"/);
+  assert.match(navSource, /href: "\/sales-engine"/);
+  assert.doesNotMatch(mobileNavigation, /href: "\/crm\//);
   assert.match(crmCustomersPage, /`\/crm\/clientes\/\$\{customer\.id\}`/);
   assert.doesNotMatch(shellNavigation, /Volver al sistema/);
 });

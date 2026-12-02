@@ -594,7 +594,7 @@ test("durable reservation reconciles remote approval after timeout without a sec
     associatedReceipts: [input.associatedReceipt],
   };
   const db = {
-    query: async (sql, args) => {
+    query: async (sql) => {
       if (sql.startsWith("INSERT")) {
         saved = {
           number: 12,

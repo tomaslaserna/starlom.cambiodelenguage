@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Fragment, useState, type FormEvent } from "react";
-import { Button, Input, cn, EmptyState } from "@/components/ui";
+import { Button, DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeader, DataTableRow, Input, cn, EmptyState } from "@/components/ui";
 import type { CustomerStatement } from "@/lib/customer-accounts";
 import { filterStatementLines, statementMovementPresentation, type StatementCategory } from "@/lib/customer-statement-presentation";
 import { formatCurrency, formatDate } from "@/lib/format";
@@ -59,31 +59,23 @@ export function StatementMovements({ statement, from, to, compactView = false, l
         </p>
         {filter !== "todos" ? <p className="text-xs text-blue-700">{lines.length} movimientos visibles. Cada saldo conserva todos los movimientos, incluso los que no se muestran.</p> : null}
       </div>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[620px] border-collapse text-sm" aria-label="Estado de cuenta">
-          <thead className="bg-slate-50 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            <tr>
-              <th scope="col" className="w-[110px] px-5 py-3">Fecha</th>
-              <th scope="col" className="px-5 py-3">Movimiento</th>
-              <th scope="col" className="px-5 py-3 text-right">Importe</th>
-              <th scope="col" className="px-5 py-3 text-right">Saldo</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr className="border-t border-slate-100 bg-slate-50/50">
-              <td className="px-5 py-3 text-xs text-slate-400">{from ? formatDate(from) : "—"}</td>
-              <th scope="row" className="px-5 py-3 text-left text-xs font-medium text-slate-500">Saldo anterior{filteredPeriod ? " al período" : ""}</th>
-              <td className="px-5 py-3 text-right text-slate-400">—</td>
-              <td className="whitespace-nowrap px-5 py-3 text-right text-sm font-medium tabular-nums">{formatCurrency(statement.openingBalance)}</td>
-            </tr>
+      <DataTable caption="Estado de cuenta" className="rounded-none border-0 shadow-none" minWidth="620px" tableLabel="Estado de cuenta">
+          <DataTableHeader><DataTableRow><DataTableHead>Fecha</DataTableHead><DataTableHead>Movimiento</DataTableHead><DataTableHead align="right">Importe</DataTableHead><DataTableHead align="right">Saldo</DataTableHead></DataTableRow></DataTableHeader>
+          <DataTableBody>
+            <DataTableRow className="bg-slate-50/50">
+              <DataTableCell className="text-xs text-slate-400">{from ? formatDate(from) : "—"}</DataTableCell>
+              <DataTableCell className="text-xs font-medium text-slate-500">Saldo anterior{filteredPeriod ? " al período" : ""}</DataTableCell>
+              <DataTableCell align="right" className="text-slate-400">—</DataTableCell>
+              <DataTableCell align="right" className="whitespace-nowrap text-sm font-medium tabular-nums">{formatCurrency(statement.openingBalance)}</DataTableCell>
+            </DataTableRow>
             {lines.map((line) => {
               const display = statementMovementPresentation(line);
               const open = expanded === line.id;
               return (
                 <Fragment key={line.id}>
-                  <tr className={cn("border-t border-slate-100 transition-colors hover:bg-slate-50/60", open && "bg-blue-50/30")}>
-                    <td className="whitespace-nowrap px-5 py-4 text-xs text-slate-500">{formatDate(line.date)}</td>
-                    <td className="px-5 py-4">
+                  <DataTableRow className={cn(open && "bg-blue-50/30")}>
+                    <DataTableCell className="whitespace-nowrap text-xs text-slate-500">{formatDate(line.date)}</DataTableCell>
+                    <DataTableCell>
                       <span className={cn("mb-1.5 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ring-inset", display.className)}>{display.label}</span>
                       <div>
                         <button type="button" aria-label={`${open ? "Ocultar" : "Ver"} detalle de ${display.title}`} aria-expanded={open} aria-controls={`movement-${line.id}`} onClick={() => setExpanded(open ? null : line.id)} className="inline-flex items-center gap-2 text-left font-semibold text-slate-900 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-500">
@@ -91,15 +83,15 @@ export function StatementMovements({ statement, from, to, compactView = false, l
                         </button>
                       </div>
                       <p className="mt-1 text-xs text-slate-500">{display.subtitle}</p>
-                    </td>
-                    <td className={cn("whitespace-nowrap px-5 py-4 text-right font-semibold tabular-nums", display.amount < 0 ? "text-emerald-700" : "text-slate-900")}>{display.amount < 0 ? "− " : display.amount > 0 ? "+ " : ""}{formatCurrency(Math.abs(display.amount))}</td>
-                    <td className="whitespace-nowrap px-5 py-4 text-right">
+                    </DataTableCell>
+                    <DataTableCell align="right" className={cn("whitespace-nowrap font-semibold tabular-nums", display.amount < 0 ? "text-emerald-700" : "text-slate-900")}>{display.amount < 0 ? "− " : display.amount > 0 ? "+ " : ""}{formatCurrency(Math.abs(display.amount))}</DataTableCell>
+                    <DataTableCell align="right" className="whitespace-nowrap">
                       <strong className={cn("text-base font-semibold tabular-nums", line.balance < 0 ? "text-emerald-700" : "text-slate-900")}>{formatCurrency(Math.abs(line.balance))}</strong>
                       {line.balance < 0 ? <span className="mt-0.5 block text-[11px] text-emerald-700">a favor</span> : null}
-                    </td>
-                  </tr>
-                  <tr id={`movement-${line.id}`} hidden={!open}>
-                    <td colSpan={4} className="border-t border-blue-100 bg-blue-50/30 px-5 py-4 sm:px-8">
+                    </DataTableCell>
+                  </DataTableRow>
+                  <DataTableRow id={`movement-${line.id}`} hidden={!open}>
+                    <DataTableCell colSpan={4} className="border-t border-blue-100 bg-blue-50/30 px-5 py-4 sm:px-8">
                       <p className="max-w-3xl whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-600">{line.description || "Sin detalle adicional"}</p>
                       <div className="mt-3 flex flex-wrap gap-2">
                         {line.paymentReceiptId ? <Link className="inline-flex min-h-8 items-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-blue-700 hover:border-blue-300" href={`/api/payments/receipts/${line.paymentReceiptId}`} prefetch={false} target="_blank">Ver comprobante de pago ↗</Link> : null}
@@ -109,18 +101,17 @@ export function StatementMovements({ statement, from, to, compactView = false, l
                         {line.fiscalDocumentId ? <Link className="inline-flex min-h-8 items-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-blue-700 hover:border-blue-300" href={`/api/pdfs/fiscal/notes/${line.fiscalDocumentId}`} prefetch={false} target="_blank">Ver nota de crédito fiscal{line.fiscalDocumentNumber ? ` #${line.fiscalDocumentNumber}` : ""} ↗</Link> : null}
                       </div>
                       {line.debit > 0 && line.credit > 0 ? <p className="mt-3 text-xs text-slate-500">Debe: {formatCurrency(line.debit)} · Haber: {formatCurrency(line.credit)} · Importe neto mostrado en la fila.</p> : null}
-                    </td>
-                  </tr>
+                    </DataTableCell>
+                  </DataTableRow>
                 </Fragment>
               );
             })}
-            {lines.length === 0 ? <tr><td colSpan={4} className="px-5 py-8"><EmptyState title={compactView && statement.finalBalance === 0 ? "Cuenta al día" : "Sin movimientos"} description={compactView && lastZeroDate && filter === "todos" ? "No hay movimientos posteriores al último cierre. Podés consultar el historial completo." : "No hay movimientos para estos filtros."} /></td></tr> : null}
-          </tbody>
+            {lines.length === 0 ? <DataTableRow><DataTableCell colSpan={4} className="px-5 py-8"><EmptyState title={compactView && statement.finalBalance === 0 ? "Cuenta al día" : "Sin movimientos"} description={compactView && lastZeroDate && filter === "todos" ? "No hay movimientos posteriores al último cierre. Podés consultar el historial completo." : "No hay movimientos para estos filtros."} /></DataTableCell></DataTableRow> : null}
+          </DataTableBody>
           <tfoot className="border-t-2 border-slate-200 bg-slate-50">
             <tr><th colSpan={3} scope="row" className="px-5 py-4 text-left text-sm font-semibold">{filteredPeriod ? "Saldo al cierre del período" : "Saldo final de la cuenta"}</th><td className={cn("whitespace-nowrap px-5 py-4 text-right text-lg font-bold tabular-nums", statement.finalBalance < 0 && "text-emerald-700")}>{formatCurrency(Math.abs(statement.finalBalance))}{statement.finalBalance < 0 ? <span className="mt-0.5 block text-[11px] font-medium">a favor</span> : null}</td></tr>
           </tfoot>
-        </table>
-      </div>
+      </DataTable>
       <div className="border-t border-slate-100 px-5 py-3 text-xs text-slate-400">Ordenados del más antiguo al más reciente · Abrí un movimiento para ver sus documentos y referencias.</div>
     </>
   );

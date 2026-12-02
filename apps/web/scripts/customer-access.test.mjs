@@ -11,14 +11,14 @@ let all = false;
 function load(query = async()=>({rows})) {
   assert.ok(existsSync(path), 'Missing server-side customer access policy');
   const compiled = ts.transpileModule(readFileSync(path, 'utf8'), {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-  const module = {exports:{}};
+  const compiledModule = {exports:{}};
   Function('require','module','exports',compiled)(s => ({
     '@/lib/auth': {normalizeRole:r=>r},
     '@/lib/route-auth': {isFullAccessRole:r=>r==='administrador'||r==='jefe',sessionAllows:async()=>all,CUSTOMERS_ALL_READ_PERMISSION:{}},
     '@/lib/db': {queryWithCompanyContext:(_company, sql, params)=>query(sql, params)},
     '@/lib/api-response': {ApiError:class extends Error {constructor(status,message){super(message);this.status=status;}}},
-  }[s] ?? require(s)),module,module.exports);
-  return module.exports;
+  }[s] ?? require(s)),compiledModule,compiledModule.exports);
+  return compiledModule.exports;
 }
 test('seller only receives assigned clients, including an empty portfolio',async()=>{
   const access=load();
@@ -86,17 +86,17 @@ test('sales engine SQL returns assigned-client quotes regardless of author and e
         ('${other}',1,'${other}','${author}','P-OTHER','Other',200,NOW(),15,'pendiente',NULL,TRUE);`);
     const query=(sql,params)=>db.query(sql,params);
     const compiled=ts.transpileModule(readFileSync(new URL('../src/lib/crm.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-    const module={exports:{}};
+    const compiledModule={exports:{}};
     const aliases={
       '@/lib/customer-access':load(query),
       '@/lib/db':{queryWithCompanyContext:(_c,sql,params)=>query(sql,params)},
       '@/lib/crm-quotes':{classifyQuote:()=> 'vigentes',topQuoteClients:()=>[]},
     };
-    Function('require','module','exports',compiled)(s=>aliases[s]??{},module,module.exports);
-    const result=await module.exports.getVendorQuotes({...session,userId:user});
+    Function('require','module','exports',compiled)(s=>aliases[s]??{},compiledModule,compiledModule.exports);
+    const result=await compiledModule.exports.getVendorQuotes({...session,userId:user});
     assert.deepEqual(result.buckets.vigentes.map(q=>q.quoteNumber),['P-OWN']);
     all=true;
-    const principal=await module.exports.getVendorQuotes({...session,userId:user,username:'lucaslaserna',displayName:'Lucas La Serna'});
+    const principal=await compiledModule.exports.getVendorQuotes({...session,userId:user,username:'lucaslaserna',displayName:'Lucas La Serna'});
     assert.deepEqual(principal.buckets.vigentes.map(q=>q.quoteNumber).sort(),['P-OTHER','P-OWN']);
   } finally {all=false;await db.close();}
 });

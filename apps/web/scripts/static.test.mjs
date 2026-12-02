@@ -301,7 +301,9 @@ test("orders lifecycle delivers loaded orders directly and opens collection only
   assert.match(orderStatusPage, /params\.error/);
   assert.match(orderStatusPage, /No se pudo actualizar el estado del pedido/);
   assert.match(orderStatusPage, /Revisar stock/);
-  assert.match(orderStatusPage, /value="entregado"[\s\S]*Entregado/);
+  const deliveryConfirmation = read("apps/web/src/app/orders/delivery-confirmation.tsx");
+  assert.match(deliveryConfirmation, /value="entregado"/);
+  assert.match(deliveryConfirmation, />\s*Entregado\s*</);
   assert.match(orderStatusPage, />\s*Cancelar\s*</);
   assert.match(orderStatusPage, />\s*Modificar\s*</);
   assert.match(orderStatusPage, />\s*Remito sin precios\s*</);
@@ -316,7 +318,7 @@ test("orders lifecycle delivers loaded orders directly and opens collection only
   assert.match(stock, /s\.id <> \$3::uuid/);
 
   const quotes = read("apps/web/src/lib/quotes.ts");
-  assert.match(quotes, /collection_status, order_status, desired_document, notes,[\s\S]*stock_discounted, status, empresa_id/);
+  assert.match(quotes, /collection_status, order_status, desired_document, notes,[\s\S]*stock_discounted, status, source_sheet, empresa_id/);
   assert.match(quotes, /'no_aplica', 'cargado'[\s\S]*false, 'cargado'/);
 
   const navigation = read("apps/web/src/lib/navigation.ts");
@@ -329,22 +331,14 @@ test("orders lifecycle delivers loaded orders directly and opens collection only
   );
   assert.match(navigation, /href: "\/billing",\s*label: "Fiscal"/);
   assert.doesNotMatch(navigation, /href: "\/metrics", label: "Metricas"/);
-  assert.match(navigation, /href: "\/rentabilidad", label: "Rentabilidad"/);
-  assert.match(navigation, /href: "\/balance",\s*label: "Balance",\s*active: "balance"/);
-  assert.match(
-    navigation,
-    /href: "\/balance\/remunerations",\s*label: "Sueldos y dividendos",\s*active: "balance-remunerations"/,
-  );
+  assert.match(navigation, /href: "\/administration\?view=results",[\s\S]*label: "Resultados"/);
+  assert.match(navigation, /href: "\/administration\?view=treasury",[\s\S]*label: "Tesorería"/);
   assert.match(read("apps/web/src/app/balance/page.tsx"), /active="balance"/);
   assert.match(read("apps/web/src/app/balance/remunerations/page.tsx"), /active="balance-remunerations"/);
   assert.match(read("apps/web/src/app/balance/salaries/page.tsx"), /redirect\("\/balance\/remunerations"\)/);
   assert.match(read("apps/web/src/app/balance/dividends/page.tsx"), /redirect\("\/balance\/remunerations"\)/);
-  assert.match(
-    navigation,
-    /label: "Administracion"[\s\S]*groupByLabel\("Balance"\)/,
-    "Balance must live under the Administracion menu section",
-  );
-  const administrationStart = navigation.indexOf('label: "Administracion"');
+  assert.match(navigation, /label: "Administración"[\s\S]*groupByLabel\("Administración"\)/);
+  const administrationStart = navigation.indexOf('label: "Administración"');
   const hrSectionStart = navigation.indexOf('label: "RR.HH."', administrationStart);
   const administrationSection = navigation.slice(administrationStart, hrSectionStart);
   assert.doesNotMatch(administrationSection, /groupByLabel\("RR\.HH\."\)/, "RR.HH. must no longer live under Administracion");
@@ -459,7 +453,7 @@ test("orders lifecycle delivers loaded orders directly and opens collection only
   assert.match(ordersPage, /Remito sin precios/);
   assert.match(ordersPage, /\/api\/pdfs\/orders\/\$\{order\.id\}\/document/);
   assert.match(ordersPage, /Modificar/);
-  assert.match(ordersPage, /value="entregado"/);
+  assert.match(read("apps/web/src/app/orders/delivery-confirmation.tsx"), /value="entregado"/);
   assert.match(ordersPage, /value="cancelado"/);
   // El registro ofrece un link de impresión "Factura" (gateado por datos fiscales), pero
   // no los viejos controles inline de confirmación de comprobante.
@@ -570,7 +564,7 @@ test("future orders use the registered receipt as a suggestion and allow an expl
   assert.match(orderEntryFields, /name="productsJson"/);
   assert.match(orderEntryFields, /name="priceListOverride"/);
   assert.match(orderEntryFields, /name="requestedDocument"/);
-  assert.match(orderEntryFields, /Comprobante de este pedido/);
+  assert.match(orderEntryFields, /¿Qué comprobante lleva\?/);
   assert.doesNotMatch(orderEntryFields, /name="desiredDocumentOverride"|name="vatRate"/);
   assert.match(orderEntryFields, /saleVatRateForDocument/);
   assert.match(orderEntryFields, /priceForList/);
@@ -650,7 +644,7 @@ test("price lists and sale items stay net while orders and quotes store final VA
 
   const pricesPage = read("apps/web/src/app/prices/page.tsx");
   assert.match(pricesPage, /precios netos, sin IVA/);
-  assert.match(pricesPage, /siempre precios netos, sin IVA/);
+  assert.match(pricesPage, /precios netos, sin IVA/);
   assert.doesNotMatch(pricesPage, /Sumar IVA 10,5%|Sumar IVA 21%|name="iva"/);
   assert.match(pdfDocuments, /pdfMoney\(Number\(row\.precio\)\)/);
   assert.doesNotMatch(pdfDocuments, /applyVat\(Number\(row\.precio\)/);
@@ -789,13 +783,12 @@ test("Caja is unified into the Treasury view without deleting the rollback scree
 });
 
 test("Cash flow exposes 7/15/30 horizons and a calendar view", () => {
-  const adminMetrics = read("apps/web/src/lib/admin-metrics.ts");
-  assert.match(adminMetrics, /const horizons = \[7, 15, 30\]/);
-  assert.match(adminMetrics, /calendar = Array\.from/);
-  assert.match(adminMetrics, /daysUntil/);
-  assert.match(adminMetrics, /scheduledSupplierPayments/);
-  assert.match(adminMetrics, /metadata->>'action' = 'supplier_payment'/);
-  assert.match(adminMetrics, /COALESCE\(scheduled\.scheduled_amount, 0\)/);
+  const cashProjection = read("apps/web/src/lib/cash-projection.ts");
+  const cashflowRead = read("apps/web/src/lib/cashflow-read.ts");
+  assert.match(cashProjection, /const horizons = \[7, 15, 30\]/);
+  assert.match(cashflowRead, /calendar = Array\.from/);
+  assert.match(cashflowRead, /metadata->>'action'='supplier_payment'/);
+  assert.match(cashflowRead, /proveedor_programado/);
 
   const cashFlowPage = read("apps/web/src/app/treasury/cash-flow/page.tsx");
   assert.match(cashFlowPage, /cashflow\.meta\.horizons\.map/);
@@ -1120,7 +1113,7 @@ test("billing uses real ARCA authorization state for invoices and fiscal notes",
   assert.doesNotMatch(pdfRenderer, /Starlim - documento operativo/);
 });
 
-test("public store shows commercial scales and persists server-calculated prices in the CRM quote", () => {
+test("public store shows commercial scales and persists server-calculated prices in an operations request", () => {
   const login = read("apps/web/src/app/login/page.tsx");
   const page = read("apps/web/src/app/tienda/page.tsx");
   const client = read("apps/web/src/app/tienda/storefront.tsx");
@@ -1150,7 +1143,7 @@ test("public store shows commercial scales and persists server-calculated prices
   assert.match(client, /para acceder a Lista 2/);
   assert.match(client, /accede a Lista 1/);
   assert.match(client, /Solicitud recibida/);
-  assert.match(client, /Ya ingresó al CRM de Starlim/);
+  assert.match(client, /La solicitud llegó a Operaciones de Starlim/);
   assert.match(client, /navigator\.geolocation/);
   assert.match(client, /Dirección completa/);
   assert.match(client, /Conocé nuestros combos/);
@@ -1166,9 +1159,9 @@ test("public store shows commercial scales and persists server-calculated prices
   assert.match(catalog, /price_list_3/);
   assert.match(storefront, /pricedItems/);
   assert.match(storefront, /unit_price, discount, total_amount/);
-  assert.match(storefront, /INSERT INTO crm_leads/);
   assert.match(storefront, /INSERT INTO quotes/);
   assert.match(storefront, /INSERT INTO quote_items/);
+  assert.match(storefront, /INSERT INTO order_requests/);
   assert.match(storefront, /withCompanyContext/);
   assert.match(storefront, /storefront_request_key/);
   assert.match(client, /Referencia {submittedReference}/);
@@ -1518,7 +1511,7 @@ test("Caja records manual movements and reflects payments and approved purchases
   const finance = read("apps/web/src/lib/finance.ts");
   assert.match(finance, /export async function createCashMovement/);
   assert.match(finance, /export async function getCashMovements/);
-  assert.match(finance, /manual_cash_movements/, "manual cash movements must feed the treasury balance");
+  assert.match(finance, /admin_treasury_movements/, "manual cash movements must feed the treasury balance");
   assert.match(finance, /caja_entrada/);
 
   const cashActions = read("apps/web/src/app/cash/actions.ts");
@@ -1549,7 +1542,7 @@ test("Auditoria screen surfaces the operational audit log", () => {
   const hrNavigation = read("apps/web/src/components/hr-navigation.tsx");
   assert.match(hrNavigation, /href="\/admin\/audit"/);
   assert.match(hrNavigation, /Empleados/);
-  assert.match(hrNavigation, /Gestión de vendedores/);
+  assert.match(hrNavigation, />\s*Vendedores\s*</);
   assert.match(page, /<HrNavigation active="audit"/);
 });
 
@@ -1916,7 +1909,7 @@ test("order comprobante flow separates the commercial remito from stock", () => 
   const documents = read("apps/web/src/lib/pdf/documents.ts");
   assert.match(documents, /export async function buildOrderRemitoPdf/);
   assert.match(documents, /FROM sale_items si/, "the commercial remito reads sale_items, not delivery_document_items");
-  assert.match(documents, /includePrices \? "remito_con_precios" : "remito_sin_precios"/);
+  assert.match(documents, /includePrices \? "CON PRECIOS" : "SIN PRECIOS"/);
   assert.match(documents, /copia \? "COPIA" : "ORIGINAL"/);
   assert.doesNotMatch(documents, /buildOrderRemitoPdf[\s\S]*INSERT INTO/, "the commercial remito must not write to the database");
   // El remito valorizado conserva el precio de lista y hace visible el descuento y el total final por renglon.
@@ -2007,7 +2000,7 @@ test("editing blocks historical zero-rate orders and derives VAT from the select
 test("PDF multipagina conserva identidad, cierre fiscal y firma util", () => {
   const renderer = read("apps/web/src/lib/pdf/renderer.ts");
   const documents = read("apps/web/src/lib/pdf/documents.ts");
-  const statement = read("apps/web/src/app/api/pdfs/accounts/statement/[id]/route.ts");
+  const statement = read("apps/web/src/lib/pdf/customer-statement.ts");
 
   assert.match(renderer, /private addContinuationPage\(\)/);
   assert.match(renderer, /CONTINUACION/);

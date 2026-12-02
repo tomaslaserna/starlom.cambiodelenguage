@@ -41,6 +41,8 @@ const orderStatus = loadTypeScriptModule("../src/lib/order-status.ts");
 const commonAliases = {
   "@/lib/api-response": { ApiError },
   "@/lib/client-reactivation": {},
+  "@/lib/client-fiscal": { hasCompleteFiscalData: () => true },
+  "@/lib/fiscal": { authorizeSaleFiscalDocument: async () => undefined },
   "@/lib/db": {},
   "@/lib/order-pricing": orderPricing,
   "@/lib/presentation-pricing": presentationPricing,

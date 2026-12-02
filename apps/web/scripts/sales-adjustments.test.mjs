@@ -30,13 +30,13 @@ test("las notas exigen una venta entregada y ajustan stock y cuenta corriente", 
 
 test("cuenta corriente vincula la nota interna y su nota fiscal aprobada", () => {
   const accounts = read("src/lib/customer-accounts.ts");
-  const page = read("src/app/payments/accounts/[id]/page.tsx");
+  const movements = read("src/app/payments/accounts/[id]/statement-movements.tsx");
   const migration = read("../../supabase/migrations/20260826173928_link_account_movements_to_sales_documents.sql");
   assert.match(accounts, /m\.sales_internal_document_id/);
   assert.match(accounts, /fiscal\.operational_document_id = internal_note\.id/);
   assert.match(accounts, /fiscal\.fiscal_status = 'aprobado'/);
-  assert.match(page, /Ver nota interna/);
-  assert.match(page, /Ver nota de crédito fiscal/);
+  assert.match(movements, /Ver nota interna/);
+  assert.match(movements, /Ver nota de crédito fiscal/);
   assert.match(migration, /FOREIGN KEY \(sales_internal_document_id\)/);
   assert.match(migration, /UPDATE public\.current_account_movements/);
 });
@@ -111,8 +111,8 @@ test("el comprobante habitual del cliente es sugerencia y no bloquea solicitar f
   const fields = read("src/app/orders/new/order-entry-fields.tsx");
   const ordersPage = read("src/app/orders/page.tsx");
   const fiscal = read("src/lib/fiscal.ts");
-  assert.match(fields, /Comprobante de este pedido/);
-  assert.match(fields, /El habitual es solo una sugerencia/);
+  assert.match(fields, /¿Qué comprobante lleva\?/);
+  assert.match(fields, /El comprobante habitual es solo una sugerencia/);
   assert.doesNotMatch(ordersPage, /usesFiscalInvoice/);
   assert.match(fiscal, /invoiceSaleOrderDocument\(sale\.customerFiscalCondition\)/);
 });

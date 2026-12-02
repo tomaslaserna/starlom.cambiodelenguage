@@ -447,6 +447,9 @@ export function OrderEntryFields({
               <div className="mt-1 text-xs text-[color:var(--muted)]">
                 {desiredDocument ? `${desiredDocumentLabel(desiredDocument)} · IVA ${String(vatRate).replace(".", ",")}%` : "El cliente no tiene comprobante configurado."}
               </div>
+              <div className="mt-1 text-xs text-[color:var(--muted)]">
+                El comprobante habitual es solo una sugerencia: podés elegir factura o remito para este pedido.
+              </div>
             </Field>
           ) : null}
 

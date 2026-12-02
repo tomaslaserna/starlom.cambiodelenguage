@@ -138,8 +138,8 @@ test("customer persistence and UI carry receipt type without replacing remote cu
   assert.match(page, /<Select defaultValue=""[^>]*name="receiptType"[^>]*required>/);
   assert.match(page, /<option disabled value="">\s*Seleccionar comprobante\s*<\/option>/);
   assert.doesNotMatch(page, /<Select defaultValue="Remito"[^>]*name="receiptType"/);
-  assert.match(page, /href={`\/customers\/\$\{customer\.id\}`}/);
-  assert.match(page, /canEditCustomers/);
+  assert.match(page, /crmMode \? `\/crm\/clientes\/\$\{customer\.id\}` : `\/customers\/\$\{customer\.id\}`/);
+  assert.match(page, /canCreateCustomers/);
   assert.match(actions, /deleteCustomerAction/);
   assert.match(actions, /mergeCustomersAction/);
   assert.match(actions, /resource: "clientes", action: "editar"/);

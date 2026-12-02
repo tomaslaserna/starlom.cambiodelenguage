@@ -1,5 +1,6 @@
 import type { getCashflowSnapshot } from '@/lib/cashflow-read';
 import { formatCurrency, formatDate } from '@/lib/format';
+import {DataTable,DataTableBody,DataTableCell,DataTableHead,DataTableHeader,DataTableRow} from '@/components/ui';
 
 export function ProjectionSummary({ cashflow }: { cashflow: Awaited<ReturnType<typeof getCashflowSnapshot>> }) {
   const { meta } = cashflow;
@@ -21,7 +22,7 @@ export function ProjectionSummary({ cashflow }: { cashflow: Awaited<ReturnType<t
     </div>
     <p className="text-xs leading-relaxed text-slate-500">Vencidos e importes sin fecha se muestran aparte y no se suman a los próximos días. {meta.unallocatedAccounts>0?`${meta.unallocatedAccounts} cuentas requieren revisar imputaciones antes de proyectar sus remitos. `:''}Los sueldos sin programar se muestran como estimación. Al confirmar una obligación se usa su importe y vencimiento, sin volver a sumar la estimación. Las provisiones no son pagos automáticos al empleado. Los costos operativos sin obligación de pago registrada no se proyectan automáticamente.</p>
     <details className="rounded-xl border border-slate-200"><summary className="cursor-pointer p-3 text-sm font-semibold text-slate-700">Ver composición de la proyección</summary>
-      <div className="max-h-96 overflow-auto"><table className="w-full text-left text-sm"><thead className="sticky top-0 bg-slate-50"><tr><th className="p-3">Fecha</th><th className="p-3">Concepto</th><th className="p-3 text-right">Ingreso</th><th className="p-3 text-right">Egreso</th></tr></thead><tbody>{cashflow.data.map(item=><tr key={item.id} className="border-t border-slate-100"><td className="whitespace-nowrap p-3">{item.date?formatDate(item.date):'Sin fecha'}</td><td className="p-3">{item.label}</td><td className="whitespace-nowrap p-3 text-right tabular-nums">{item.kind==='inflow'?formatCurrency(item.amount):'—'}</td><td className="whitespace-nowrap p-3 text-right tabular-nums">{item.kind==='outflow'?formatCurrency(item.amount):'—'}</td></tr>)}</tbody></table></div>
+      <DataTable caption="Composición de la proyección" className="max-h-96 rounded-none border-0 shadow-none" tableLabel="Composición de la proyección"><DataTableHeader><DataTableRow><DataTableHead>Fecha</DataTableHead><DataTableHead>Concepto</DataTableHead><DataTableHead align="right">Ingreso</DataTableHead><DataTableHead align="right">Egreso</DataTableHead></DataTableRow></DataTableHeader><DataTableBody>{cashflow.data.map(item=><DataTableRow key={item.id}><DataTableCell className="whitespace-nowrap">{item.date?formatDate(item.date):'Sin fecha'}</DataTableCell><DataTableCell>{item.label}</DataTableCell><DataTableCell align="right" className="whitespace-nowrap tabular-nums">{item.kind==='inflow'?formatCurrency(item.amount):'—'}</DataTableCell><DataTableCell align="right" className="whitespace-nowrap tabular-nums">{item.kind==='outflow'?formatCurrency(item.amount):'—'}</DataTableCell></DataTableRow>)}</DataTableBody></DataTable>
     </details>
   </div>;
 }
