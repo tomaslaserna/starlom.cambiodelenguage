@@ -556,4 +556,3 @@ export async function updateCalendarActivity(
     return audit(row, eventType, payload);
   });
 }
-

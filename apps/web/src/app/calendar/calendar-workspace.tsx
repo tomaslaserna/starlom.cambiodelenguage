@@ -218,4 +218,3 @@ export function CalendarWorkspace({
     {items.length === 0 ? <Card className="grid place-items-center p-10 text-center"><div><h2 className="text-xl font-black text-[#0f172a]">No hay actividades en esta vista</h2><p className="mt-1 text-sm font-medium text-[#64748b]">Agendá el próximo paso ahora y evitá que quede suelto.</p><Button className="mt-4" onClick={() => openQuickCapture()} type="button">+ Agendar</Button></div></Card> : view === "upcoming" && mode !== "agenda" && !focusActivityId ? <CalendarGrid activities={items} mode={mode} /> : <Agenda actionsEnabled={view !== "history"} activities={items} assignees={assignees} canReassign={canViewTeam} focusActivityId={focusActivityId} onCommand={runCommand} />}
   </div>;
 }
-

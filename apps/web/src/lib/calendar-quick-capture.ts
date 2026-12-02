@@ -184,4 +184,3 @@ export function parseCalendarCapture(text: string, context: CalendarCaptureConte
     confidence: issues.length ? "needs_confirmation" : "high",
   };
 }
-
