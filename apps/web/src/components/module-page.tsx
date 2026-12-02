@@ -1,7 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { normalizeRole, type AuthSession } from "@/lib/auth";
+import { type AuthSession } from "@/lib/auth";
 import { LogoutButton } from "@/components/logout-button";
 import { NotificationBell, NotificationBellProvider } from "@/components/notification-bell";
 import { PresenceIndicator, PresenceProvider } from "@/components/presence-indicator";
@@ -17,6 +17,7 @@ import {
   type NavigationAuthorization,
 } from "@/lib/navigation";
 import { emptyOperationalNotificationSnapshot, getOperationalNotifications } from "@/lib/operational-notifications";
+import { buildMobileNavigation } from "@/lib/mobile-navigation";
 
 type ModulePageProps = {
   title: string;
@@ -98,15 +99,11 @@ export async function ModulePage({
       fallbackAuthorization,
     ));
   const sections = authorizedNavigationSections(authorization);
-  const sellerMobile = normalizeRole(session.role) === "vendedor";
-  const mobileSections = sellerMobile
-    ? sections
-        .filter((section) => section.label === "Inicio" || section.label === "Motor de ventas")
-        .map((section) => section.label === "Inicio"
-          ? { ...section, groups: section.groups.filter((group) => group.active === "supervisor-lab") }
-          : section)
-        .filter((section) => section.groups.length > 0)
-    : sections;
+  const mobileNavigation = buildMobileNavigation({
+    allowedPermissionKeys: authorization.allowedPermissionKeys,
+    role: session.role,
+  });
+  const mobileSections = sections;
 
   const [resolvedIndicators, notifications] = await Promise.all([
     withTimeout(
@@ -125,7 +122,7 @@ export async function ModulePage({
 
   return (
     <PresenceProvider>
-    <div className={cn("min-h-screen overflow-visible bg-[#f5f7fb] text-foreground lg:grid lg:h-screen lg:grid-cols-[260px_minmax(0,1fr)] lg:overflow-hidden lg:overscroll-none", sellerMobile && "seller-mobile-shell")}>
+    <div className="seller-mobile-shell min-h-screen overflow-visible bg-[#f5f7fb] text-foreground lg:grid lg:h-screen lg:grid-cols-[260px_minmax(0,1fr)] lg:overflow-hidden lg:overscroll-none">
       <SessionKeepAlive />
       <aside className="erp-sidebar-texture sticky top-0 hidden h-screen overflow-hidden overscroll-none border-r border-[#0750bd] bg-[linear-gradient(180deg,#0b6cff_0%,#075ac7_48%,#073f94_100%)] text-white shadow-[8px_0_30px_rgba(7,63,148,0.22)] lg:flex lg:flex-col">
         <div className="border-b border-white/14 px-4 py-4">
@@ -198,7 +195,7 @@ export async function ModulePage({
         <section className="erp-shell-content mx-auto min-w-0 max-w-[1480px] px-4 pb-24 pt-5 sm:px-6 lg:px-7 lg:pb-28 lg:pt-6">
           {children}
         </section>
-        {sellerMobile ? <SellerMobileNavigation /> : null}
+        <SellerMobileNavigation navigation={mobileNavigation} />
       </main>
     </div>
     </PresenceProvider>

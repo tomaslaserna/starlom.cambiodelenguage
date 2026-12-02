@@ -2,6 +2,7 @@ import type { AppIconName } from "@/components/ui/app-icon";
 import { type AuthSession } from "@/lib/auth";
 import { queryWithCompanyContext } from "@/lib/db";
 import { normalizedOrderStatusSql } from "@/lib/order-status";
+import { mobileNavigationPermissions } from "@/lib/mobile-navigation";
 import {
   ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION,
   ADMIN_BALANCE_READ_PERMISSION,
@@ -322,6 +323,9 @@ function collectRequiredNavigationPermissions() {
     for (const item of group.items ?? []) {
       if (item.permission) permissions.set(navigationPermissionKey(item.permission), item.permission);
     }
+  }
+  for (const permission of mobileNavigationPermissions) {
+    permissions.set(navigationPermissionKey(permission), permission);
   }
   return Array.from(permissions.values());
 }
