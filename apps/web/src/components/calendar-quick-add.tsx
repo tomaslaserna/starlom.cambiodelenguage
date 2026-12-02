@@ -74,9 +74,16 @@ export function CalendarQuickAdd() {
     setMessage("");
   }
 
-  function openDrawer() {
+  function openDrawer(prefillDate?: string) {
     setOpen(true);
     setMessage("");
+    if (prefillDate && /^\d{4}-\d{2}-\d{2}$/.test(prefillDate)) {
+      const start = `${prefillDate}T09:00`;
+      setProposal({ originalText: "", title: "", startsAt: `${start}:00-03:00`, assigneeCandidates: [], entityCandidates: [], recurrence: { type: "none" }, issues: ["title_missing"], confidence: "needs_confirmation" });
+      setTitle("");
+      setStartsAt(start);
+      setState("proposal");
+    }
   }
 
   function closeDrawer() {
@@ -85,7 +92,7 @@ export function CalendarQuickAdd() {
   }
 
   useEffect(() => {
-    const openFromShell = () => openDrawer();
+    const openFromShell = (event: Event) => openDrawer((event as CustomEvent<{ date?: string }>).detail?.date);
     const keyboard = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "a") {
         event.preventDefault();
@@ -177,7 +184,7 @@ export function CalendarQuickAdd() {
 
   return (
     <>
-      <Button className="hidden lg:inline-flex" onClick={openDrawer} size="sm" title="Ctrl/Cmd + Shift + A" type="button">+ Agendar</Button>
+      <Button className="hidden lg:inline-flex" onClick={() => openDrawer()} size="sm" title="Ctrl/Cmd + Shift + A" type="button">+ Agendar</Button>
       {open ? (
         <div aria-labelledby="calendar-quick-title" aria-modal="true" className="fixed inset-0 z-[100] flex justify-end" role="dialog">
           <button aria-label="Cerrar agenda rápida" className="absolute inset-0 bg-[#07182d]/45" onClick={closeDrawer} type="button" />

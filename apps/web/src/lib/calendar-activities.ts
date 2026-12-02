@@ -201,8 +201,7 @@ export async function listCalendarActivities(
   const effectiveTime = "COALESCE(a.due_at, a.remind_at, a.starts_at)";
   if (view === "today") {
     params.push(BUSINESS_TIME_ZONE);
-    where.push(`${effectiveTime} >= (date_trunc('day', now() AT TIME ZONE $${params.length}) AT TIME ZONE $${params.length})`);
-    where.push(`${effectiveTime} < ((date_trunc('day', now() AT TIME ZONE $${params.length}) + interval '1 day') AT TIME ZONE $${params.length})`);
+    where.push(`(${effectiveTime} IS NULL OR (${effectiveTime} >= (date_trunc('day', now() AT TIME ZONE $${params.length}) AT TIME ZONE $${params.length}) AND ${effectiveTime} < ((date_trunc('day', now() AT TIME ZONE $${params.length}) + interval '1 day') AT TIME ZONE $${params.length})))`);
     where.push("a.workflow_status NOT IN ('completed', 'cancelled')");
   } else if (view === "upcoming" || view === "team") {
     where.push(`(${effectiveTime} IS NULL OR ${effectiveTime} >= now())`);
