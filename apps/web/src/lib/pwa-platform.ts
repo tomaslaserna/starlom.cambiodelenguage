@@ -15,3 +15,7 @@ export function shouldRegisterServiceWorker(input: {
 }) {
   return input.isProduction && input.serviceWorkerSupported;
 }
+
+export function serviceWorkerRegistrationTiming(readyState: DocumentReadyState) {
+  return readyState === "complete" ? "now" : "load";
+}

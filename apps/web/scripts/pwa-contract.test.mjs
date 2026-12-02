@@ -62,11 +62,12 @@ test("required install icons exist with their declared dimensions", () => {
   assert.deepEqual(pngDimensions("src/app/apple-icon.png"), { width: 180, height: 180 });
 });
 
-function loadServiceWorker({ fetchImpl = async () => ({ source: "network" }), cacheMatch = async () => ({ source: "offline" }) } = {}) {
+function loadServiceWorker({ fetchImpl = async () => ({ source: "network" }), cacheMatch = async () => ({ source: "offline" }), cacheKeys = [] } = {}) {
   const workerPath = join(webRoot, "public/sw.js");
   assert.equal(existsSync(workerPath), true, "public/sw.js must exist");
   const listeners = new Map();
   const cacheWrites = [];
+  const cacheDeletes = [];
   const context = {
     URL,
     fetch: fetchImpl,
@@ -74,8 +75,8 @@ function loadServiceWorker({ fetchImpl = async () => ({ source: "network" }), ca
       open: async () => ({
         addAll: async (entries) => cacheWrites.push(...entries),
       }),
-      keys: async () => [],
-      delete: async () => true,
+      keys: async () => cacheKeys,
+      delete: async (key) => { cacheDeletes.push(key); return true; },
       match: cacheMatch,
     },
     self: {
@@ -86,7 +87,7 @@ function loadServiceWorker({ fetchImpl = async () => ({ source: "network" }), ca
     },
   };
   vm.runInNewContext(readFileSync(workerPath, "utf8"), context, { filename: workerPath });
-  return { listeners, cacheWrites };
+  return { listeners, cacheWrites, cacheDeletes };
 }
 
 function fetchEvent(url, { method = "GET", mode = "cors", destination = "" } = {}) {
@@ -135,6 +136,14 @@ test("install precache contains only the offline shell", async () => {
   assert.deepEqual(cacheWrites, ["/offline.html"]);
 });
 
+test("activation removes only obsolete Starlim shell caches", async () => {
+  const { listeners, cacheDeletes } = loadServiceWorker({ cacheKeys: ["starlim-shell-v0", "starlim-shell-v1", "another-app-v3"] });
+  let activationPromise;
+  listeners.get("activate")({ waitUntil: (promise) => { activationPromise = promise; } });
+  await activationPromise;
+  assert.deepEqual(cacheDeletes, ["starlim-shell-v0"]);
+});
+
 test("PWA platform detection supports installed and manual iPhone flows", async () => {
   const loaded = await loadModule("src/lib/pwa-platform.ts");
   assert.ok(loaded, "src/lib/pwa-platform.ts must exist");
@@ -143,4 +152,6 @@ test("PWA platform detection supports installed and manual iPhone flows", async 
   assert.equal(loaded.detectPwaPlatform({ userAgent: "Mozilla/5.0 (iPhone)", standalone: true, displayModeStandalone: false }), "installed");
   assert.equal(loaded.shouldRegisterServiceWorker({ isProduction: true, serviceWorkerSupported: true }), true);
   assert.equal(loaded.shouldRegisterServiceWorker({ isProduction: false, serviceWorkerSupported: true }), false);
+  assert.equal(loaded.serviceWorkerRegistrationTiming("complete"), "now");
+  assert.equal(loaded.serviceWorkerRegistrationTiming("interactive"), "load");
 });

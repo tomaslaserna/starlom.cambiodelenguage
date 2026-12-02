@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useMemo, useState, type PropsWithChildren } from "react";
-import { detectPwaPlatform, shouldRegisterServiceWorker, type PwaPlatform } from "@/lib/pwa-platform";
+import { detectPwaPlatform, serviceWorkerRegistrationTiming, shouldRegisterServiceWorker, type PwaPlatform } from "@/lib/pwa-platform";
 
 type InstallChoice = { outcome: "accepted" | "dismissed"; platform: string };
 type DeferredInstallPrompt = Event & {
@@ -68,10 +68,12 @@ export function PwaLifecycle({ children }: PropsWithChildren) {
           });
         }).catch(() => undefined);
       };
-      window.addEventListener("load", register, { once: true });
+      const registerOnLoad = serviceWorkerRegistrationTiming(document.readyState) === "load";
+      if (registerOnLoad) window.addEventListener("load", register, { once: true });
+      else register();
       return () => {
         window.cancelAnimationFrame(platformFrame);
-        window.removeEventListener("load", register);
+        if (registerOnLoad) window.removeEventListener("load", register);
         window.removeEventListener("beforeinstallprompt", capturePrompt);
         window.removeEventListener("appinstalled", markInstalled);
       };
