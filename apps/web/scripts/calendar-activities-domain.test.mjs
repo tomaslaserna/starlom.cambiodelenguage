@@ -95,6 +95,14 @@ test("calendar reads remain company-scoped and expose only personal participatio
   assert.ok(calls[0].params.includes("America/Argentina/Cordoba"));
 });
 
+test("an activity deep-link resolves the exact permitted row regardless of its calendar bucket", async () => {
+  const source = readFileSync(new URL("../src/lib/calendar-activities.ts", import.meta.url), "utf8");
+  assert.match(source, /activityId\?: string/);
+  assert.match(source, /UUID_PATTERN\.test\(filters\.activityId\)/);
+  assert.match(source, /a\.id = \$\$\{params\.length\}::uuid/);
+  assert.match(source, /if \(filters\.activityId\)[\s\S]*else if \(view === "today"\)/);
+});
+
 test("manager team view is explicit while every result remains tenant-scoped", async () => {
   const calls = [];
   const domain = loadDomain({

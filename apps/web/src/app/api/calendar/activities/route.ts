@@ -16,6 +16,7 @@ export async function GET(request: NextRequest) {
     const session = await requireApiSession();
     const params = request.nextUrl.searchParams;
     const data = await listCalendarActivities(session, {
+      activityId: params.get("activity") || undefined,
       view: (params.get("view") || "upcoming") as CalendarActivityView,
       search: params.get("search") || undefined,
       assigneeProfileId: params.get("assignee") || undefined,

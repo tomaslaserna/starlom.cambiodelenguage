@@ -840,7 +840,6 @@ test("form controls tolerate browser extension attributes during hydration", () 
   }
 
   for (const path of [
-    "apps/web/src/app/calendar/page.tsx",
     "apps/web/src/app/collections/register-collection-dialog.tsx",
     "apps/web/src/app/employees/page.tsx",
     "apps/web/src/app/orders/page.tsx",
@@ -893,7 +892,7 @@ test("desktop sidebar contains wheel scrolling without moving the page", () => {
 
 test("reported ERP controls keep consistent spacing, dates, menus, and whole quantities", () => {
   const home = read("apps/web/src/app/page.tsx");
-  const calendar = read("apps/web/src/app/calendar/page.tsx");
+  const calendar = read("apps/web/src/app/calendar/calendar-workspace.tsx");
   const format = read("apps/web/src/lib/format.ts");
   const modulePage = read("apps/web/src/components/module-page.tsx");
   const presence = read("apps/web/src/components/presence-indicator.tsx");
@@ -904,7 +903,8 @@ test("reported ERP controls keep consistent spacing, dates, menus, and whole qua
 
   assert.doesNotMatch(home, /eyebrow="Inicio"/);
   assert.match(home, /formatDateTime\(task\.deadline\)/);
-  assert.match(calendar, /formatDateTime\(task\.deadline\)/);
+  assert.match(calendar, /America\/Argentina\/Cordoba/);
+  assert.match(calendar, /localTime\(time\)/);
   assert.doesNotMatch(calendar, /min-w-\[820px\]/);
   assert.match(format, /export function formatDateTime/);
   assert.match(format, /America\/Argentina\/Buenos_Aires/);

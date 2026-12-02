@@ -34,6 +34,7 @@ export default async function CalendarPage({
   const mode = MODES.has(requestedMode ?? "agenda") ? requestedMode ?? "agenda" : "agenda";
   const [activities, assignees] = await Promise.all([
     listCalendarActivities(session, {
+      activityId: single(params.activity),
       view,
       search: single(params.search),
       assigneeProfileId: single(params.assignee),
@@ -56,6 +57,8 @@ export default async function CalendarPage({
         assignees={assignees}
         canViewTeam={canViewTeam}
         crmMode={crmMode}
+        focusActivityId={single(params.activity)}
+        key={`${view}:${mode}:${single(params.activity) ?? ""}`}
         mode={mode as "agenda" | "week" | "month"}
         view={view}
       />

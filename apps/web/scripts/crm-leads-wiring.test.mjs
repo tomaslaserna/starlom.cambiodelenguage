@@ -41,6 +41,7 @@ const activityPanel = readFileSync(new URL("../src/app/crm/leads/sales-activity-
 const leadsPage = readFileSync(new URL("../src/app/crm/leads/page.tsx", import.meta.url), "utf8");
 const leadsBoard = readFileSync(new URL("../src/app/crm/leads/leads-board.tsx", import.meta.url), "utf8");
 const calendarPage = readFileSync(new URL("../src/app/calendar/page.tsx", import.meta.url), "utf8");
+const crmCalendarPage = readFileSync(new URL("../src/app/crm/calendario/page.tsx", import.meta.url), "utf8");
 const calendarActions = readFileSync(new URL("../src/app/calendar/actions.ts", import.meta.url), "utf8");
 const shellNavigation = readFileSync(new URL("../src/components/shell-navigation.tsx", import.meta.url), "utf8");
 const crmCustomersPage = readFileSync(new URL("../src/app/crm/clientes/page.tsx", import.meta.url), "utf8");
@@ -90,9 +91,8 @@ test("Leads abre su bandeja operativa antes de la actividad comercial", () => {
 test("el calendario conserva la programación de contactos sin crear una navegación paralela", () => {
   assert.doesNotMatch(shellNavigation, /CrmWorldNavigation/);
   assert.doesNotMatch(shellNavigation, /pathname\.startsWith\("\/crm"\)/);
-  assert.match(calendarPage, /Leads sugeridos para contactar/);
-  assert.match(calendarPage, /Leads programados/);
-  assert.match(calendarPage, /name="leadId"/);
+  assert.match(calendarPage, /<CalendarWorkspace/);
+  assert.match(crmCalendarPage, /<CalendarPage crmMode/);
   assert.match(calendarActions, /scheduleLeadReminder/);
   assert.match(leadsSource, /export async function scheduleLeadReminder/);
 });

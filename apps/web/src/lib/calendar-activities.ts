@@ -71,6 +71,7 @@ export type CalendarActivityDraft = {
 };
 
 export type CalendarActivityFilters = {
+  activityId?: string;
   view?: CalendarActivityView;
   search?: string;
   assigneeProfileId?: string;
@@ -205,7 +206,11 @@ export async function listCalendarActivities(
   }
 
   const effectiveTime = "COALESCE(a.due_at, a.remind_at, a.starts_at)";
-  if (view === "today") {
+  if (filters.activityId) {
+    if (!UUID_PATTERN.test(filters.activityId)) throw new ApiError(400, "Actividad invalida");
+    params.push(filters.activityId);
+    where.push(`a.id = $${params.length}::uuid`);
+  } else if (view === "today") {
     params.push(BUSINESS_TIME_ZONE);
     where.push(`(${effectiveTime} IS NULL OR (${effectiveTime} >= (date_trunc('day', now() AT TIME ZONE $${params.length}) AT TIME ZONE $${params.length}) AND ${effectiveTime} < ((date_trunc('day', now() AT TIME ZONE $${params.length}) + interval '1 day') AT TIME ZONE $${params.length})))`);
     where.push("a.workflow_status NOT IN ('completed', 'cancelled')");
