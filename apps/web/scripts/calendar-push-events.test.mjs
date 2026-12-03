@@ -18,7 +18,11 @@ function loadEvents({ recipients = [], activities = [] } = {}) {
     "@/lib/collections": { listSalesToCollect: async () => [] },
     "@/lib/db": {
       getDbPool: () => ({ query: async () => ({ rows: [{ id: 1, name: "Starlim" }] }) }),
-      queryWithCompanyContext: async (_companyId, sql) => ({ rows: /FROM push_subscriptions/i.test(sql) ? recipients : activities }),
+      queryWithCompanyContext: async (_companyId, sql) => {
+        if (/FROM push_subscriptions/i.test(sql)) return { rows: recipients };
+        const selectsPersonalOwner = /COALESCE\(a\.assignee_profile_id,\s*a\.owner_profile_id\)/i.test(sql);
+        return { rows: activities.filter((activity) => !activity.personal || selectsPersonalOwner) };
+      },
     },
     "@/lib/route-auth": { sessionCanReadCollections: async () => false },
     "@/lib/timezone": {
@@ -54,12 +58,35 @@ test("calendar push targets only the active same-company assignee and deep-links
   assert.equal(JSON.stringify(due).includes("cliente"), false);
 });
 
-test("calendar push SQL excludes closed, unassigned and cross-company activities", () => {
+test("personal calendar reminders notify their owner", async () => {
+  const ownerId = "00000000-0000-4000-8000-000000000001";
+  const personalActivityId = "22222222-2222-4222-8222-222222222222";
+  const due = await loadEvents({
+    recipients: [
+      { user_id: ownerId, username: "augusto", email: "a@example.com", display_name: "Augusto", role: "administrador", collections_enabled: true, calendar_enabled: true },
+    ],
+    activities: [
+      { id: personalActivityId, recipient_user_id: ownerId, scheduled_at: "2026-12-03T18:10:00.000Z", personal: true },
+    ],
+  }).listDuePushEvents(new Date("2026-12-03T18:10:30.000Z"));
+
+  assert.deepEqual(due, [{
+    eventKey: `calendar:${personalActivityId}:2026-12-03T18:10:00.000Z`,
+    companyId: 1,
+    userId: ownerId,
+    category: "calendar",
+    title: "Recordatorio de calendario",
+    body: "Tenés un recordatorio para revisar en Starlim.",
+    href: `/calendar?activity=${personalActivityId}`,
+  }]);
+});
+
+test("calendar push SQL excludes closed and cross-company activities while supporting personal owners", () => {
   const source = readFileSync(new URL("../src/lib/push-notification-events.ts", import.meta.url), "utf8");
   assert.match(source, /FROM calendar_activities/i);
   assert.doesNotMatch(source, /FROM recordatorios|FROM tareas_asignadas/i);
   assert.match(source, /workflow_status IN \('planned',\s*'in_progress',\s*'waiting'\)/i);
-  assert.match(source, /assignee_profile_id IS NOT NULL/i);
+  assert.match(source, /COALESCE\(a\.assignee_profile_id,\s*a\.owner_profile_id\) IS NOT NULL/i);
   assert.match(source, /ue\.empresa_id = a\.empresa_id/i);
 });
 

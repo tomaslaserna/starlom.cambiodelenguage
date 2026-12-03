@@ -97,16 +97,16 @@ async function listCalendarReminders(companyId: number, now: Date) {
   const result = await queryWithCompanyContext<CalendarPushRow>(companyId, `
     SELECT
       a.id::text,
-      a.assignee_profile_id::text AS recipient_user_id,
+      COALESCE(a.assignee_profile_id, a.owner_profile_id)::text AS recipient_user_id,
       COALESCE(a.remind_at, a.due_at, a.starts_at)::text AS scheduled_at
     FROM calendar_activities a
-    JOIN profiles p ON p.id = a.assignee_profile_id AND p.active = TRUE
+    JOIN profiles p ON p.id = COALESCE(a.assignee_profile_id, a.owner_profile_id) AND p.active = TRUE
     JOIN usuario_empresa ue
       ON ue.id_usuario = p.id
       AND ue.empresa_id = a.empresa_id
       AND ue.activo = TRUE
     WHERE a.empresa_id = $1
-      AND a.assignee_profile_id IS NOT NULL
+      AND COALESCE(a.assignee_profile_id, a.owner_profile_id) IS NOT NULL
       AND a.workflow_status IN ('planned', 'in_progress', 'waiting')
       AND COALESCE(a.remind_at, a.due_at, a.starts_at) > $2::timestamptz
       AND COALESCE(a.remind_at, a.due_at, a.starts_at) <= $3::timestamptz
