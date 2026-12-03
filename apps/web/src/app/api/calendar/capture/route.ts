@@ -45,12 +45,17 @@ export async function POST(request: NextRequest) {
       ),
     ]);
 
-    const data = parseCalendarCapture(text, {
+    const parsed = parseCalendarCapture(text, {
       now: new Date(),
       timeZone: BUSINESS_TIME_ZONE,
       assignees: assignees.rows,
       entities: entities.rows,
     });
+    const data = {
+      ...parsed,
+      availableAssignees: assignees.rows,
+      availableEntities: entities.rows,
+    };
     return ok({ data });
   } catch (error) {
     return handleApiError(error);

@@ -49,6 +49,38 @@ test("quick capture interprets weekday, relative minutes and weekly recurrence",
   assert.equal(weekly.title, "Reunión");
 });
 
+test("quick capture understands today, day after tomorrow, one hour and numeric dates", () => {
+  const { parseCalendarCapture } = loadParser();
+  assert.equal(
+    parseCalendarCapture("Cobrar a Rauss hoy 16 hs", context).startsAt,
+    "2026-12-02T19:00:00.000Z",
+  );
+  assert.equal(
+    parseCalendarCapture("Revisar depósito pasado mañana 8:30", context).startsAt,
+    "2026-12-04T11:30:00.000Z",
+  );
+  assert.equal(
+    parseCalendarCapture("Llamar a Lucas en una hora", context).startsAt,
+    "2026-12-02T16:00:00.000Z",
+  );
+  assert.equal(
+    parseCalendarCapture("Controlar entrega el 15/12/2026 11 hs", context).startsAt,
+    "2026-12-15T14:00:00.000Z",
+  );
+});
+
+test("manual recurrence selection overrides a parser proposal without recurrence", () => {
+  const { resolveCalendarRecurrence } = loadParser();
+  assert.deepEqual(
+    resolveCalendarRecurrence("weekly", { type: "none" }, "2026-12-03T13:00:00.000Z", "America/Argentina/Cordoba"),
+    { type: "weekly", dayOfWeek: 4, time: "10:00" },
+  );
+  assert.deepEqual(
+    resolveCalendarRecurrence("monthly", { type: "none" }, "2026-12-31T12:00:00.000Z", "America/Argentina/Cordoba"),
+    { type: "monthly", dayOfMonth: 31, time: "09:00" },
+  );
+});
+
 test("quick capture proposes an active assignee without persisting anything", () => {
   const { parseCalendarCapture } = loadParser();
   const proposal = parseCalendarCapture("Preparar pedido mañana 11 hs asignar a Lucas", context);
@@ -103,5 +135,7 @@ test("capture API is parse-only, authenticated, length-capped and company-scoped
   assert.match(route, /parseCalendarCapture\(/);
   assert.match(route, /usuario_empresa/);
   assert.match(route, /empresa_id = \$1/);
+  assert.match(route, /availableAssignees/);
+  assert.match(route, /availableEntities/);
   assert.doesNotMatch(route, /createCalendarActivity|INSERT INTO calendar_activities/);
 });

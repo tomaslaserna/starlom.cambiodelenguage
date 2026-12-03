@@ -49,9 +49,31 @@ test("proposal visibly confirms schedule, assignee and relation while advanced f
 
 test("ambiguous choices stay selectable and keyboard shortcut avoids command-k", () => {
   const source = readFileSync(componentUrl, "utf8");
-  assert.match(source, /assigneeCandidates\.map/);
-  assert.match(source, /entityCandidates\.map/);
+  assert.match(source, /availableAssignees\.map/);
+  assert.match(source, /visibleEntities\.map/);
   assert.match(source, /shiftKey/);
   assert.match(source, /key\.toLowerCase\(\) === "a"/);
   assert.doesNotMatch(source, /key\.toLowerCase\(\) === "k"/);
+});
+
+test("manual capture exposes all active assignees and entities", () => {
+  const source = readFileSync(componentUrl, "utf8");
+  assert.match(source, /availableAssignees\.map/);
+  assert.match(source, /availableEntities\.filter/);
+  assert.match(source, /visibleEntities\.map/);
+  assert.match(source, /Buscar cliente o prospecto/);
+});
+
+test("closing quick capture resets the draft and successful save refreshes calendar", () => {
+  const source = readFileSync(componentUrl, "utf8");
+  assert.match(source, /if \(event\.key === "Escape"\) closeDrawer\(\)/);
+  assert.doesNotMatch(source, /if \(event\.key === "Escape"\) setOpen\(false\)/);
+  assert.match(source, /starlim:calendar-refresh/);
+});
+
+test("resolved proposal issues disappear after the user fixes the field", () => {
+  const source = readFileSync(componentUrl, "utf8");
+  assert.match(source, /visibleIssues/);
+  assert.match(source, /issue === "schedule_missing" && startsAt/);
+  assert.match(source, /issue === "title_missing" && title\.trim\(\)/);
 });

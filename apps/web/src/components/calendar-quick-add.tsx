@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button, Field, Input, Select, Textarea } from "@/components/ui";
+import { resolveCalendarRecurrence } from "@/lib/calendar-quick-capture";
 
 type Candidate = { id: string; name: string; username?: string; type?: string };
 type Proposal = {
@@ -11,7 +12,9 @@ type Proposal = {
   startsAt: string | null;
   assigneeCandidates: Candidate[];
   entityCandidates: Candidate[];
-  recurrence: { type: "none" | "weekly"; dayOfWeek?: number; time?: string };
+  availableAssignees: Candidate[];
+  availableEntities: Candidate[];
+  recurrence: { type: "none" | "daily" | "weekly" | "monthly"; dayOfWeek?: number; dayOfMonth?: number; time?: string };
   issues: string[];
   confidence: "high" | "needs_confirmation";
 };
@@ -52,6 +55,7 @@ export function CalendarQuickAdd() {
   const [startsAt, setStartsAt] = useState("");
   const [assigneeId, setAssigneeId] = useState("");
   const [entityKey, setEntityKey] = useState("");
+  const [entitySearch, setEntitySearch] = useState("");
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState("normal");
   const [recurrence, setRecurrence] = useState("none");
@@ -67,6 +71,7 @@ export function CalendarQuickAdd() {
     setStartsAt("");
     setAssigneeId("");
     setEntityKey("");
+    setEntitySearch("");
     setDescription("");
     setPriority("normal");
     setRecurrence("none");
@@ -76,14 +81,25 @@ export function CalendarQuickAdd() {
   }
 
   function openDrawer(prefillDate?: string) {
+    reset();
     setOpen(true);
-    setMessage("");
     if (prefillDate && /^\d{4}-\d{2}-\d{2}$/.test(prefillDate)) {
       const start = `${prefillDate}T09:00`;
-      setProposal({ originalText: "", title: "", startsAt: `${start}:00-03:00`, assigneeCandidates: [], entityCandidates: [], recurrence: { type: "none" }, issues: ["title_missing"], confidence: "needs_confirmation" });
+      setProposal({ originalText: "", title: "", startsAt: `${start}:00-03:00`, assigneeCandidates: [], entityCandidates: [], availableAssignees: [], availableEntities: [], recurrence: { type: "none" }, issues: ["title_missing"], confidence: "needs_confirmation" });
       setTitle("");
       setStartsAt(start);
       setState("proposal");
+      void fetch("/api/calendar/capture", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: "Agendar" }),
+      }).then((response) => response.json()).then((body: { data?: Proposal }) => {
+        if (body.data) setProposal((current) => current ? {
+          ...current,
+          availableAssignees: body.data!.availableAssignees,
+          availableEntities: body.data!.availableEntities,
+        } : current);
+      }).catch(() => undefined);
     }
   }
 
@@ -99,7 +115,7 @@ export function CalendarQuickAdd() {
         event.preventDefault();
         openDrawer();
       }
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") closeDrawer();
     };
     window.addEventListener("starlim:calendar-open", openFromShell);
     window.addEventListener("keydown", keyboard);
@@ -140,11 +156,26 @@ export function CalendarQuickAdd() {
 
   const blocking = useMemo(() => {
     if (!title.trim() || !startsAt) return true;
-    if (proposal?.issues.includes("assignee_ambiguous") && !assigneeId) return true;
-    if (proposal?.issues.includes("assignee_not_found") && !assigneeId) return true;
+    if (proposal?.issues.some((issue) => ["assignee_ambiguous", "assignee_not_found"].includes(issue)) && !assigneeId) return true;
     if (proposal?.issues.includes("entity_ambiguous") && !entityKey) return true;
     return false;
   }, [assigneeId, entityKey, proposal, startsAt, title]);
+
+  const visibleIssues = useMemo(() => (proposal?.issues ?? []).filter((issue) => {
+    if (issue === "schedule_missing" && startsAt) return false;
+    if (issue === "schedule_invalid" && startsAt) return false;
+    if (issue === "title_missing" && title.trim()) return false;
+    if (["assignee_ambiguous", "assignee_not_found"].includes(issue) && assigneeId) return false;
+    if (issue === "entity_ambiguous" && entityKey) return false;
+    return true;
+  }), [assigneeId, entityKey, proposal, startsAt, title]);
+
+  const visibleEntities = useMemo(() => {
+    if (!proposal) return [];
+    const query = entitySearch.trim().toLocaleLowerCase("es");
+    if (!query) return proposal.entityCandidates;
+    return proposal.availableEntities.filter((candidate) => candidate.name.toLocaleLowerCase("es").includes(query)).slice(0, 50);
+  }, [entitySearch, proposal]);
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -167,7 +198,11 @@ export function CalendarQuickAdd() {
           startsAt: starts.toISOString(),
           dueAt: starts.toISOString(),
           remindAt: new Date(starts.getTime() - notice * 60_000).toISOString(),
-          recurrence: recurrence === "weekly" ? proposal?.recurrence ?? { type: "weekly" } : { type: recurrence },
+          recurrence: resolveCalendarRecurrence(
+            recurrence as "none" | "daily" | "weekly" | "monthly",
+            proposal?.recurrence,
+            starts.toISOString(),
+          ),
           entityType,
           entityId,
           requiresCompletionNote,
@@ -175,6 +210,7 @@ export function CalendarQuickAdd() {
       });
       const body = await response.json() as { error?: string };
       if (!response.ok) throw new Error(body.error || "No pudimos guardar la actividad");
+      window.dispatchEvent(new CustomEvent("starlim:calendar-refresh"));
       setState("success");
       setMessage("Actividad agendada correctamente.");
     } catch (error) {
@@ -212,16 +248,17 @@ export function CalendarQuickAdd() {
                 <Field htmlFor="calendar-proposal-assignee" label="Responsable">
                   <Select id="calendar-proposal-assignee" onChange={(event) => setAssigneeId(event.target.value)} value={assigneeId}>
                     <option value="">Yo mismo</option>
-                    {proposal.assigneeCandidates.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
+                    {proposal.availableAssignees.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
                   </Select>
                 </Field>
                 <Field htmlFor="calendar-proposal-entity" label="Relacionar con">
+                  <Input aria-label="Buscar cliente o prospecto" onChange={(event) => setEntitySearch(event.target.value)} placeholder="Buscar cliente o prospecto" value={entitySearch} />
                   <Select id="calendar-proposal-entity" onChange={(event) => setEntityKey(event.target.value)} value={entityKey}>
                     <option value="">Sin relación</option>
-                    {proposal.entityCandidates.map((candidate) => <option key={`${candidate.type}:${candidate.id}`} value={`${candidate.type}:${candidate.id}`}>{candidate.name} · {candidate.type === "customer" ? "Cliente" : "Prospecto"}</option>)}
+                    {visibleEntities.map((candidate) => <option key={`${candidate.type}:${candidate.id}`} value={`${candidate.type}:${candidate.id}`}>{candidate.name} · {candidate.type === "customer" ? "Cliente" : "Prospecto"}</option>)}
                   </Select>
                 </Field>
-                {proposal.issues.length ? <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-semibold text-amber-900">{proposal.issues.map((issue) => <p key={issue}>• {issueMessage(issue)}</p>)}</div> : null}
+                {visibleIssues.length ? <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-semibold text-amber-900">{visibleIssues.map((issue) => <p key={issue}>• {issueMessage(issue)}</p>)}</div> : null}
                 <details className="rounded-xl border border-[#d9e2ef] p-4">
                   <summary className="cursor-pointer font-black text-[#0f172a]">Más opciones</summary>
                   <div className="mt-4 grid gap-3">

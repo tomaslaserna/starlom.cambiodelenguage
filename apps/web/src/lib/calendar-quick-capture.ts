@@ -18,10 +18,14 @@ export type CalendarCaptureProposal = {
   startsAt: string | null;
   assigneeCandidates: CalendarCaptureCandidate[];
   entityCandidates: CalendarCaptureCandidate[];
-  recurrence: { type: "none" | "weekly"; dayOfWeek?: number; time?: string };
+  availableAssignees: CalendarCaptureCandidate[];
+  availableEntities: CalendarCaptureCandidate[];
+  recurrence: { type: "none" | "daily" | "weekly" | "monthly"; dayOfWeek?: number; dayOfMonth?: number; time?: string };
   issues: string[];
   confidence: "high" | "needs_confirmation";
 };
+
+type RecurrenceChoice = CalendarCaptureProposal["recurrence"]["type"];
 
 const WEEKDAYS: Record<string, number> = {
   domingo: 0,
@@ -86,6 +90,27 @@ function cleanTitle(value: string) {
     .trim();
 }
 
+function timeFor(parts: ReturnType<typeof localParts>) {
+  return `${String(parts.hour).padStart(2, "0")}:${String(parts.minute).padStart(2, "0")}`;
+}
+
+export function resolveCalendarRecurrence(
+  selected: RecurrenceChoice,
+  proposed: CalendarCaptureProposal["recurrence"] | null | undefined,
+  startsAt: string,
+  timeZone = "America/Argentina/Cordoba",
+): CalendarCaptureProposal["recurrence"] {
+  if (selected === "none") return { type: "none" };
+  if (selected === proposed?.type) return proposed;
+  const parts = localParts(new Date(startsAt), timeZone);
+  if (selected === "weekly") {
+    const dayOfWeek = new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).getUTCDay();
+    return { type: "weekly", dayOfWeek, time: timeFor(parts) };
+  }
+  if (selected === "monthly") return { type: "monthly", dayOfMonth: parts.day, time: timeFor(parts) };
+  return { type: "daily", time: timeFor(parts) };
+}
+
 function candidateMatches(candidate: CalendarCaptureCandidate, query: string) {
   const needle = normalized(query);
   const names = [candidate.name, candidate.username ?? ""].map(normalized).filter(Boolean);
@@ -120,8 +145,12 @@ export function parseCalendarCapture(text: string, context: CalendarCaptureConte
     issues.push("schedule_invalid");
   } else {
     const relative = title.match(/\ben\s+(\d{1,4})\s+minutos?\b/iu);
+    const relativeHour = title.match(/\ben\s+una?\s+hora\b/iu);
     const weekly = title.match(/\btodos\s+los\s+(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)(?:\s+(?:a\s+las\s+)?(\d{1,2})(?::(\d{2}))?\s*(?:hs?|horas?)?)?/iu);
+    const numericDate = title.match(/\b(?:el\s+)?(\d{1,2})[\/-](\d{1,2})(?:[\/-](\d{2,4}))?(?:\s+(?:a\s+las\s+)?(\d{1,2})(?::(\d{2}))?\s*(?:hs?|horas?)?)?/iu);
+    const dayAfterTomorrow = title.match(/\bpasado\s+ma[nñ]ana(?:\s+(?:a\s+las\s+)?(\d{1,2})(?::(\d{2}))?\s*(?:hs?|horas?)?)?/iu);
     const tomorrow = title.match(/\bma[nñ]ana(?:\s+(?:a\s+las\s+)?(\d{1,2})(?::(\d{2}))?\s*(?:hs?|horas?)?)?/iu);
+    const today = title.match(/\bhoy(?:\s+(?:a\s+las\s+)?(\d{1,2})(?::(\d{2}))?\s*(?:hs?|horas?)?)?/iu);
     const weekday = title.match(/\bel\s+(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)(?:\s+(?:a\s+las\s+)?(\d{1,2})(?::(\d{2}))?\s*(?:hs?|horas?)?)?/iu);
 
     if (relative) {
@@ -129,6 +158,9 @@ export function parseCalendarCapture(text: string, context: CalendarCaptureConte
       if (minutes < 1 || minutes > 10080) issues.push("schedule_invalid");
       else startsAt = new Date(now.getTime() + minutes * 60_000).toISOString();
       title = title.replace(relative[0], " ");
+    } else if (relativeHour) {
+      startsAt = new Date(now.getTime() + 60 * 60_000).toISOString();
+      title = title.replace(relativeHour[0], " ");
     } else if (weekly) {
       const dayOfWeek = WEEKDAYS[normalized(weekly[1])];
       const hour = Number(weekly[2] ?? 9);
@@ -142,12 +174,35 @@ export function parseCalendarCapture(text: string, context: CalendarCaptureConte
         recurrence = { type: "weekly", dayOfWeek, time: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}` };
       }
       title = title.replace(weekly[0], " ");
+    } else if (numericDate) {
+      const day = Number(numericDate[1]);
+      const month = Number(numericDate[2]);
+      let year = numericDate[3] ? Number(numericDate[3]) : current.year;
+      if (year < 100) year += 2000;
+      const hour = Number(numericDate[4] ?? 9);
+      const minute = Number(numericDate[5] ?? 0);
+      const check = new Date(Date.UTC(year, month - 1, day));
+      if (hour > 23 || minute > 59 || check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) issues.push("schedule_invalid");
+      else startsAt = zonedDateTimeIso({ year, month, day, hour, minute }, timeZone);
+      title = title.replace(numericDate[0], " ");
+    } else if (dayAfterTomorrow) {
+      const hour = Number(dayAfterTomorrow[1] ?? 9);
+      const minute = Number(dayAfterTomorrow[2] ?? 0);
+      if (hour > 23 || minute > 59) issues.push("schedule_invalid");
+      else startsAt = zonedDateTimeIso({ ...addCalendarDays(current, 2), hour, minute }, timeZone);
+      title = title.replace(dayAfterTomorrow[0], " ");
     } else if (tomorrow) {
       const hour = Number(tomorrow[1] ?? 9);
       const minute = Number(tomorrow[2] ?? 0);
       if (hour > 23 || minute > 59) issues.push("schedule_invalid");
       else startsAt = zonedDateTimeIso({ ...addCalendarDays(current, 1), hour, minute }, timeZone);
       title = title.replace(tomorrow[0], " ");
+    } else if (today) {
+      const hour = Number(today[1] ?? current.hour);
+      const minute = Number(today[2] ?? current.minute);
+      if (hour > 23 || minute > 59) issues.push("schedule_invalid");
+      else startsAt = zonedDateTimeIso({ year: current.year, month: current.month, day: current.day, hour, minute }, timeZone);
+      title = title.replace(today[0], " ");
     } else if (weekday) {
       const dayOfWeek = WEEKDAYS[normalized(weekday[1])];
       const hour = Number(weekday[2] ?? 9);
@@ -179,6 +234,8 @@ export function parseCalendarCapture(text: string, context: CalendarCaptureConte
     startsAt,
     assigneeCandidates,
     entityCandidates,
+    availableAssignees: context.assignees ?? [],
+    availableEntities: context.entities ?? [],
     recurrence,
     issues,
     confidence: issues.length ? "needs_confirmation" : "high",
