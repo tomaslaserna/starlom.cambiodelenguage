@@ -33,6 +33,26 @@ const session = {
 };
 const activityId = "10000000-0000-4000-8000-000000000001";
 
+test("monthly recurrence clamps day 31 to the next valid month without skipping", () => {
+  const domain = loadDomain({ query: async () => ({ rows: [] }) });
+  assert.equal(
+    domain.nextCalendarOccurrence(
+      "2027-01-31T12:00:00.000Z",
+      { type: "monthly", interval: 1, dayOfMonth: 31, time: "09:00" },
+      "America/Argentina/Cordoba",
+    ),
+    "2027-02-28T12:00:00.000Z",
+  );
+  assert.equal(
+    domain.nextCalendarOccurrence(
+      "2028-01-31T12:00:00.000Z",
+      { type: "monthly", interval: 1, dayOfMonth: 31, time: "09:00" },
+      "America/Argentina/Cordoba",
+    ),
+    "2028-02-29T12:00:00.000Z",
+  );
+});
+
 function row(overrides = {}) {
   return {
     id: activityId,
@@ -137,7 +157,32 @@ test("completing recurrence preserves the finished row and creates the next occu
   const occurrence = statements.find((sql) => /INSERT INTO calendar_activities/.test(sql));
   assert.match(occurrence, /source_type/);
   assert.match(occurrence, /ON CONFLICT/);
+  assert.equal(statements.filter((sql) => /INSERT INTO calendar_activity_events/.test(sql)).length, 2);
   assert.equal(completed.workflow_status, "completed");
+});
+
+test("editing rejects invalid priority and an end before the start", async () => {
+  let writes = 0;
+  const client = {
+    async query(sql) {
+      if (/SELECT \*/.test(sql)) return { rows: [row()] };
+      writes += 1;
+      return { rows: [] };
+    },
+  };
+  const domain = loadDomain(client);
+  await assert.rejects(
+    domain.updateCalendarActivity(session, activityId, 3, { type: "edit", patch: { priority: "impossible" } }),
+    /prioridad/i,
+  );
+  await assert.rejects(
+    domain.updateCalendarActivity(session, activityId, 3, {
+      type: "edit",
+      patch: { startsAt: "2026-12-04T13:00:00Z", dueAt: "2026-12-03T13:00:00Z" },
+    }),
+    /vencimiento.*anterior/i,
+  );
+  assert.equal(writes, 0);
 });
 
 test("workspace sends expectedVersion and recovers conflicts without silent retry", () => {

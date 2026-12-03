@@ -375,14 +375,54 @@ export async function createCalendarActivityWithClient(
   }
 }
 
-function nextOccurrence(value: string, recurrence: CalendarRecurrence) {
-  const date = new Date(value);
+function localDateTimeParts(value: string, timeZone: string) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(value)).map((part) => [part.type, part.value]));
+  return {
+    year: Number(parts.year), month: Number(parts.month), day: Number(parts.day),
+    hour: Number(parts.hour), minute: Number(parts.minute), second: Number(parts.second),
+  };
+}
+
+function zonedCalendarIso(target: { year: number; month: number; day: number; hour: number; minute: number }, timeZone: string) {
+  const wall = Date.UTC(target.year, target.month - 1, target.day, target.hour, target.minute, 0);
+  let instant = wall;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const seen = localDateTimeParts(new Date(instant).toISOString(), timeZone);
+    const seenWall = Date.UTC(seen.year, seen.month - 1, seen.day, seen.hour, seen.minute, seen.second);
+    instant += wall - seenWall;
+  }
+  return new Date(instant).toISOString();
+}
+
+export function nextCalendarOccurrence(value: string, recurrence: CalendarRecurrence, timeZone = BUSINESS_TIME_ZONE) {
+  const current = localDateTimeParts(value, timeZone);
   const interval = Math.max(1, recurrence.interval ?? 1);
-  if (recurrence.type === "daily") date.setUTCDate(date.getUTCDate() + interval);
-  else if (recurrence.type === "weekly") date.setUTCDate(date.getUTCDate() + 7 * interval);
-  else if (recurrence.type === "monthly") date.setUTCMonth(date.getUTCMonth() + interval);
-  else return null;
-  return date.toISOString();
+  const parsedTime = recurrence.time?.match(/^(\d{2}):(\d{2})$/);
+  const hour = parsedTime ? Number(parsedTime[1]) : current.hour;
+  const minute = parsedTime ? Number(parsedTime[2]) : current.minute;
+  if (recurrence.type === "daily" || recurrence.type === "weekly") {
+    const days = recurrence.type === "daily" ? interval : interval * 7;
+    const date = new Date(Date.UTC(current.year, current.month - 1, current.day + days, 12));
+    return zonedCalendarIso({ year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate(), hour, minute }, timeZone);
+  }
+  if (recurrence.type === "monthly") {
+    const month = new Date(Date.UTC(current.year, current.month - 1 + interval, 1));
+    const year = month.getUTCFullYear();
+    const monthNumber = month.getUTCMonth() + 1;
+    const lastDay = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+    const day = Math.min(recurrence.dayOfMonth ?? current.day, lastDay);
+    return zonedCalendarIso({ year, month: monthNumber, day, hour, minute }, timeZone);
+  }
+  return null;
 }
 
 function shiftedTimestamp(value: string | null, base: string, nextBase: string) {
@@ -401,6 +441,7 @@ export async function updateCalendarActivity(
   const patch = command.type === "edit" ? command.patch ?? {} : {};
   if (command.type === "edit" && patch.title !== undefined && !patch.title.trim()) throw new ApiError(400, "El titulo es obligatorio");
   if (command.type === "edit" && patch.recurrence) validatedRecurrence(patch.recurrence);
+  if (command.type === "edit" && patch.priority !== undefined && !PRIORITIES.has(patch.priority)) throw new ApiError(400, "La prioridad no es valida");
 
   return withCompanyContext(session.companyId, async (client) => {
     const manager = MANAGER_ROLES.has(normalizedRole(session.role));
@@ -415,6 +456,13 @@ export async function updateCalendarActivity(
     if (!existing) throw new ApiError(404, "Actividad no encontrada o no autorizada");
     if (Number(existing.version) !== expectedVersion) throw new ApiError(409, "La actividad fue modificada por otra persona. Actualiza la agenda e intenta de nuevo");
     if (existing.workflow_status === "completed" || existing.workflow_status === "cancelled") throw new ApiError(409, "La actividad ya esta cerrada");
+    if (command.type === "edit") {
+      const nextStartsAt = patch.startsAt !== undefined ? timestampOrNull(patch.startsAt, "Inicio") : existing.starts_at;
+      const nextDueAt = patch.dueAt !== undefined ? timestampOrNull(patch.dueAt, "Vencimiento") : existing.due_at;
+      if (nextStartsAt && nextDueAt && Date.parse(nextDueAt) < Date.parse(nextStartsAt)) {
+        throw new ApiError(400, "El vencimiento no puede ser anterior al inicio");
+      }
+    }
     const creatorOrManager = manager || existing.creator_profile_id === session.userId;
 
     const audit = async (row: CalendarActivityRow, eventType: string, payload: Record<string, unknown>) => {
@@ -443,9 +491,9 @@ export async function updateCalendarActivity(
       const row = completed.rows[0];
       if (!row) throw new ApiError(409, "La actividad fue modificada por otra persona. Actualiza la agenda e intenta de nuevo");
       const base = existing.starts_at || existing.due_at || existing.remind_at;
-      const nextStart = base ? nextOccurrence(base, existing.recurrence) : null;
+      const nextStart = base ? nextCalendarOccurrence(base, existing.recurrence) : null;
       if (nextStart) {
-        await client.query(
+        const nextActivity = await client.query<{ id: string }>(
           `INSERT INTO calendar_activities (
              empresa_id, creator_profile_id, owner_profile_id, assignee_profile_id,
              kind, workflow_status, priority, title, description, starts_at, due_at,
@@ -469,6 +517,14 @@ export async function updateCalendarActivity(
             `${id}:${nextStart}`, JSON.stringify({ previousActivityId: id }), existing.requires_completion_note,
           ],
         );
+        if (nextActivity.rows[0]) {
+          await client.query(
+            `INSERT INTO calendar_activity_events (
+               activity_id, empresa_id, actor_profile_id, event_type, resulting_version, payload
+             ) VALUES ($1::uuid, $2, $3::uuid, 'created', 1, $4::jsonb)`,
+            [nextActivity.rows[0].id, session.companyId, session.userId, JSON.stringify({ source: "recurrence", previousActivityId: id })],
+          );
+        }
       }
       return audit(row, "completed", { note: note || null, nextOccurrenceAt: nextStart });
     }
@@ -508,6 +564,7 @@ export async function updateCalendarActivity(
       const startsAt = timestampOrNull(command.startsAt, "Inicio");
       const remindAt = timestampOrNull(command.remindAt, "Aviso");
       if (!dueAt) throw new ApiError(400, "La nueva fecha es obligatoria");
+      if (startsAt && Date.parse(dueAt) < Date.parse(startsAt)) throw new ApiError(400, "El vencimiento no puede ser anterior al inicio");
       result = await client.query<CalendarActivityRow>(
         `UPDATE calendar_activities SET starts_at = $1::timestamptz, due_at = $2::timestamptz,
            remind_at = $3::timestamptz, workflow_status = 'planned', version = version + 1, updated_at = now()
