@@ -98,6 +98,12 @@ test("calendar push SQL excludes closed and cross-company activities while suppo
   assert.match(source, /ue\.empresa_id = a\.empresa_id/i);
 });
 
+test("calendar pushes recover reminders missed by a delayed cron run", () => {
+  const source = readFileSync(new URL("../src/lib/push-notification-events.ts", import.meta.url), "utf8");
+  assert.match(source, /24\s*\*\s*60\s*\*\s*60_000/);
+  assert.match(source, /COALESCE\(a\.remind_at, a\.due_at, a\.starts_at\) > \$2::timestamptz/);
+});
+
 test("service worker accepts only a UUID calendar deep-link and falls back safely", () => {
   const source = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
   assert.match(source, /function safePushHref/);

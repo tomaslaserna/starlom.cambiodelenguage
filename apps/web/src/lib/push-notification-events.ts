@@ -93,7 +93,9 @@ async function listRecipients(companyId: number) {
 }
 
 async function listCalendarReminders(companyId: number, now: Date) {
-  const from = new Date(now.getTime() - 5 * 60_000).toISOString();
+  // Delivery reservations are idempotent per device/event. A wider lookback lets
+  // the next healthy cron recover reminders after a deployment or provider delay.
+  const from = new Date(now.getTime() - 24 * 60 * 60_000).toISOString();
   const to = now.toISOString();
   const result = await queryWithCompanyContext<CalendarPushRow>(companyId, `
     SELECT

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { usePwaLifecycle } from "@/components/pwa-lifecycle";
+import { cn } from "@/components/ui";
 import { pushAvailability, urlBase64ToUint8Array, type PushAvailability } from "@/lib/push-browser";
 
 type Preferences = { collections: boolean; calendar: boolean };
@@ -47,6 +48,7 @@ export function PushNotificationSettings() {
   const [publicKey, setPublicKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const permissionDenied = typeof Notification !== "undefined" && Notification.permission === "denied";
 
   const refresh = useCallback(async () => {
     if (availability !== "available") return;
@@ -143,8 +145,15 @@ export function PushNotificationSettings() {
     return <p className="px-2 py-1 text-xs leading-relaxed text-[#64748b]">Este navegador no admite notificaciones móviles de Starlim.</p>;
   }
 
+  if (permissionDenied) {
+    return <p className="px-2 py-1 text-xs leading-relaxed text-[#b42318]">Este dispositivo no recibe notificaciones porque el permiso está bloqueado. Habilitalo desde la configuración del celular.</p>;
+  }
+
   return (
     <div className="space-y-2 text-left">
+      <p className={cn("px-1 text-[11px] font-bold leading-relaxed", enabled ? "text-[#067647]" : "text-[#64748b]")}>
+        {enabled ? "Notificaciones activas en este dispositivo" : "Este dispositivo no recibe notificaciones"}
+      </p>
       <button
         className="w-full rounded-lg border border-[#bfd2ee] bg-white px-3 py-2 text-xs font-bold text-[#075ac7] hover:bg-[#eef5ff] disabled:cursor-wait disabled:opacity-60"
         disabled={busy || (!enabled && !publicKey)}

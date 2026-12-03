@@ -17,6 +17,13 @@ test("push availability explains iPhone installation and unsupported browsers", 
   assert.deepEqual(Array.from(helper.urlBase64ToUint8Array("AQIDBA")), [1, 2, 3, 4]);
 });
 
+test("notification settings make this device's activation status explicit", () => {
+  const source = readFileSync(join(webRoot, "src/components/push-notification-settings.tsx"), "utf8");
+  assert.match(source, /Notificaciones activas en este dispositivo/);
+  assert.match(source, /Este dispositivo no recibe notificaciones/);
+  assert.match(source, /Notification\.permission === "denied"/);
+});
+
 function loadWorker() {
   const listeners = new Map();
   const shown = [];
