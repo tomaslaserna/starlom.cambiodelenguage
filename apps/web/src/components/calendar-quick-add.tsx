@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { Button, Field, Input, Select, Textarea } from "@/components/ui";
 
 type Candidate = { id: string; name: string; username?: string; type?: string };
@@ -185,7 +186,7 @@ export function CalendarQuickAdd() {
   return (
     <>
       <Button className="hidden lg:inline-flex" onClick={() => openDrawer()} size="sm" title="Ctrl/Cmd + Shift + A" type="button">+ Agendar</Button>
-      {open ? (
+      {open ? createPortal((
         <div aria-labelledby="calendar-quick-title" aria-modal="true" className="fixed inset-0 z-[100] flex justify-end" role="dialog">
           <button aria-label="Cerrar agenda rápida" className="absolute inset-0 bg-[#07182d]/45" onClick={closeDrawer} type="button" />
           <section className="relative z-10 flex h-full w-full max-w-[520px] flex-col overflow-y-auto bg-white p-5 shadow-[-24px_0_70px_rgba(15,23,42,.22)] sm:p-7">
@@ -239,7 +240,7 @@ export function CalendarQuickAdd() {
             <p aria-live="polite" className="mt-4 min-h-5 text-sm font-bold text-[#475569]">{message}</p>
           </section>
         </div>
-      ) : null}
+      ), document.body) : null}
     </>
   );
 }

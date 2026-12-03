@@ -17,6 +17,12 @@ test("global calendar capture has one shared desktop drawer and a mobile entry p
   assert.match(mobile, /starlim:calendar-open/);
 });
 
+test("desktop drawer escapes the sticky blurred header containing block", () => {
+  const component = readFileSync(componentUrl, "utf8");
+  assert.match(component, /createPortal/);
+  assert.match(component, /document\.body/);
+});
+
 test("capture is parse-first, autofocuses and only saves after explicit confirmation", () => {
   const source = readFileSync(componentUrl, "utf8");
   assert.match(source, /autoFocus/);
