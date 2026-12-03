@@ -216,7 +216,7 @@ export async function listCalendarActivities(
     where.push(`(${effectiveTime} IS NULL OR (${effectiveTime} >= (date_trunc('day', now() AT TIME ZONE $${params.length}) AT TIME ZONE $${params.length}) AND ${effectiveTime} < ((date_trunc('day', now() AT TIME ZONE $${params.length}) + interval '1 day') AT TIME ZONE $${params.length})))`);
     where.push("a.workflow_status NOT IN ('completed', 'cancelled')");
   } else if (view === "upcoming" || view === "team") {
-    where.push(`(${effectiveTime} IS NULL OR ${effectiveTime} >= now())`);
+    if (!filters.from && !filters.to) where.push(`(${effectiveTime} IS NULL OR ${effectiveTime} >= now())`);
     where.push("a.workflow_status NOT IN ('completed', 'cancelled')");
   } else if (view === "overdue") {
     where.push(`${effectiveTime} < now()`);

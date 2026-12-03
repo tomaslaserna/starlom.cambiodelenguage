@@ -63,6 +63,9 @@ test("week and month preserve an anchor and expose previous next navigation", ()
   assert.match(workspace, /shiftCalendarAnchor/);
   assert.match(workspace, /Anterior/);
   assert.match(workspace, /Siguiente/);
+  assert.match(page, /calendarPeriod/);
+  assert.match(page, /period\.start/);
+  assert.match(page, /period\.end/);
 });
 
 test("calendar refresh preserves the exact active query and listens for new activities", () => {
@@ -79,6 +82,16 @@ test("activity actions use an ERP panel and permission-aware controls instead of
   assert.match(source, /canManage/);
   assert.match(source, /Posponer 15 min/);
   assert.match(source, /Editar actividad/);
+  assert.match(source, /Posponer hasta mañana/);
+});
+
+test("workspace exposes useful counters filters and direct activity links", () => {
+  const source = readFileSync(workspaceUrl, "utf8");
+  assert.match(source, /Actividades visibles/);
+  assert.match(source, /Urgentes/);
+  assert.match(source, /name="search"/);
+  assert.match(source, /name="assignee"/);
+  assert.match(source, /activityHref/);
 });
 
 test("empty states open quick capture and CRM reuses the same workspace", () => {

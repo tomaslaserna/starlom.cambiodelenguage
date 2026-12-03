@@ -117,6 +117,24 @@ test("manager team view is explicit while every result remains tenant-scoped", a
   assert.equal(calls[0].params[0], 7);
 });
 
+test("an explicit calendar period replaces the rolling upcoming cutoff", async () => {
+  const calls = [];
+  const domain = loadDomain({
+    queryWithCompanyContext: async (_companyId, sql, params) => {
+      calls.push({ sql, params });
+      return { rows: [] };
+    },
+  });
+  await domain.listCalendarActivities(session, {
+    view: "upcoming",
+    from: "2026-11-30T03:00:00.000Z",
+    to: "2026-12-07T02:59:59.000Z",
+  });
+  const sql = calls.at(-1).sql;
+  assert.match(sql, /COALESCE\(a\.due_at, a\.remind_at, a\.starts_at\) >= \$\d+::timestamptz/);
+  assert.doesNotMatch(sql, /COALESCE\(a\.due_at, a\.remind_at, a\.starts_at\) >= now\(\)/);
+});
+
 test("a stale, inactive or cross-company assignee is rejected before any activity write", async () => {
   const statements = [];
   const domain = loadDomain({

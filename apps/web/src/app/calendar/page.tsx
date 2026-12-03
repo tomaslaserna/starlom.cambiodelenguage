@@ -1,4 +1,5 @@
 import { CalendarWorkspace } from "@/app/calendar/calendar-workspace";
+import { calendarPeriod } from "@/app/calendar/calendar-period";
 import { ModulePage } from "@/components/module-page";
 import { normalizeRole, requireStaffSession } from "@/lib/auth";
 import {
@@ -40,10 +41,13 @@ export default async function CalendarPage({
   const requestedMode = single(params.mode);
   const mode = MODES.has(requestedMode ?? "agenda") ? requestedMode ?? "agenda" : "agenda";
   const anchor = calendarAnchor(single(params.anchor));
+  const period = view === "upcoming" && mode !== "agenda" ? calendarPeriod(mode as "week" | "month", anchor) : null;
+  const from = single(params.from) ?? (period ? `${period.start}T00:00:00-03:00` : undefined);
+  const to = single(params.to) ?? (period ? `${period.end}T23:59:59-03:00` : undefined);
   const refreshParams = new URLSearchParams({ view, limit: "250" });
   for (const [key, value] of Object.entries({
     activity: single(params.activity), search: single(params.search), assignee: single(params.assignee),
-    from: single(params.from), to: single(params.to), mode, anchor,
+    from, to, mode, anchor,
   })) if (value) refreshParams.set(key, value);
   const [activities, assignees] = await Promise.all([
     listCalendarActivities(session, {
@@ -51,8 +55,8 @@ export default async function CalendarPage({
       view,
       search: single(params.search),
       assigneeProfileId: single(params.assignee),
-      from: single(params.from),
-      to: single(params.to),
+      from,
+      to,
       limit: 250,
     }),
     listCalendarAssignees(session),
@@ -66,6 +70,8 @@ export default async function CalendarPage({
       title={crmMode ? "CRM · Calendario" : "Calendario operativo"}
     >
       <CalendarWorkspace
+        activeAssignee={single(params.assignee)}
+        activeSearch={single(params.search)}
         activities={activities}
         anchor={anchor}
         assignees={assignees}
