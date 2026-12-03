@@ -3,30 +3,21 @@ import { PwaInstallCard } from "@/components/pwa-install-card";
 import {
   AppIcon,
   Button,
-  ButtonLink,
   Card,
   EmptyState,
   StatCard,
   StatusBadge,
   type StatusBadgeTone,
 } from "@/components/ui";
-import type { AppIconName } from "@/components/ui/app-icon";
 import { completeCalendarTaskAction } from "@/app/calendar/actions";
+import { calendarPeriod } from "@/app/calendar/calendar-period";
+import { HomeMonthCalendar } from "@/app/home-month-calendar";
 import { InicioTabs } from "@/app/inicio-tabs";
-import { PizarronBoard } from "@/app/pizarron-board";
-import { boardCoworkers, listBoardNotes } from "@/lib/board";
 import { requireStaffSession } from "@/lib/auth";
+import { listCalendarActivities } from "@/lib/calendar-activities";
 import { formatDateTime } from "@/lib/format";
 import { listTasks } from "@/lib/tasks";
-import {
-  ORDERS_CREATE_PERMISSION,
-  PRODUCTS_READ_PERMISSION,
-  QUOTES_READ_PERMISSION,
-  sessionAllows,
-  sessionCanReadCollections,
-} from "@/lib/route-auth";
-
-type Shortcut = { href: string; label: string; icon: AppIconName };
+import { localDateIso } from "@/lib/timezone";
 
 type TaskList = Awaited<ReturnType<typeof listTasks>>;
 type PendingTask = TaskList["personal"][number] | TaskList["received"][number];
@@ -144,30 +135,35 @@ function AssignedTaskRow({ task }: { task: AssignedTask }) {
   );
 }
 
-export default async function Home() {
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+
+function single(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+function monthAnchor(value: string | undefined, today: string) {
+  return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : today;
+}
+
+export default async function Home({ searchParams = Promise.resolve({}) }: { searchParams?: SearchParams }) {
   const session = await requireStaffSession();
-  const [tasks, boardNotes, coworkers] = await Promise.all([
+  const params = await searchParams;
+  const today = localDateIso();
+  const anchor = monthAnchor(single(params.month), today);
+  const period = calendarPeriod("month", anchor);
+  const [tasks, monthActivities, todayActivities] = await Promise.all([
     listTasks(session),
-    listBoardNotes(session),
-    boardCoworkers(session),
+    listCalendarActivities(session, {
+      view: "upcoming",
+      from: `${period.start}T00:00:00-03:00`,
+      to: `${period.end}T23:59:59-03:00`,
+      limit: 250,
+    }),
+    listCalendarActivities(session, { view: "today", limit: 250 }),
   ]);
   const pendingTasks = [...tasks.personal, ...tasks.received].sort((a, b) => urgencyRank(a) - urgencyRank(b));
-  const openAssignedTasks = tasks.assigned.filter((task) => !task.completed);
+  const openAssignedTasks = tasks.assigned;
   const overdueCount = pendingTasks.filter((task) => task.status.toLowerCase().includes("venc")).length;
-
-  const [canCreateOrders, canReadQuotes, canReadProducts, canReadCollections] = await Promise.all([
-    sessionAllows(session, [ORDERS_CREATE_PERMISSION]),
-    sessionAllows(session, [QUOTES_READ_PERMISSION]),
-    sessionAllows(session, [PRODUCTS_READ_PERMISSION]),
-    sessionCanReadCollections(session),
-  ]);
-  const shortcuts: Shortcut[] = [
-    canCreateOrders ? { href: "/orders/new", label: "Cargar pedido", icon: "cart" } : null,
-    canReadQuotes ? { href: "/quotes", label: "Presupuestos", icon: "quote" } : null,
-    canReadProducts ? { href: "/prices", label: "Lista de precios", icon: "package" } : null,
-    canReadCollections ? { href: "/payments/accounts", label: "Cobranzas", icon: "wallet" } : null,
-    { href: "/calendar", label: "Calendario", icon: "calendar" },
-  ].filter((item): item is Shortcut => item !== null);
 
   return (
     <ModulePage
@@ -177,29 +173,14 @@ export default async function Home() {
       title="Inicio"
     >
       <div className="grid gap-4">
-        <PwaInstallCard />
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard icon={<AppIcon className="h-5 w-5" name="warning" />} label="Vencidos" tone="danger" value={overdueCount} />
+          <StatCard icon={<AppIcon className="h-5 w-5" name="calendar" />} label="Para hoy" tone="success" value={todayActivities.length} />
+          <StatCard icon={<AppIcon className="h-5 w-5" name="warning" />} label="Vencidas" tone="danger" value={overdueCount} />
           <StatCard icon={<AppIcon className="h-5 w-5" name="clock" />} label="Pendientes para vos" tone="accent" value={pendingTasks.length} />
           <StatCard icon={<AppIcon className="h-5 w-5" name="units" />} label="Delegadas abiertas" tone="info" value={openAssignedTasks.length} />
-          <StatCard icon={<AppIcon className="h-5 w-5" name="receipt" />} label="Notas en pizarrón" tone="warning" value={boardNotes.length} />
         </section>
 
-        <section className="seller-mobile-optional-shortcuts">
-          <h2 className="erp-text-caption font-bold uppercase tracking-wide text-[#64748b]">Accesos rápidos</h2>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {shortcuts.map((shortcut) => (
-              <ButtonLink
-                href={shortcut.href}
-                key={shortcut.href}
-                leadingIcon={<AppIcon className="h-4 w-4" name={shortcut.icon} />}
-                variant="secondary"
-              >
-                {shortcut.label}
-              </ButtonLink>
-            ))}
-          </div>
-        </section>
+        <HomeMonthCalendar activities={monthActivities} anchor={anchor} today={today} />
 
         <InicioTabs
           tabs={[
@@ -239,14 +220,9 @@ export default async function Home() {
                   </Card>
                 ),
             },
-            {
-              key: "pizarron",
-              label: "Pizarrón",
-              count: boardNotes.length,
-              content: <PizarronBoard coworkers={coworkers} initialNotes={boardNotes} />,
-            },
           ]}
         />
+        <PwaInstallCard />
       </div>
     </ModulePage>
   );
