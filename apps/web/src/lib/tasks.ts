@@ -2,11 +2,13 @@ import { ApiError } from "@/lib/api-response";
 import type { AuthSession } from "@/lib/auth";
 import {
   createCalendarActivity,
+  createCalendarActivityWithClient,
   updateCalendarActivity,
   type CalendarActivity,
   type CalendarPriority,
   type CalendarRecurrence,
 } from "@/lib/calendar-activities";
+import type { PoolClient } from "pg";
 import { queryWithCompanyContext } from "@/lib/db";
 import { textField, type RequestBody } from "@/lib/request-body";
 
@@ -143,24 +145,30 @@ export async function listTasks(session: AuthSession, search = "", order = "prio
 }
 
 export async function createTask(session: AuthSession, body: RequestBody) {
+  return createTaskInternal(session, body);
+}
+
+export async function createTaskWithClient(session: AuthSession, body: RequestBody, client: PoolClient) {
+  return createTaskInternal(session, body, client);
+}
+
+async function createTaskInternal(session: AuthSession, body: RequestBody, client?: PoolClient) {
   const input = taskInputFromBody(body);
   let assigneeProfileId: string | null = null;
   if (input.assignedTo) {
-    const assignee = await queryWithCompanyContext<{ id: string }>(
-      session.companyId,
-      `SELECT p.id::text
+    const sql = `SELECT p.id::text
        FROM profiles p
        JOIN usuario_empresa ue ON ue.id_usuario = p.id
        WHERE ue.empresa_id = $1 AND ue.activo = true AND p.active = true
          AND lower(COALESCE(NULLIF(p.username, ''), p.email)) = lower($2)
-       LIMIT 1`,
-      [session.companyId, input.assignedTo],
-      { cache: false },
-    );
+       LIMIT 1`;
+    const assignee = client
+      ? await client.query<{ id: string }>(sql, [session.companyId, input.assignedTo])
+      : await queryWithCompanyContext<{ id: string }>(session.companyId, sql, [session.companyId, input.assignedTo], { cache: false });
     assigneeProfileId = assignee.rows[0]?.id ?? null;
     if (!assigneeProfileId) throw new ApiError(404, "El responsable seleccionado ya no esta activo en esta empresa");
   }
-  const activity = await createCalendarActivity(session, {
+  const draft = {
     kind: assigneeProfileId ? "delegated" : "reminder",
     title: input.title,
     description: input.description,
@@ -170,7 +178,10 @@ export async function createTask(session: AuthSession, body: RequestBody) {
     assigneeProfileId,
     recurrence: canonicalRecurrence(input),
     requiresCompletionNote: Boolean(assigneeProfileId),
-  });
+  } as const;
+  const activity = client
+    ? await createCalendarActivityWithClient(session, draft, client)
+    : await createCalendarActivity(session, draft);
   return { id: activity.id, type: assigneeProfileId ? "assigned" : "personal" };
 }
 

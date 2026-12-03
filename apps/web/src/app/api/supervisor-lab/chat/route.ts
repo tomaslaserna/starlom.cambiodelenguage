@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { normalizeRole } from "@/lib/auth";
 import { createAgentUIStream, createUIMessageStream, createUIMessageStreamResponse, generateText } from "ai";
 import { ApiError, handleApiError, ok } from "@/lib/api-response";
-import { CRM_READ_PERMISSION, requireApiSession, sessionAllows } from "@/lib/route-auth";
+import { requireApiSession } from "@/lib/route-auth";
 import { createStarlimSupervisorAgent, getSupervisorModelSettings } from "@/lib/supervisor-lab/agent";
 import { compactSupervisorEvidence, supervisorAnswerRecovery, type SupervisorEvidence } from "@/lib/supervisor-lab/answer-recovery";
 import { SUPERVISOR_RESPONSE_CONTRACT } from "@/lib/supervisor-lab/response-contract";
@@ -22,17 +22,9 @@ import type { StarlimSupervisorMessage } from "@/lib/supervisor-lab/agent";
 export const runtime = "nodejs";
 export const maxDuration = 90;
 
-async function requireSupervisorReadPermission() {
-  const session = await requireApiSession();
-  if (!(await sessionAllows(session, [CRM_READ_PERMISSION]))) {
-    throw new ApiError(403, "No tenés permiso para consultar LA TIRRA ia.1.1");
-  }
-  return session;
-}
-
 export async function GET() {
   try {
-    const session = await requireSupervisorReadPermission();
+    const session = await requireApiSession();
     const messages = await getSupervisorChatMemory(session);
     return ok({ messages, memoryHours: SUPERVISOR_MEMORY_HOURS });
   } catch (error) {
@@ -42,7 +34,7 @@ export async function GET() {
 
 export async function DELETE() {
   try {
-    const session = await requireSupervisorReadPermission();
+    const session = await requireApiSession();
     await clearSupervisorChatMemory(session);
     return ok({ cleared: true });
   } catch (error) {
@@ -72,7 +64,7 @@ export async function POST(request: Request) {
   const requestId = randomUUID();
   const startedAt = Date.now();
   try {
-    const session = await requireSupervisorReadPermission();
+    const session = await requireApiSession();
     try {
       assertSupervisorAiConfigured();
     } catch (error) {

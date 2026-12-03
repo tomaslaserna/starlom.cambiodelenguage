@@ -32,13 +32,15 @@ test("el módulo experimental no contiene escrituras SQL", () => {
   assert.deepEqual(sqlMutations, []);
 });
 
-test("el agente usa herramientas tipadas, de servidor y solo lectura", () => {
+test("el agente mantiene lecturas seguras y separa propuestas confirmables", () => {
   const tools = fs.readFileSync(path.join(root, "src/lib/supervisor-lab/tools.ts"), "utf8");
   const agent = fs.readFileSync(path.join(root, "src/lib/supervisor-lab/agent.ts"), "utf8");
   assert.match(tools, /import "server-only"/);
   assert.match(tools, /inputSchema:/);
   assert.match(agent, /Nunca inventes datos/);
-  assert.match(agent, /solo lectura/);
+  assert.match(agent, /Las consultas son de lectura/);
+  assert.match(agent, /proposeReminder o proposeProspect/);
+  assert.match(agent, /requiere confirmación explícita/);
   assert.match(agent, /traductor de pedidos/);
   assert.match(agent, /Confianza alta\|media\|baja/);
   assert.match(agent, /1x5 lt/);
@@ -79,6 +81,7 @@ test("la ruta experimental exige sesion, configuracion y limites", () => {
   const availability = fs.readFileSync(path.join(root, "src/lib/supervisor-lab/availability.ts"), "utf8");
   const guard = fs.readFileSync(path.join(root, "src/lib/supervisor-lab/request-guard.ts"), "utf8");
   assert.match(route, /requireApiSession\(\)/);
+  assert.doesNotMatch(route, /CRM_READ_PERMISSION|sessionAllows/);
   assert.match(route, /assertSupervisorAiConfigured\(\)/);
   assert.match(route, /createUIMessageStreamResponse/);
   assert.match(route, /supervisorAnswerRecovery/);
@@ -100,7 +103,7 @@ test("la ruta experimental exige sesion, configuracion y limites", () => {
 test("la conversación se conserva 48 horas por empresa y operador", () => {
   const route = read("src/app/api/supervisor-lab/chat/route.ts");
   const memory = read("src/lib/supervisor-lab/chat-memory.ts");
-  const chat = read("src/app/supervisor-lab/supervisor-chat.tsx");
+  const chat = read("src/components/tirra/tirra-chat-controller.ts") + read("src/components/tirra/tirra-conversation.tsx");
   const migration = read("../../supabase/migrations/20260827120000_supervisor_chat_memory.sql");
 
   assert.match(route, /export async function GET/);
@@ -123,12 +126,16 @@ test("la conversación se conserva 48 horas por empresa y operador", () => {
 
 test("la pantalla queda oculta y usa el transporte actual del AI SDK", () => {
   const page = fs.readFileSync(path.join(root, "src/app/supervisor-lab/page.tsx"), "utf8");
-  const chat = fs.readFileSync(path.join(root, "src/app/supervisor-lab/supervisor-chat.tsx"), "utf8");
+  const chat = fs.readFileSync(path.join(root, "src/app/supervisor-lab/supervisor-chat.tsx"), "utf8")
+    + fs.readFileSync(path.join(root, "src/components/tirra/tirra-chat-controller.ts"), "utf8")
+    + fs.readFileSync(path.join(root, "src/components/tirra/tirra-conversation.tsx"), "utf8")
+    + fs.readFileSync(path.join(root, "src/components/tirra/tirra-composer.tsx"), "utf8");
   const agent = fs.readFileSync(path.join(root, "src/lib/supervisor-lab/agent.ts"), "utf8");
   const navigation = fs.readFileSync(path.join(root, "src/lib/navigation.ts"), "utf8");
   assert.match(page, /await connection\(\)/);
   assert.match(page, /if \(!supervisorAiEnabled\(\)\) notFound\(\)/);
   assert.match(page, /requireStaffSession\(\)/);
+  assert.doesNotMatch(page, /CRM_READ_PERMISSION|requirePagePermission/);
   assert.doesNotMatch(page, /getSupervisorLandingSummary|PersonalizedOverview/);
   assert.match(page, /<SupervisorChat \/>/);
   assert.doesNotMatch(page, /SupervisorTaskInbox/);
@@ -144,7 +151,7 @@ test("la pantalla queda oculta y usa el transporte actual del AI SDK", () => {
   assert.match(chat, /placeholder="Escribí tu consulta…"/);
   assert.match(chat, /event.key === "Enter" && !event.shiftKey/);
   assert.match(chat, /100dvh/);
-  assert.match(chat, /rows=\{2\}/);
+  assert.match(chat, /rows=\{variant === "floating" \? 1 : 2\}/);
   assert.match(chat, /Ampliar lectura/);
   assert.match(chat, /fixed inset-3/);
   assert.match(chat, /Escape/);

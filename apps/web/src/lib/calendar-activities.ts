@@ -1,4 +1,5 @@
 import { ApiError } from "@/lib/api-response";
+import type { PoolClient } from "pg";
 import type { AuthSession } from "@/lib/auth";
 import { queryWithCompanyContext, withCompanyContext } from "@/lib/db";
 import { BUSINESS_TIME_ZONE } from "@/lib/timezone";
@@ -286,6 +287,14 @@ export async function createCalendarActivity(
   session: AuthSession,
   draft: CalendarActivityDraft,
 ): Promise<CalendarActivity> {
+  return withCompanyContext(session.companyId, (client) => createCalendarActivityWithClient(session, draft, client));
+}
+
+export async function createCalendarActivityWithClient(
+  session: AuthSession,
+  draft: CalendarActivityDraft,
+  client: PoolClient,
+): Promise<CalendarActivity> {
   const title = String(draft.title ?? "").trim();
   if (!title) throw new ApiError(400, "El titulo es obligatorio");
   if (title.length > 180) throw new ApiError(400, "El titulo no puede superar 180 caracteres");
@@ -304,7 +313,7 @@ export async function createCalendarActivity(
     throw new ApiError(400, "El vencimiento no puede ser anterior al inicio");
   }
 
-  return withCompanyContext(session.companyId, async (client) => {
+  {
     if (assigneeProfileId) {
       const assignee = await client.query<{ id: string; username: string | null }>(
         `
@@ -363,7 +372,7 @@ export async function createCalendarActivity(
       [row.id, session.companyId, session.userId, row.version, JSON.stringify({ kind, source: "calendar" })],
     );
     return mapActivity(row);
-  });
+  }
 }
 
 function nextOccurrence(value: string, recurrence: CalendarRecurrence) {
