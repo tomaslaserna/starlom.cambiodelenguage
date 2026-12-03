@@ -224,6 +224,9 @@ export async function listCalendarActivities(
   } else if (view === "history") {
     where.push("a.workflow_status IN ('completed', 'cancelled')");
   }
+  if (!filters.activityId && view !== "history") {
+    where.push(`(${effectiveTime} IS NULL OR ${effectiveTime} > now() - interval '7 days')`);
+  }
 
   if (filters.search?.trim()) {
     params.push(`%${filters.search.trim().replaceAll("%", "\\%").replaceAll("_", "\\_")}%`);

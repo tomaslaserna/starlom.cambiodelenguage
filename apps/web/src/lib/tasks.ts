@@ -113,6 +113,11 @@ export async function listTasks(session: AuthSession, search = "", order = "prio
      LEFT JOIN profiles pa ON pa.id = a.assignee_profile_id
      WHERE a.empresa_id = $1
        AND (a.owner_profile_id = $2::uuid OR a.creator_profile_id = $2::uuid OR a.assignee_profile_id = $2::uuid)
+       AND a.workflow_status NOT IN ('completed', 'cancelled')
+       AND (
+         COALESCE(a.due_at, a.remind_at, a.starts_at) IS NULL
+         OR COALESCE(a.due_at, a.remind_at, a.starts_at) > now() - interval '7 days'
+       )
        AND ($3 = '' OR a.title ILIKE $4 ESCAPE '\\')
      ORDER BY
        CASE WHEN $5 = 'reciente' THEN 0 ELSE CASE a.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 ELSE 2 END END,
@@ -128,7 +133,7 @@ export async function listTasks(session: AuthSession, search = "", order = "prio
     createdAt: row.created_at,
     deadline: row.due_at,
     status: taskStatus(legacyPriority(row.priority), row.due_at, row.workflow_status === "completed"),
-    completed: row.workflow_status === "completed",
+    completed: false,
     completionMessage: row.completion_note ?? "",
     completedAt: row.completed_at,
     assignedBy: row.creator_username ?? "",
@@ -138,8 +143,8 @@ export async function listTasks(session: AuthSession, search = "", order = "prio
     assigneeProfileId: row.assignee_profile_id,
   }));
   return {
-    personal: mapped.filter((task) => task.ownerProfileId === session.userId && !task.assigneeProfileId && !task.completed),
-    received: mapped.filter((task) => task.assigneeProfileId === session.userId && task.creatorProfileId !== session.userId && !task.completed),
+    personal: mapped.filter((task) => task.ownerProfileId === session.userId && !task.assigneeProfileId),
+    received: mapped.filter((task) => task.assigneeProfileId === session.userId && task.creatorProfileId !== session.userId),
     assigned: mapped.filter((task) => task.creatorProfileId === session.userId && Boolean(task.assigneeProfileId)),
   };
 }
