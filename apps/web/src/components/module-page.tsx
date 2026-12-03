@@ -9,6 +9,7 @@ import { SessionKeepAlive } from "@/components/session-keep-alive";
 import { ShellNavigation } from "@/components/shell-navigation";
 import { SellerMobileNavigation } from "@/components/seller-mobile-navigation";
 import { CalendarQuickAdd } from "@/components/calendar-quick-add";
+import { TirraFloatingAssistant } from "@/components/tirra/tirra-floating-assistant";
 import { ButtonLink, cn } from "@/components/ui";
 import {
   emptyNavigationIndicators,
@@ -197,6 +198,7 @@ export async function ModulePage({
         <section className="erp-shell-content mx-auto min-w-0 max-w-[1480px] px-4 pb-24 pt-5 sm:px-6 lg:px-7 lg:pb-28 lg:pt-6">
           {children}
         </section>
+        {active !== "supervisor-lab" ? <TirraFloatingAssistant /> : null}
         <SellerMobileNavigation navigation={mobileNavigation} />
       </main>
     </div>

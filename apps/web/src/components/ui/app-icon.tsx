@@ -12,6 +12,7 @@ export type AppIconName =
   | "filter"
   | "invoice"
   | "money"
+  | "microphone"
   | "package"
   | "quote"
   | "receipt"
@@ -83,6 +84,12 @@ export function AppIcon({ className, name, ...props }: AppIconProps) {
     money: (
       <>
         <path d="M12 2v20M16.5 6.5c-.8-1-2.2-1.5-4-1.5-2.3 0-4 1.2-4 3s1.3 2.7 4 3.2 4 1.5 4 3.3-1.7 3.5-4.5 3.5c-2 0-3.6-.7-4.5-1.8" />
+      </>
+    ),
+    microphone: (
+      <>
+        <rect height="12" rx="4" width="8" x="8" y="2" />
+        <path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8" />
       </>
     ),
     package: (

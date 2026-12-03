@@ -128,7 +128,8 @@ test("la pantalla queda oculta y usa el transporte actual del AI SDK", () => {
   const page = fs.readFileSync(path.join(root, "src/app/supervisor-lab/page.tsx"), "utf8");
   const chat = fs.readFileSync(path.join(root, "src/app/supervisor-lab/supervisor-chat.tsx"), "utf8")
     + fs.readFileSync(path.join(root, "src/components/tirra/tirra-chat-controller.ts"), "utf8")
-    + fs.readFileSync(path.join(root, "src/components/tirra/tirra-conversation.tsx"), "utf8");
+    + fs.readFileSync(path.join(root, "src/components/tirra/tirra-conversation.tsx"), "utf8")
+    + fs.readFileSync(path.join(root, "src/components/tirra/tirra-composer.tsx"), "utf8");
   const agent = fs.readFileSync(path.join(root, "src/lib/supervisor-lab/agent.ts"), "utf8");
   const navigation = fs.readFileSync(path.join(root, "src/lib/navigation.ts"), "utf8");
   assert.match(page, /await connection\(\)/);

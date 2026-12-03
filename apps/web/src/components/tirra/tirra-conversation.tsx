@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getToolName, isToolUIPart } from "ai";
-import { Button, Card, Textarea } from "@/components/ui";
+import { Button, Card } from "@/components/ui";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { TirraActionCard } from "@/components/tirra/tirra-action-card";
+import { TirraComposer } from "@/components/tirra/tirra-composer";
 import type { TirraChatController, TirraClientProposal } from "@/components/tirra/tirra-chat-controller";
 import { supervisorToolStateLabel } from "@/lib/supervisor-lab/tool-state";
 
@@ -32,7 +33,6 @@ function proposalFromOutput(output: unknown): TirraClientProposal | null {
 export function TirraConversation({ controller, variant }: { controller: TirraChatController; variant: "page" | "floating" }) {
   const conversationRef = useRef<HTMLDivElement>(null);
   const followConversation = useRef(true);
-  const [input, setInput] = useState("");
   const [expandedChat, setExpandedChat] = useState(false);
   const { messages, status, error, busy, loadingHistory } = controller;
   const lastMessage = messages.at(-1);
@@ -54,16 +54,6 @@ export function TirraConversation({ controller, variant }: { controller: TirraCh
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
   }, [expandedChat]);
-
-  function submitText(text: string) {
-    followConversation.current = true;
-    if (controller.submitText(text)) setInput("");
-  }
-
-  function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    submitText(input);
-  }
 
   const pageClass = expandedChat
     ? "fixed inset-3 z-[80] grid min-h-0 min-w-0 grid-rows-[minmax(0,1fr)_auto] overflow-hidden border-[#c9d8ec] shadow-[0_28px_80px_rgba(15,23,42,0.28)] sm:inset-6"
@@ -91,17 +81,10 @@ export function TirraConversation({ controller, variant }: { controller: TirraCh
         ))}
         {error ? <div className="rounded-lg border border-[#fecaca] bg-[#fef2f2] px-4 py-3 text-sm font-semibold text-[#b91c1c]">No se pudo completar la consulta. Reintentá o avisá al administrador.</div> : null}
         {controller.timedOut ? <div className="rounded-lg border border-[#fde68a] bg-[#fffbeb] px-4 py-3 text-sm font-semibold text-[#92400e]">La consulta superó los 75 segundos y fue detenida. Probá nuevamente.</div> : null}
-        {completedWithoutText ? <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#fde68a] bg-[#fffbeb] px-4 py-3 text-sm font-semibold text-[#92400e]"><span>La consulta terminó, pero no se redactó la respuesta.</span><Button disabled={!lastUserText} onClick={() => submitText(lastUserText)} size="sm" type="button" variant="secondary">Reintentar respuesta</Button></div> : null}
+        {completedWithoutText ? <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#fde68a] bg-[#fffbeb] px-4 py-3 text-sm font-semibold text-[#92400e]"><span>La consulta terminó, pero no se redactó la respuesta.</span><Button disabled={!lastUserText} onClick={() => { followConversation.current = true; controller.submitText(lastUserText); }} size="sm" type="button" variant="secondary">Reintentar respuesta</Button></div> : null}
         {controller.memoryError ? <div className="rounded-lg border border-[#fde68a] bg-[#fffbeb] px-4 py-3 text-sm font-semibold text-[#92400e]">{controller.memoryError}. Podés seguir usando LA TIRRA.</div> : null}
       </div>
-      <form className="grid min-w-0 gap-3 border-t border-[#d9e2ef] bg-[#f8fafc] p-3 sm:p-4" onSubmit={onSubmit}>
-        <Textarea aria-label="Consulta para LA TIRRA ia.1.1" disabled={busy || loadingHistory} maxLength={2000} onChange={(event) => setInput(event.currentTarget.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submitText(input); } }} placeholder="Escribí tu consulta…" rows={variant === "floating" ? 1 : 2} value={input} />
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {variant === "page" && (messages.length > 0 || expandedChat) ? <Button onClick={() => setExpandedChat((value) => !value)} size="sm" type="button" variant="secondary">{expandedChat ? "Volver al tamaño normal" : "Ampliar lectura"}</Button> : null}
-          {messages.length > 0 ? <Button disabled={busy || controller.clearingHistory || loadingHistory} onClick={() => void controller.startNewConversation()} size="sm" type="button" variant="secondary">{controller.clearingHistory ? "Borrando…" : "Nueva conversación"}</Button> : null}
-          {busy ? <Button onClick={() => void controller.stop()} type="button" variant="secondary">Detener</Button> : <Button disabled={!input.trim() || loadingHistory} type="submit">Consultar</Button>}
-        </div>
-      </form>
+      <TirraComposer controller={controller} expandedChat={expandedChat} onToggleExpanded={() => setExpandedChat((value) => !value)} variant={variant} />
     </Card>
   );
 }
