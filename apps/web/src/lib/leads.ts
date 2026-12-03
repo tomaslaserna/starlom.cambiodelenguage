@@ -1,7 +1,7 @@
 import { ApiError } from "@/lib/api-response";
 import { createCustomer } from "@/lib/catalog-management";
 import { sellerCandidates } from "@/lib/crm";
-import { queryWithCompanyContext } from "@/lib/db";
+import { queryWithCompanyContext, withCompanyContext } from "@/lib/db";
 import {
   ACTIVE_LEAD_STAGES,
   leadToCustomerInput,
@@ -14,6 +14,7 @@ import {
 } from "@/lib/leads-domain";
 import type { AuthSession } from "@/lib/auth";
 import { localDateIso } from "@/lib/timezone";
+import type { PoolClient } from "pg";
 
 type LeadRow = {
   id: string;
@@ -162,29 +163,50 @@ async function getScopedLead(session: AuthSession, id: string): Promise<Lead> {
 }
 
 export async function createLead(session: AuthSession, input: LeadInput): Promise<{ id: string }> {
+  return withCompanyContext(session.companyId, (client) => createLeadWithClient(session, input, client));
+}
+
+const LEAD_INSERT_SQL = `INSERT INTO crm_leads
+  (empresa_id, assigned_seller, name, phone, email, locality, source, stage, next_followup, notes, created_by, business_segment)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, 'nuevo', $8, $9, $10, NULLIF($11,''))
+ RETURNING id::text AS id`;
+
+function leadInsertParams(session: AuthSession, input: LeadInput, automaticFollowup: Date) {
+  return [session.companyId, sellerIdentity(session), input.name, input.phone, input.email, input.locality, input.source,
+    input.nextFollowup ?? localDateIso(automaticFollowup), input.notes, session.username, input.businessSegment];
+}
+
+export async function createLeadWithClient(session: AuthSession, input: LeadInput, client: PoolClient): Promise<{ id: string }> {
   const automaticFollowup = new Date(`${localDateIso()}T12:00:00-03:00`);
   automaticFollowup.setDate(automaticFollowup.getDate() + 3);
-  const result = await queryWithCompanyContext<{ id: string }>(
-    session.companyId,
-    `INSERT INTO crm_leads
-       (empresa_id, assigned_seller, name, phone, email, locality, source, stage, next_followup, notes, created_by, business_segment)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'nuevo', $8, $9, $10, NULLIF($11,''))
-     RETURNING id::text AS id`,
-    [
-      session.companyId,
-      sellerIdentity(session),
-      input.name,
-      input.phone,
-      input.email,
-      input.locality,
-      input.source,
-      input.nextFollowup ?? localDateIso(automaticFollowup),
-      input.notes,
-      session.username,
-      input.businessSegment,
-    ],
-  );
+  const result = await client.query<{ id: string }>(LEAD_INSERT_SQL, leadInsertParams(session, input, automaticFollowup));
   return { id: result.rows[0]!.id };
+}
+
+export type LeadDuplicate = Pick<Lead, "id" | "name" | "phone" | "email" | "stage">;
+
+export async function findLeadDuplicatesWithClient(
+  session: AuthSession,
+  input: Pick<LeadInput, "name" | "phone" | "email">,
+  client: PoolClient,
+): Promise<LeadDuplicate[]> {
+  const phone = input.phone.replace(/\D/g, "");
+  const email = input.email.trim().toLowerCase();
+  const name = input.name.trim().toLowerCase().replace(/\s+/g, " ");
+  const result = await client.query<Pick<LeadRow, "id" | "name" | "phone" | "email" | "stage">>(
+    `SELECT id::text, name, COALESCE(phone,'') AS phone, COALESCE(email,'') AS email, stage
+       FROM crm_leads
+      WHERE empresa_id = $1
+        AND (
+          ($2 <> '' AND regexp_replace(COALESCE(phone,''), '\\D', '', 'g') = $2)
+          OR ($3 <> '' AND lower(btrim(COALESCE(email,''))) = $3)
+          OR ($4 <> '' AND lower(regexp_replace(btrim(name), '\\s+', ' ', 'g')) = $4)
+        )
+      ORDER BY created_at DESC
+      LIMIT 10`,
+    [session.companyId, phone, email, name],
+  );
+  return result.rows.map((row) => ({ ...row, stage: normalizeLeadStage(row.stage) }));
 }
 
 export async function moveLeadStage(session: AuthSession, id: string, stage: LeadStage): Promise<void> {

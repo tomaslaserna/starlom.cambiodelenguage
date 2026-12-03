@@ -20,8 +20,8 @@ const reminderSchema = z.object({
     dayOfMonth: z.number().int().min(1).max(31).optional(),
     dayOfWeek: z.number().int().min(0).max(6).optional(),
     time: z.string().regex(/^\d{2}:\d{2}$/).optional(),
-  }).strict("Campo de recurrencia no reconocido").default({ type: "none" }),
-}).strict("Campo de recordatorio no reconocido");
+  }).strict().default({ type: "none" }),
+}).strict();
 
 const prospectSchema = z.object({
   name: z.string().trim().min(1, "El nombre es obligatorio").max(160, "El nombre no puede superar 160 caracteres"),
@@ -32,11 +32,11 @@ const prospectSchema = z.object({
   nextFollowup: z.union([z.literal(""), isoDate]).nullable().optional().transform((value) => value || null),
   notes: optionalText(2000),
   businessSegment: optionalText(120),
-}).strict("Campo de prospecto no reconocido");
+}).strict();
 
 const confirmationSchema = z.object({
   decision: z.enum(["confirm", "confirm_duplicate"], { message: "Confirmación inválida" }),
-}).strict("Confirmación inválida");
+}).strict();
 
 function actionType(value: string): TirraActionType {
   if ((TIRRA_ACTION_TYPES as readonly string[]).includes(value)) return value as TirraActionType;

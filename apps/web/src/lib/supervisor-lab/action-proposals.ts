@@ -13,6 +13,7 @@ import {
 } from "@/lib/supervisor-lab/action-proposal-domain";
 
 export type TirraActionResult = { id: string; href: string; message: string; [key: string]: unknown };
+export class RecoverableTirraActionError extends ApiError {}
 export type TirraActionProposal = {
   id: string;
   actionType: TirraActionType;
@@ -80,6 +81,13 @@ export async function createActionProposal(
 
 export async function getActionProposal(session: AuthSession, id: string): Promise<TirraActionProposal> {
   return withCompanyContext(session.companyId, async (client) => {
+    await client.query(
+      `UPDATE tirra_action_proposals
+          SET status = 'expired', updated_at = NOW()
+        WHERE id = $1::uuid AND empresa_id = $2 AND user_id = $3::uuid
+          AND status = 'pending' AND expires_at <= NOW()`,
+      [id, session.companyId, session.userId],
+    );
     const row = (await client.query<ProposalRow>(
       `SELECT ${PROPOSAL_COLUMNS} FROM tirra_action_proposals
         WHERE id = $1::uuid AND empresa_id = $2 AND user_id = $3::uuid`,
@@ -146,6 +154,7 @@ export async function confirmActionProposal(
       );
       return { result };
     } catch (error) {
+      if (error instanceof RecoverableTirraActionError) return { error };
       await client.query(
         `UPDATE tirra_action_proposals
             SET status='failed', error_message=$1, updated_at=NOW()
