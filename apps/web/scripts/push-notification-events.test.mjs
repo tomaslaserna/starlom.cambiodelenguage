@@ -57,7 +57,7 @@ test("calendar reminders dispatch in the current five-minute window to their ass
   const events = loadEvents({
     recipients,
     reminders: [
-      { id: assignedActivityId, recipient_user_id: recipients[1].user_id, scheduled_at: "2026-12-02T12:02:00.000Z" },
+      { id: assignedActivityId, recipient_user_id: recipients[1].user_id, scheduled_at: "2026-12-02T12:02:00.000Z", title: "Llamar al proveedor" },
     ],
   });
 
@@ -70,7 +70,7 @@ test("calendar reminders dispatch in the current five-minute window to their ass
       userId: recipients[1].user_id,
       category: "calendar",
       title: "Recordatorio de calendario",
-      body: "Tenés un recordatorio para revisar en Starlim.",
+      body: "Llamar al proveedor",
       href: `/calendar?activity=${assignedActivityId}`,
     },
   ]);

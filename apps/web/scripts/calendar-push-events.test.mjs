@@ -41,7 +41,7 @@ test("calendar push targets only the active same-company assignee and deep-links
   ];
   const events = loadEvents({
     recipients,
-    activities: [{ id: activityId, recipient_user_id: assigneeId, scheduled_at: "2026-12-02T12:02:00.000Z" }],
+    activities: [{ id: activityId, recipient_user_id: assigneeId, scheduled_at: "2026-12-02T12:02:00.000Z", title: "Revisar stock" }],
   });
 
   const due = await events.listDuePushEvents(new Date("2026-12-02T12:05:00.000Z"));
@@ -52,7 +52,7 @@ test("calendar push targets only the active same-company assignee and deep-links
     userId: assigneeId,
     category: "calendar",
     title: "Recordatorio de calendario",
-    body: "Tenés un recordatorio para revisar en Starlim.",
+    body: "Revisar stock",
     href: `/calendar?activity=${activityId}`,
   }]);
   assert.equal(JSON.stringify(due).includes("cliente"), false);
@@ -66,7 +66,14 @@ test("personal calendar reminders notify their owner", async () => {
       { user_id: ownerId, username: "augusto", email: "a@example.com", display_name: "Augusto", role: "administrador", collections_enabled: true, calendar_enabled: true },
     ],
     activities: [
-      { id: personalActivityId, recipient_user_id: ownerId, scheduled_at: "2026-12-03T18:10:00.000Z", personal: true },
+      {
+        id: personalActivityId,
+        recipient_user_id: ownerId,
+        scheduled_at: "2026-12-03T18:10:00.000Z",
+        title: "Saludar a los chicos",
+        description: "Detalle privado que no debe salir del ERP",
+        personal: true,
+      },
     ],
   }).listDuePushEvents(new Date("2026-12-03T18:10:30.000Z"));
 
@@ -76,9 +83,10 @@ test("personal calendar reminders notify their owner", async () => {
     userId: ownerId,
     category: "calendar",
     title: "Recordatorio de calendario",
-    body: "Tenés un recordatorio para revisar en Starlim.",
+    body: "Saludar a los chicos",
     href: `/calendar?activity=${personalActivityId}`,
   }]);
+  assert.equal(JSON.stringify(due).includes("Detalle privado"), false);
 });
 
 test("calendar push SQL excludes closed and cross-company activities while supporting personal owners", () => {

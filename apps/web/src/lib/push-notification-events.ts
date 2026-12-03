@@ -28,6 +28,7 @@ type RecipientRow = {
 
 type CalendarPushRow = {
   id: string;
+  title: string;
   recipient_user_id: string;
   scheduled_at: string;
 };
@@ -97,6 +98,7 @@ async function listCalendarReminders(companyId: number, now: Date) {
   const result = await queryWithCompanyContext<CalendarPushRow>(companyId, `
     SELECT
       a.id::text,
+      a.title,
       COALESCE(a.assignee_profile_id, a.owner_profile_id)::text AS recipient_user_id,
       COALESCE(a.remind_at, a.due_at, a.starts_at)::text AS scheduled_at
     FROM calendar_activities a
@@ -159,7 +161,7 @@ export async function listDuePushEvents(now: Date = new Date()): Promise<PushEve
           userId: recipient.user_id,
           category: "calendar",
           title: "Recordatorio de calendario",
-          body: "Tenés un recordatorio para revisar en Starlim.",
+          body: reminder.title,
           href: `/calendar?activity=${reminder.id}`,
         });
       }
