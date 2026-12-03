@@ -76,6 +76,10 @@ async function loadReadModel({ role = "admin", rows = [] } = {}) {
     "@/lib/sales-source-sql": await import("../src/lib/sales-source-sql.ts"),
     "@/lib/month-range": await import("../src/lib/month-range.ts"),
     "@/lib/sales-vat": await import("../src/lib/sales-vat.ts"),
+    "@/lib/stock-balance-sql": {
+      stockMovementDeltaSql: (alias = "sm") =>
+        `CASE WHEN ${alias}.movement_type IN ('entrada_compra', 'ajuste_positivo') THEN ${alias}.quantity WHEN ${alias}.movement_type IN ('salida_venta', 'ajuste_negativo') THEN -${alias}.quantity ELSE 0 END`,
+    },
     "@/lib/accounts": {},
     "@/lib/supervisor-lab/customer-orders": { summarizeCustomerOrders },
   };
