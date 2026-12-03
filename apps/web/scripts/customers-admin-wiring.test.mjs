@@ -6,6 +6,7 @@ const routeAuth = readFileSync(new URL("../src/lib/route-auth.ts", import.meta.u
 const customersPage = readFileSync(new URL("../src/app/customers/page.tsx", import.meta.url), "utf8");
 const newCustomerPage = readFileSync(new URL("../src/app/customers/new/page.tsx", import.meta.url), "utf8");
 const newCustomerForm = readFileSync(new URL("../src/app/customers/new/customer-create-form.tsx", import.meta.url), "utf8");
+const vendorsRoute = readFileSync(new URL("../src/app/api/vendors/route.ts", import.meta.url), "utf8");
 const customerActions = readFileSync(new URL("../src/app/customers/customer-row-actions.tsx", import.meta.url), "utf8");
 const catalogManagement = readFileSync(new URL("../src/lib/catalog-management.ts", import.meta.url), "utf8");
 
@@ -35,4 +36,9 @@ test("el alta administrativa usa una pantalla dedicada y conserva la URL anterio
   assert.match(newCustomerForm, /fetch\("\/api\/customers"/);
   assert.match(newCustomerForm, /\/api\/pricing\/price-lists/);
   assert.match(newCustomerForm, /\/api\/vendors/);
+});
+
+test("quien puede crear clientes puede cargar las opciones de vendedores", () => {
+  assert.match(vendorsRoute, /resource:\s*"clientes",\s*action:\s*"crear"/);
+  assert.doesNotMatch(vendorsRoute, /resource:\s*"empleados",\s*action:\s*"ver"/);
 });

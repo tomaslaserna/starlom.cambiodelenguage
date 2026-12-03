@@ -6,7 +6,7 @@ export const runtime = "nodejs";
 
 export async function GET() {
   try {
-    const session = await requireApiSession([{ resource: "empleados", action: "ver" }]);
+    const session = await requireApiSession([{ resource: "clientes", action: "crear" }]);
     const data = await listVendors(session.companyId);
     return ok({ data });
   } catch (error) {
