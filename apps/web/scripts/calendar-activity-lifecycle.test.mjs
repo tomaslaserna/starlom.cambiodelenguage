@@ -190,5 +190,6 @@ test("workspace sends expectedVersion and recovers conflicts without silent retr
   assert.match(source, /expectedVersion/);
   assert.match(source, /response\.status === 409/);
   assert.match(source, /La actividad cambió mientras la editabas/);
-  assert.match(source, /\/api\/calendar\/activities\?view=/);
+  assert.match(source, /\/api\/calendar\/activities\?\$\{refreshQuery\}/);
+  assert.match(source, /await refresh\(\)/);
 });
