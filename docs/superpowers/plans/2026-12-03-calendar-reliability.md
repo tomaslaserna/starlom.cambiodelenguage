@@ -114,4 +114,3 @@
 - [ ] Run `npm run build`.
 - [ ] Inspect desktop and mobile calendar flows in an authenticated preview.
 - [ ] Verify creation, edit, filters, recurrence, period navigation, permissions, overdue movement, and notification settings against the spec.
-

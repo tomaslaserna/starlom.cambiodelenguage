@@ -75,4 +75,3 @@ La mejora prioriza confiabilidad antes que rediseño visual. Se corrigen primero
 - Una recurrencia mensual del día 31 nunca salta un mes.
 - Un cron demorado más de cinco minutos recupera el aviso una sola vez.
 - La experiencia funciona con teclado, mouse y pantalla táctil.
-

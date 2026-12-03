@@ -23,7 +23,6 @@ test("month period always contains six complete weeks", () => {
   assert.equal(period.dates[0], "2027-02-01");
   assert.equal(period.dates.at(-1), "2027-03-14");
 });
-
 test("week period starts Monday and anchor shifts by view", () => {
   const { calendarPeriod, shiftCalendarAnchor } = loadPeriod();
   assert.deepEqual(calendarPeriod("week", "2026-12-03").dates, [
