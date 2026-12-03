@@ -31,4 +31,3 @@ test("week period starts Monday and anchor shifts by view", () => {
   assert.equal(shiftCalendarAnchor("week", "2026-12-03", 1), "2026-12-10");
   assert.equal(shiftCalendarAnchor("month", "2026-12-03", -1), "2026-11-03");
 });
-
