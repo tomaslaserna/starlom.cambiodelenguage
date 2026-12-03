@@ -11,7 +11,9 @@ test("voice transcription is staff authenticated, bounded, in-memory and Spanish
   assert.match(source, /request\.formData\(\)/);
   assert.match(source, /TIRRA_AUDIO_MAX_BYTES/);
   assert.match(source, /parseBuffer/);
-  assert.match(source, /validateAudioMetadata/);
+  assert.match(source, /validateAudioForTranscription/);
+  assert.match(source, /continuing with validated container/);
+  assert.doesNotMatch(source, /No se pudo leer el audio\. Probá grabarlo nuevamente/);
   assert.match(source, /SUPERVISOR_TRANSCRIPTION_MODEL/);
   assert.match(source, /openai\/gpt-4o-mini-transcribe/);
   assert.match(source, /language:\s*"es"/);

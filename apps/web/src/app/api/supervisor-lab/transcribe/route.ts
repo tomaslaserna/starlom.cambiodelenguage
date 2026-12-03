@@ -5,7 +5,7 @@ import { requireApiSession } from "@/lib/route-auth";
 import {
   TIRRA_AUDIO_MAX_BYTES,
   normalizeAudioMediaType,
-  validateAudioMetadata,
+  validateAudioForTranscription,
 } from "@/lib/supervisor-lab/audio-input";
 import { assertSupervisorAiConfigured } from "@/lib/supervisor-lab/availability";
 
@@ -32,15 +32,25 @@ export async function POST(request: Request) {
     if (!mediaType) throw new ApiError(415, "El formato del audio no es compatible");
 
     const bytes = new Uint8Array(await audio.arrayBuffer());
-    let durationSeconds = 0;
+    try {
+      validateAudioForTranscription({ mediaType, bytes });
+    } catch (error) {
+      throw new ApiError(400, error instanceof Error ? error.message : "Audio inválido");
+    }
+
+    let durationSeconds: number | null = null;
     try {
       const metadata = await parseBuffer(bytes, { mimeType: mediaType, size: bytes.byteLength }, { duration: true });
-      durationSeconds = metadata.format.duration ?? 0;
-    } catch {
-      throw new ApiError(400, "No se pudo leer el audio. Probá grabarlo nuevamente");
+      durationSeconds = metadata.format.duration ?? null;
+    } catch (error) {
+      console.warn("TIRRA audio duration metadata unavailable; continuing with validated container", {
+        mediaType,
+        bytes: bytes.byteLength,
+        error: error instanceof Error ? error.message : "unknown parser error",
+      });
     }
     try {
-      validateAudioMetadata({ mediaType, bytes: bytes.byteLength, durationSeconds });
+      validateAudioForTranscription({ mediaType, bytes, durationSeconds });
     } catch (error) {
       throw new ApiError(400, error instanceof Error ? error.message : "Audio inválido");
     }
