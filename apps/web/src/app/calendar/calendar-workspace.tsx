@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button, Card, Input, Select, StatusBadge, Textarea, cn } from "@/components/ui";
 import type { CalendarActivity, CalendarActivityCommand, CalendarActivityView } from "@/lib/calendar-activities";
 import { calendarPeriod, shiftCalendarAnchor } from "@/app/calendar/calendar-period";
@@ -221,20 +221,22 @@ export function CalendarWorkspace({
   const hrefFor = (changes: Record<string, string | undefined>) => {
     const params = new URLSearchParams(refreshQuery);
     params.delete("limit");
-    for (const [key, value] of Object.entries(changes)) value ? params.set(key, value) : params.delete(key);
+    for (const [key, value] of Object.entries(changes)) {
+      if (value) params.set(key, value);
+      else params.delete(key);
+    }
     return `${base}?${params.toString()}`;
   };
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     const response = await fetch(`/api/calendar/activities?${refreshQuery}`, { cache: "no-store" });
     const body = await response.json() as { data?: CalendarActivity[] };
     if (body.data) setItems(body.data);
-  };
+  }, [refreshQuery]);
   useEffect(() => {
     const onCalendarRefresh = () => { void refresh(); };
     window.addEventListener("starlim:calendar-refresh", onCalendarRefresh);
     return () => window.removeEventListener("starlim:calendar-refresh", onCalendarRefresh);
-  // refreshQuery identifies the exact active server-side view.
-  }, [refreshQuery]);
+  }, [refresh]);
   const runCommand = async (activity: CalendarActivity, command: CalendarActivityCommand) => {
     setMessage("");
     const response = await fetch(`/api/calendar/activities/${activity.id}`, {

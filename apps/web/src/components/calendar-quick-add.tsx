@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button, Field, Input, Select, Textarea } from "@/components/ui";
 import { resolveCalendarRecurrence } from "@/lib/calendar-quick-capture";
@@ -63,7 +63,7 @@ export function CalendarQuickAdd() {
   const [requiresCompletionNote, setRequiresCompletionNote] = useState(false);
   const [message, setMessage] = useState("");
 
-  function reset() {
+  const reset = useCallback(() => {
     setState("capture");
     setCapture("");
     setProposal(null);
@@ -78,9 +78,9 @@ export function CalendarQuickAdd() {
     setRemindMinutes("15");
     setRequiresCompletionNote(false);
     setMessage("");
-  }
+  }, []);
 
-  function openDrawer(prefillDate?: string) {
+  const openDrawer = useCallback((prefillDate?: string) => {
     reset();
     setOpen(true);
     if (prefillDate && /^\d{4}-\d{2}-\d{2}$/.test(prefillDate)) {
@@ -101,12 +101,12 @@ export function CalendarQuickAdd() {
         } : current);
       }).catch(() => undefined);
     }
-  }
+  }, [reset]);
 
-  function closeDrawer() {
+  const closeDrawer = useCallback(() => {
     setOpen(false);
     reset();
-  }
+  }, [reset]);
 
   useEffect(() => {
     const openFromShell = (event: Event) => openDrawer((event as CustomEvent<{ date?: string }>).detail?.date);
@@ -123,7 +123,7 @@ export function CalendarQuickAdd() {
       window.removeEventListener("starlim:calendar-open", openFromShell);
       window.removeEventListener("keydown", keyboard);
     };
-  }, []);
+  }, [closeDrawer, openDrawer]);
 
   useEffect(() => {
     if (open && state === "capture") window.setTimeout(() => document.getElementById("calendar-capture")?.focus(), 0);
