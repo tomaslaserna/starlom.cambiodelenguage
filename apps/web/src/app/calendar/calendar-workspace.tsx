@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { Button, Card, Select, StatusBadge, cn } from "@/components/ui";
+import { useEffect, useState } from "react";
+import { Button, Card, Input, Select, StatusBadge, Textarea, cn } from "@/components/ui";
 import type { CalendarActivity, CalendarActivityCommand, CalendarActivityView } from "@/lib/calendar-activities";
+import { calendarPeriod, shiftCalendarAnchor } from "@/app/calendar/calendar-period";
 
 type CalendarMode = "agenda" | "week" | "month";
 
@@ -36,6 +37,22 @@ function localTime(value: string) {
   }).format(new Date(value));
 }
 
+function localDateTimeInput(value: string | null) {
+  if (!value) return "";
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Argentina/Cordoba",
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(new Date(value));
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`;
+}
+
+function localInputToIso(value: string) {
+  if (!value) return null;
+  const date = new Date(`${value}:00-03:00`);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
 function dayLabel(value: string) {
   return new Intl.DateTimeFormat("es-AR", {
     timeZone: "America/Argentina/Cordoba",
@@ -61,11 +78,12 @@ function openQuickCapture(date?: string) {
   window.dispatchEvent(new CustomEvent("starlim:calendar-open", { detail: { date } }));
 }
 
-function ActivityCard({ activity, actionsEnabled, assignees, canReassign, focused, onCommand }: {
+function ActivityCard({ activity, actionsEnabled, assignees, canReassign, currentUserId, focused, onCommand }: {
   activity: CalendarActivity;
   actionsEnabled: boolean;
   assignees: Array<{ id: string; name: string }>;
   canReassign: boolean;
+  currentUserId: string;
   focused: boolean;
   onCommand: (activity: CalendarActivity, command: CalendarActivityCommand) => void;
 }) {
@@ -73,30 +91,42 @@ function ActivityCard({ activity, actionsEnabled, assignees, canReassign, focuse
   const priority = priorityLabel(activity);
   const time = effectiveTime(activity);
   const canAct = actionsEnabled && !["completed", "cancelled"].includes(activity.workflowStatus);
+  const canManage = canReassign || activity.creatorProfileId === currentUserId || activity.ownerProfileId === currentUserId;
   const [reassigning, setReassigning] = useState(false);
   const [nextAssignee, setNextAssignee] = useState(activity.assigneeProfileId ?? "");
-  const complete = () => {
-    const note = activity.requiresCompletionNote ? window.prompt("Nota de cierre") : window.prompt("Nota de cierre (opcional)");
-    if (note === null || (activity.requiresCompletionNote && !note.trim())) return;
-    onCommand(activity, { type: "complete", note });
+  const [actionMode, setActionMode] = useState<null | "complete" | "wait" | "reschedule" | "cancel" | "edit">(null);
+  const [actionText, setActionText] = useState("");
+  const [actionDate, setActionDate] = useState(localDateTimeInput(time));
+  const [editTitle, setEditTitle] = useState(activity.title);
+  const [editDescription, setEditDescription] = useState(activity.description);
+  const [editPriority, setEditPriority] = useState(activity.priority);
+  const openAction = (next: typeof actionMode) => {
+    setActionText("");
+    setActionDate(localDateTimeInput(time));
+    setActionMode((current) => current === next ? null : next);
   };
-  const reschedule = () => {
-    const value = window.prompt("Nueva fecha y hora (AAAA-MM-DDTHH:MM)", time ? localDate(time) + "T" + localTime(time).replace(" h", "") : "");
-    if (!value) return;
-    const date = new Date(`${value}:00-03:00`);
-    if (Number.isNaN(date.getTime())) return;
-    onCommand(activity, { type: "reschedule", startsAt: date.toISOString(), dueAt: date.toISOString(), remindAt: date.toISOString() });
-  };
-  const cancel = () => {
-    const reason = window.prompt("Motivo de cancelación");
-    if (reason?.trim()) onCommand(activity, { type: "cancel", reason: reason.trim() });
-  };
-  const wait = () => {
-    const value = window.prompt("Volver a revisar (AAAA-MM-DDTHH:MM)", time ? localDate(time) + "T" + localTime(time).replace(" h", "") : "");
-    if (!value) return;
-    const date = new Date(`${value}:00-03:00`);
-    if (Number.isNaN(date.getTime())) return;
-    onCommand(activity, { type: "wait", followUpAt: date.toISOString() });
+  const submitAction = () => {
+    if (actionMode === "complete") {
+      if (activity.requiresCompletionNote && !actionText.trim()) return;
+      onCommand(activity, { type: "complete", note: actionText.trim() || undefined });
+    } else if (actionMode === "cancel") {
+      if (!actionText.trim()) return;
+      onCommand(activity, { type: "cancel", reason: actionText.trim() });
+    } else if (actionMode === "wait" || actionMode === "reschedule") {
+      const iso = localInputToIso(actionDate);
+      if (!iso) return;
+      onCommand(activity, actionMode === "wait"
+        ? { type: "wait", followUpAt: iso }
+        : { type: "reschedule", startsAt: iso, dueAt: iso, remindAt: iso });
+    } else if (actionMode === "edit") {
+      if (!editTitle.trim()) return;
+      const iso = actionDate ? localInputToIso(actionDate) : null;
+      onCommand(activity, { type: "edit", patch: {
+        title: editTitle.trim(), description: editDescription.trim(), priority: editPriority,
+        ...(iso ? { startsAt: iso, dueAt: iso, remindAt: iso } : {}),
+      } });
+    }
+    setActionMode(null);
   };
   const snooze = (minutes: number) => {
     const until = new Date();
@@ -106,11 +136,13 @@ function ActivityCard({ activity, actionsEnabled, assignees, canReassign, focuse
   const actionButtons = (className: string) => (
     <div className={className}>
       {activity.workflowStatus === "planned" ? <Button data-calendar-command="start" onClick={() => onCommand(activity, { type: "start" })} size="sm" variant="secondary">Iniciar</Button> : null}
-      <Button data-calendar-command="complete" onClick={complete} size="sm">Completar</Button>
+      <Button data-calendar-command="complete" onClick={() => openAction("complete")} size="sm">Completar</Button>
+      <Button data-calendar-command="snooze-15" onClick={() => snooze(15)} size="sm" variant="secondary">Posponer 15 min</Button>
       <Button data-calendar-command="snooze" onClick={() => snooze(60)} size="sm" variant="secondary">Posponer 1 h</Button>
-      <Button data-calendar-command="wait" onClick={wait} size="sm" variant="secondary">Esperando</Button>
-      <Button data-calendar-command="reschedule" onClick={reschedule} size="sm" variant="secondary">Reprogramar</Button>
-      <Button data-calendar-command="cancel" onClick={cancel} size="sm" variant="secondary">Cancelar</Button>
+      <Button data-calendar-command="wait" onClick={() => openAction("wait")} size="sm" variant="secondary">Esperando</Button>
+      <Button data-calendar-command="reschedule" onClick={() => openAction("reschedule")} size="sm" variant="secondary">Reprogramar</Button>
+      {canManage ? <Button data-calendar-command="edit" onClick={() => openAction("edit")} size="sm" variant="secondary">Editar actividad</Button> : null}
+      {canManage ? <Button data-calendar-command="cancel" onClick={() => openAction("cancel")} size="sm" variant="secondary">Cancelar</Button> : null}
       {canReassign ? <Button data-calendar-command="reassign" onClick={() => setReassigning((value) => !value)} size="sm" variant="secondary">Reasignar</Button> : null}
     </div>
   );
@@ -124,12 +156,19 @@ function ActivityCard({ activity, actionsEnabled, assignees, canReassign, focuse
         </div>
         {time ? <strong className="shrink-0 text-sm text-[#0f172a]">{localTime(time)}</strong> : null}
       </div>
-      {canAct ? <>{actionButtons("mt-4 hidden flex-wrap gap-2 border-t border-[#e5ebf4] pt-3 sm:flex")}<details className="mt-3 sm:hidden"><summary className="cursor-pointer text-sm font-black text-[#2563eb]">… Acciones</summary>{actionButtons("mt-2 flex flex-wrap gap-2")}</details>{reassigning && canReassign ? <span className="mt-3 flex min-w-64 gap-2"><Select aria-label="Nuevo responsable" onChange={(event) => setNextAssignee(event.target.value)} value={nextAssignee}><option value="">Elegir responsable</option>{assignees.map((assignee) => <option key={assignee.id} value={assignee.id}>{assignee.name}</option>)}</Select><Button disabled={!nextAssignee} onClick={() => { onCommand(activity, { type: "reassign", assigneeProfileId: nextAssignee }); setReassigning(false); }} size="sm">Confirmar</Button></span> : null}</> : null}
+      {canAct ? <>{actionButtons("mt-4 hidden flex-wrap gap-2 border-t border-[#e5ebf4] pt-3 sm:flex")}<details className="mt-3 sm:hidden"><summary className="cursor-pointer text-sm font-black text-[#2563eb]">… Acciones</summary>{actionButtons("mt-2 flex flex-wrap gap-2")}</details>
+        {actionMode ? <div className="mt-3 grid gap-3 rounded-xl border border-[#bfd4fb] bg-[#f8fbff] p-3">
+          {actionMode === "complete" || actionMode === "cancel" ? <Textarea aria-label={actionMode === "complete" ? "Nota de cierre" : "Motivo de cancelación"} onChange={(event) => setActionText(event.target.value)} placeholder={actionMode === "complete" ? (activity.requiresCompletionNote ? "Nota de cierre obligatoria" : "Nota de cierre opcional") : "Motivo de cancelación"} value={actionText} /> : null}
+          {actionMode === "wait" || actionMode === "reschedule" ? <Input aria-label="Nueva fecha y hora" onChange={(event) => setActionDate(event.target.value)} type="datetime-local" value={actionDate} /> : null}
+          {actionMode === "edit" ? <><Input aria-label="Título de actividad" onChange={(event) => setEditTitle(event.target.value)} value={editTitle} /><Textarea aria-label="Descripción de actividad" onChange={(event) => setEditDescription(event.target.value)} value={editDescription} /><Select aria-label="Prioridad" onChange={(event) => setEditPriority(event.target.value as CalendarActivity["priority"])} value={editPriority}><option value="normal">Normal</option><option value="high">Alta</option><option value="urgent">Urgente</option></Select><Input aria-label="Fecha y hora" onChange={(event) => setActionDate(event.target.value)} type="datetime-local" value={actionDate} /></> : null}
+          <div className="flex gap-2"><Button onClick={submitAction} size="sm">Guardar</Button><Button onClick={() => setActionMode(null)} size="sm" variant="secondary">Cerrar</Button></div>
+        </div> : null}
+        {reassigning && canReassign ? <span className="mt-3 flex min-w-64 gap-2"><Select aria-label="Nuevo responsable" onChange={(event) => setNextAssignee(event.target.value)} value={nextAssignee}><option value="">Elegir responsable</option>{assignees.map((assignee) => <option key={assignee.id} value={assignee.id}>{assignee.name}</option>)}</Select><Button disabled={!nextAssignee} onClick={() => { onCommand(activity, { type: "reassign", assigneeProfileId: nextAssignee }); setReassigning(false); }} size="sm">Confirmar</Button></span> : null}</> : null}
     </article>
   );
 }
 
-function Agenda({ activities, actionsEnabled, assignees, canReassign, focusActivityId, onCommand }: { activities: CalendarActivity[]; actionsEnabled: boolean; assignees: Array<{ id: string; name: string }>; canReassign: boolean; focusActivityId?: string; onCommand: (activity: CalendarActivity, command: CalendarActivityCommand) => void }) {
+function Agenda({ activities, actionsEnabled, assignees, canReassign, currentUserId, focusActivityId, onCommand }: { activities: CalendarActivity[]; actionsEnabled: boolean; assignees: Array<{ id: string; name: string }>; canReassign: boolean; currentUserId: string; focusActivityId?: string; onCommand: (activity: CalendarActivity, command: CalendarActivityCommand) => void }) {
   const timed = activities.filter((activity) => effectiveTime(activity));
   const withoutTime = activities.filter((activity) => !effectiveTime(activity));
   const groups = new Map<string, CalendarActivity[]>();
@@ -139,27 +178,14 @@ function Agenda({ activities, actionsEnabled, assignees, canReassign, focusActiv
   }
   return (
     <div className="grid gap-5">
-      {[...groups.entries()].map(([date, rows]) => <section key={date}><div className="mb-2 flex items-center justify-between"><h2 className="capitalize font-black text-[#334155]">{dayLabel(date)}</h2><Button onClick={() => openQuickCapture(date)} size="sm" variant="secondary">+ Agendar</Button></div><div className="grid gap-2">{rows.map((activity) => <ActivityCard actionsEnabled={actionsEnabled} activity={activity} assignees={assignees} canReassign={canReassign} focused={focusActivityId === activity.id} key={activity.id} onCommand={onCommand} />)}</div></section>)}
-      {withoutTime.length ? <section><h2 className="mb-2 font-black text-[#334155]">Sin horario</h2><div className="grid gap-2">{withoutTime.map((activity) => <ActivityCard actionsEnabled={actionsEnabled} activity={activity} assignees={assignees} canReassign={canReassign} focused={focusActivityId === activity.id} key={activity.id} onCommand={onCommand} />)}</div></section> : null}
+      {[...groups.entries()].map(([date, rows]) => <section key={date}><div className="mb-2 flex items-center justify-between"><h2 className="capitalize font-black text-[#334155]">{dayLabel(date)}</h2><Button onClick={() => openQuickCapture(date)} size="sm" variant="secondary">+ Agendar</Button></div><div className="grid gap-2">{rows.map((activity) => <ActivityCard actionsEnabled={actionsEnabled} activity={activity} assignees={assignees} canReassign={canReassign} currentUserId={currentUserId} focused={focusActivityId === activity.id} key={activity.id} onCommand={onCommand} />)}</div></section>)}
+      {withoutTime.length ? <section><h2 className="mb-2 font-black text-[#334155]">Sin horario</h2><div className="grid gap-2">{withoutTime.map((activity) => <ActivityCard actionsEnabled={actionsEnabled} activity={activity} assignees={assignees} canReassign={canReassign} currentUserId={currentUserId} focused={focusActivityId === activity.id} key={activity.id} onCommand={onCommand} />)}</div></section> : null}
     </div>
   );
 }
 
-function calendarDates(mode: Exclude<CalendarMode, "agenda">) {
-  const today = new Date();
-  const count = mode === "week" ? 7 : 35;
-  const start = new Date(today);
-  if (mode === "week") start.setDate(today.getDate() - ((today.getDay() + 6) % 7));
-  else start.setDate(1 - ((start.getDay() + 6) % 7));
-  return Array.from({ length: count }, (_, index) => {
-    const date = new Date(start);
-    date.setDate(start.getDate() + index);
-    return new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
-  });
-}
-
-function CalendarGrid({ activities, mode }: { activities: CalendarActivity[]; mode: Exclude<CalendarMode, "agenda"> }) {
-  const dates = calendarDates(mode);
+function CalendarGrid({ activities, anchor, mode }: { activities: CalendarActivity[]; anchor: string; mode: Exclude<CalendarMode, "agenda"> }) {
+  const dates = calendarPeriod(mode, anchor).dates;
   return <div className={cn("grid overflow-hidden rounded-xl border border-[#d9e2ef] bg-[#d9e2ef] gap-px", mode === "week" ? "grid-cols-1 sm:grid-cols-7" : "grid-cols-2 sm:grid-cols-7")}>
     {dates.map((date) => { const rows = activities.filter((activity) => effectiveTime(activity) && localDate(effectiveTime(activity)!) === date); return <button className="min-h-28 bg-white p-3 text-left hover:bg-[#f4f8ff]" key={date} onClick={() => openQuickCapture(date)} type="button"><strong className="text-sm text-[#0f172a]">{date.slice(8, 10)}</strong><span className="mt-2 block text-xs font-bold text-[#64748b]">{rows.length ? `${rows.length} actividad${rows.length === 1 ? "" : "es"}` : "+ Agendar"}</span>{rows.slice(0, 2).map((row) => <span className="mt-1 block truncate rounded bg-[#eef4ff] px-1.5 py-1 text-xs font-bold text-[#1d4ed8]" key={row.id}>{row.title}</span>)}</button>; })}
   </div>;
@@ -167,31 +193,48 @@ function CalendarGrid({ activities, mode }: { activities: CalendarActivity[]; mo
 
 export function CalendarWorkspace({
   activities,
+  anchor,
   assignees,
   canViewTeam,
   crmMode,
+  currentUserId,
   focusActivityId,
   mode,
+  refreshQuery,
   view,
 }: {
   activities: CalendarActivity[];
+  anchor: string;
   assignees: Array<{ id: string; name: string }>;
   canViewTeam: boolean;
   crmMode: boolean;
+  currentUserId: string;
   focusActivityId?: string;
   mode: CalendarMode;
+  refreshQuery: string;
   view: CalendarActivityView;
 }) {
   const [items, setItems] = useState(activities);
   const [message, setMessage] = useState("");
   const base = crmMode ? "/crm/calendario" : "/calendar";
   const visibleViews = viewLabels.filter(([value]) => value !== "team" || canViewTeam);
+  const hrefFor = (changes: Record<string, string | undefined>) => {
+    const params = new URLSearchParams(refreshQuery);
+    params.delete("limit");
+    for (const [key, value] of Object.entries(changes)) value ? params.set(key, value) : params.delete(key);
+    return `${base}?${params.toString()}`;
+  };
   const refresh = async () => {
-    const activityQuery = focusActivityId ? `&activity=${encodeURIComponent(focusActivityId)}` : "";
-    const response = await fetch(`/api/calendar/activities?view=${view}${activityQuery}`, { cache: "no-store" });
+    const response = await fetch(`/api/calendar/activities?${refreshQuery}`, { cache: "no-store" });
     const body = await response.json() as { data?: CalendarActivity[] };
     if (body.data) setItems(body.data);
   };
+  useEffect(() => {
+    const onCalendarRefresh = () => { void refresh(); };
+    window.addEventListener("starlim:calendar-refresh", onCalendarRefresh);
+    return () => window.removeEventListener("starlim:calendar-refresh", onCalendarRefresh);
+  // refreshQuery identifies the exact active server-side view.
+  }, [refreshQuery]);
   const runCommand = async (activity: CalendarActivity, command: CalendarActivityCommand) => {
     setMessage("");
     const response = await fetch(`/api/calendar/activities/${activity.id}`, {
@@ -206,15 +249,14 @@ export function CalendarWorkspace({
       return;
     }
     if (!response.ok || !body.data) { setMessage(body.error || "No pudimos actualizar la actividad"); return; }
-    if (["completed", "cancelled"].includes(body.data.workflowStatus) && view !== "history") setItems((current) => current.filter((item) => item.id !== body.data!.id));
-    else setItems((current) => current.map((item) => item.id === body.data!.id ? body.data! : item));
+    await refresh();
     setMessage("Actividad actualizada.");
   };
   return <div className="grid gap-5">
-    <Card className="p-3"><nav aria-label="Vistas de calendario" className="flex gap-2 overflow-x-auto">{visibleViews.map(([value, label]) => <Link className={cn("rounded-lg px-4 py-2 text-sm font-black whitespace-nowrap", view === value ? "bg-[#0b6cff] text-white" : "bg-[#f1f5f9] text-[#475569]")} href={`${base}?view=${value}`} key={value}>{label}</Link>)}</nav></Card>
+    <Card className="p-3"><nav aria-label="Vistas de calendario" className="flex gap-2 overflow-x-auto">{visibleViews.map(([value, label]) => <Link className={cn("rounded-lg px-4 py-2 text-sm font-black whitespace-nowrap", view === value ? "bg-[#0b6cff] text-white" : "bg-[#f1f5f9] text-[#475569]")} href={hrefFor({ view: value, mode: value === "upcoming" ? mode : undefined })} key={value}>{label}</Link>)}</nav></Card>
     {crmMode ? <div className="rounded-xl border border-[#bfd4fb] bg-[#eef4ff] px-4 py-3 text-sm font-bold text-[#1d4ed8]">Vista CRM: podés vincular cada actividad a clientes y prospectos desde + Agendar.</div> : null}
-    {view === "upcoming" ? <div className="flex gap-2">{(["agenda", "week", "month"] as CalendarMode[]).map((value) => <Link className={cn("rounded-lg border px-3 py-2 text-sm font-black", mode === value ? "border-[#2563eb] bg-[#eef4ff] text-[#1d4ed8]" : "border-[#d9e2ef] bg-white text-[#64748b]")} href={`${base}?view=upcoming&mode=${value}`} key={value}>{value === "agenda" ? "Agenda" : value === "week" ? "Semana" : "Mes"}</Link>)}</div> : null}
+    {view === "upcoming" ? <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex gap-2">{(["agenda", "week", "month"] as CalendarMode[]).map((value) => <Link className={cn("rounded-lg border px-3 py-2 text-sm font-black", mode === value ? "border-[#2563eb] bg-[#eef4ff] text-[#1d4ed8]" : "border-[#d9e2ef] bg-white text-[#64748b]")} href={hrefFor({ view: "upcoming", mode: value })} key={value}>{value === "agenda" ? "Agenda" : value === "week" ? "Semana" : "Mes"}</Link>)}</div>{mode !== "agenda" ? <div className="flex gap-2"><Link className="rounded-lg border border-[#d9e2ef] bg-white px-3 py-2 text-sm font-black text-[#475569]" href={hrefFor({ anchor: shiftCalendarAnchor(mode, anchor, -1) })}>Anterior</Link><Link className="rounded-lg border border-[#d9e2ef] bg-white px-3 py-2 text-sm font-black text-[#475569]" href={hrefFor({ anchor: shiftCalendarAnchor(mode, anchor, 1) })}>Siguiente</Link></div> : null}</div> : null}
     {message ? <p aria-live="polite" className="rounded-lg border border-[#bfd4fb] bg-[#eef4ff] px-4 py-3 text-sm font-bold text-[#1d4ed8]">{message}</p> : null}
-    {items.length === 0 ? <Card className="grid place-items-center p-10 text-center"><div><h2 className="text-xl font-black text-[#0f172a]">No hay actividades en esta vista</h2><p className="mt-1 text-sm font-medium text-[#64748b]">Agendá el próximo paso ahora y evitá que quede suelto.</p><Button className="mt-4" onClick={() => openQuickCapture()} type="button">+ Agendar</Button></div></Card> : view === "upcoming" && mode !== "agenda" && !focusActivityId ? <CalendarGrid activities={items} mode={mode} /> : <Agenda actionsEnabled={view !== "history"} activities={items} assignees={assignees} canReassign={canViewTeam} focusActivityId={focusActivityId} onCommand={runCommand} />}
+    {items.length === 0 ? <Card className="grid place-items-center p-10 text-center"><div><h2 className="text-xl font-black text-[#0f172a]">No hay actividades en esta vista</h2><p className="mt-1 text-sm font-medium text-[#64748b]">Agendá el próximo paso ahora y evitá que quede suelto.</p><Button className="mt-4" onClick={() => openQuickCapture()} type="button">+ Agendar</Button></div></Card> : view === "upcoming" && mode !== "agenda" && !focusActivityId ? <CalendarGrid activities={items} anchor={anchor} mode={mode} /> : <Agenda actionsEnabled={view !== "history"} activities={items} assignees={assignees} canReassign={canViewTeam} currentUserId={currentUserId} focusActivityId={focusActivityId} onCommand={runCommand} />}
   </div>;
 }

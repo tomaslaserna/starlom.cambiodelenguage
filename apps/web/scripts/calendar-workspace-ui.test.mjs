@@ -55,6 +55,32 @@ test("upcoming supports agenda week and month without drag-only interactions", (
   assert.doesNotMatch(source, /onDrag|draggable/);
 });
 
+test("week and month preserve an anchor and expose previous next navigation", () => {
+  const page = readFileSync(new URL("../src/app/calendar/page.tsx", import.meta.url), "utf8");
+  const workspace = readFileSync(workspaceUrl, "utf8");
+  assert.match(page, /anchor/);
+  assert.match(workspace, /calendarPeriod/);
+  assert.match(workspace, /shiftCalendarAnchor/);
+  assert.match(workspace, /Anterior/);
+  assert.match(workspace, /Siguiente/);
+});
+
+test("calendar refresh preserves the exact active query and listens for new activities", () => {
+  const source = readFileSync(workspaceUrl, "utf8");
+  assert.match(source, /refreshQuery/);
+  assert.match(source, /starlim:calendar-refresh/);
+  assert.match(source, /await refresh\(\)/);
+});
+
+test("activity actions use an ERP panel and permission-aware controls instead of browser prompts", () => {
+  const source = readFileSync(workspaceUrl, "utf8");
+  assert.doesNotMatch(source, /window\.prompt/);
+  assert.match(source, /actionMode/);
+  assert.match(source, /canManage/);
+  assert.match(source, /Posponer 15 min/);
+  assert.match(source, /Editar actividad/);
+});
+
 test("empty states open quick capture and CRM reuses the same workspace", () => {
   const workspace = readFileSync(workspaceUrl, "utf8");
   const crm = readFileSync(crmUrl, "utf8");

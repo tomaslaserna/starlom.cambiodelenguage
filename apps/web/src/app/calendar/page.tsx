@@ -16,6 +16,13 @@ function single(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] : value;
 }
 
+function calendarAnchor(value: string | undefined) {
+  if (value && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Argentina/Cordoba", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date());
+}
+
 export default async function CalendarPage({
   searchParams = Promise.resolve({}),
   crmMode = false,
@@ -32,6 +39,12 @@ export default async function CalendarPage({
     : "today";
   const requestedMode = single(params.mode);
   const mode = MODES.has(requestedMode ?? "agenda") ? requestedMode ?? "agenda" : "agenda";
+  const anchor = calendarAnchor(single(params.anchor));
+  const refreshParams = new URLSearchParams({ view, limit: "250" });
+  for (const [key, value] of Object.entries({
+    activity: single(params.activity), search: single(params.search), assignee: single(params.assignee),
+    from: single(params.from), to: single(params.to), mode, anchor,
+  })) if (value) refreshParams.set(key, value);
   const [activities, assignees] = await Promise.all([
     listCalendarActivities(session, {
       activityId: single(params.activity),
@@ -54,12 +67,15 @@ export default async function CalendarPage({
     >
       <CalendarWorkspace
         activities={activities}
+        anchor={anchor}
         assignees={assignees}
         canViewTeam={canViewTeam}
         crmMode={crmMode}
+        currentUserId={session.userId}
         focusActivityId={single(params.activity)}
         key={`${view}:${mode}:${single(params.activity) ?? ""}`}
         mode={mode as "agenda" | "week" | "month"}
+        refreshQuery={refreshParams.toString()}
         view={view}
       />
     </ModulePage>
