@@ -15,6 +15,9 @@ test("Inicio prioriza métricas, calendario mensual y detalle operativo", () => 
   assert.match(home, /label="Delegadas abiertas"/);
   assert.match(home, /<HomeMonthCalendar/);
   assert.match(home, /listCalendarActivities/);
+  assert.match(home, /view: "overdue"/);
+  assert.match(home, /scheduledTodayActivities/);
+  assert.match(home, /activity\.dueAt \|\| activity\.remindAt \|\| activity\.startsAt/);
   assert.match(home, /searchParams/);
   assert.doesNotMatch(home, /Accesos rápidos|ButtonLink|sessionAllows|Pizarr[oó]n|boardNotes|listBoardNotes/);
 
@@ -27,7 +30,6 @@ test("Inicio prioriza métricas, calendario mensual y detalle operativo", () => 
   assert.match(calendar, /\+\{rows\.length - 3\} más/);
   assert.match(calendar, /\/calendar\?activity=/);
 });
-
 test("Pizarrón queda retirado del código activo sin tocar migraciones históricas", () => {
   for (const path of [
     "src/app/pizarron-board.tsx",
@@ -44,4 +46,3 @@ test("Pizarrón queda retirado del código activo sin tocar migraciones históri
   const historicalMigrations = readdirSync(new URL("../../supabase/migrations/", root));
   assert.ok(historicalMigrations.some((name) => name.includes("board_notes")));
 });
-

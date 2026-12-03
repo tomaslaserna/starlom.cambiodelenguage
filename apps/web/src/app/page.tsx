@@ -151,7 +151,7 @@ export default async function Home({ searchParams = Promise.resolve({}) }: { sea
   const today = localDateIso();
   const anchor = monthAnchor(single(params.month), today);
   const period = calendarPeriod("month", anchor);
-  const [tasks, monthActivities, todayActivities] = await Promise.all([
+  const [tasks, monthActivities, todayActivities, overdueActivities] = await Promise.all([
     listTasks(session),
     listCalendarActivities(session, {
       view: "upcoming",
@@ -160,10 +160,11 @@ export default async function Home({ searchParams = Promise.resolve({}) }: { sea
       limit: 250,
     }),
     listCalendarActivities(session, { view: "today", limit: 250 }),
+    listCalendarActivities(session, { view: "overdue", limit: 250 }),
   ]);
   const pendingTasks = [...tasks.personal, ...tasks.received].sort((a, b) => urgencyRank(a) - urgencyRank(b));
   const openAssignedTasks = tasks.assigned;
-  const overdueCount = pendingTasks.filter((task) => task.status.toLowerCase().includes("venc")).length;
+  const scheduledTodayActivities = todayActivities.filter((activity) => activity.dueAt || activity.remindAt || activity.startsAt);
 
   return (
     <ModulePage
@@ -174,8 +175,8 @@ export default async function Home({ searchParams = Promise.resolve({}) }: { sea
     >
       <div className="grid gap-4">
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard icon={<AppIcon className="h-5 w-5" name="calendar" />} label="Para hoy" tone="success" value={todayActivities.length} />
-          <StatCard icon={<AppIcon className="h-5 w-5" name="warning" />} label="Vencidas" tone="danger" value={overdueCount} />
+          <StatCard icon={<AppIcon className="h-5 w-5" name="calendar" />} label="Para hoy" tone="success" value={scheduledTodayActivities.length} />
+          <StatCard icon={<AppIcon className="h-5 w-5" name="warning" />} label="Vencidas" tone="danger" value={overdueActivities.length} />
           <StatCard icon={<AppIcon className="h-5 w-5" name="clock" />} label="Pendientes para vos" tone="accent" value={pendingTasks.length} />
           <StatCard icon={<AppIcon className="h-5 w-5" name="units" />} label="Delegadas abiertas" tone="info" value={openAssignedTasks.length} />
         </section>

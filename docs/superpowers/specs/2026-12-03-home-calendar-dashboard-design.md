@@ -28,4 +28,3 @@ Convertir Inicio en el centro operativo diario del ERP. Al entrar, cada usuario 
 - La función de mantenimiento no queda ejecutable por roles de aplicación o Data API.
 - No se eliminan tablas, migraciones ni datos históricos del Pizarrón.
 - No se amplía el alcance de visibilidad de tareas respecto del usuario autenticado.
-

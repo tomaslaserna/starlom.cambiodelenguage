@@ -30,4 +30,3 @@ Spec: `docs/superpowers/specs/2026-12-03-home-calendar-dashboard-design.md`
 - Publicar en `main`.
 - Aplicar/verificar la migración en Supabase.
 - Esperar Vercel, verificar salud y comprobar visualmente escritorio y móvil.
-

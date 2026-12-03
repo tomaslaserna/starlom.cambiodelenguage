@@ -10,7 +10,6 @@ test("las consultas activas omiten cerradas y vencidas hace más de siete días"
   assert.match(tasks, /interval '7 days'/);
   assert.match(tasks, /COALESCE\(a\.due_at, a\.remind_at, a\.starts_at\)/);
 });
-
 test("la migración archiva vencidas con auditoría y cron diario", () => {
   const migrations = new URL("../../supabase/migrations/", root);
   const file = readdirSync(migrations).find((name) => name.endsWith("_expire_stale_calendar_activities.sql"));
@@ -28,4 +27,3 @@ test("la migración archiva vencidas con auditoría y cron diario", () => {
   assert.match(sql, /REVOKE ALL ON FUNCTION public\.expire_stale_calendar_activities\(\)/i);
   assert.match(sql, /SELECT public\.expire_stale_calendar_activities\(\)/i);
 });
-
