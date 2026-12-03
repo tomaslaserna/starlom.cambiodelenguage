@@ -418,16 +418,13 @@ test("orders lifecycle delivers loaded orders directly and opens collection only
 
   const replenishment = read("apps/web/src/lib/replenishment-v2.ts");
   assert.match(replenishment, /export async function getReplenishmentSuggestions/);
-  assert.match(replenishment, /INTERVAL '90 days'/);
   assert.match(replenishment, /suggestedQuantity/);
   assert.match(replenishment, /supplierId/);
   assert.match(replenishment, /unitCost/);
-  assert.match(replenishment, /TARGET_COVER_DAYS = 30/);
 
   const replenishmentPage = read("apps/web/src/app/purchases/replenishment/page.tsx");
   assert.match(replenishmentPage, /title="Compras inteligentes"/);
   assert.match(replenishmentPage, /getReplenishmentSuggestions/);
-  assert.match(replenishmentPage, /Demanda prevista \+ stock de seguridad/);
   assert.match(replenishmentPage, /Preparar pedido/);
   assert.match(replenishmentPage, /\/purchases\?view=planificar&mrpSupplier=/);
   assert.doesNotMatch(replenishmentPage, /createReplenishmentPurchaseRequestAction/);

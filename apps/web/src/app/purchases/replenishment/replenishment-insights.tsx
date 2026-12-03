@@ -98,3 +98,14 @@ export function StagnantProductsTable({ items }: { items: ReplenishmentItem[] })
     </Card>
   );
 }
+
+export function DemandReviewTable({ items }: { items: ReplenishmentItem[] }) {
+  return <Card className="overflow-hidden"><DataTable tableLabel="Revisión de demanda" caption="Historial, clasificación y motivo de compra" minWidth="980px">
+    <DataTableHeader><DataTableRow><DataTableHead>Producto</DataTableHead><DataTableHead>Clasificación y motivo</DataTableHead><DataTableHead align="right">Pedidos / 90 días</DataTableHead><DataTableHead align="right">Ventas / 30 días</DataTableHead><DataTableHead align="right">Previsión / 30 días</DataTableHead><DataTableHead align="right">Físico</DataTableHead><DataTableHead align="right">Sugerido</DataTableHead></DataTableRow></DataTableHeader>
+    <DataTableBody>{items.map(item => <DataTableRow key={item.productId}>
+      <DataTableCell><b>{item.name}</b><div className="text-xs">{item.sku} / {item.supplier}</div></DataTableCell>
+      <DataTableCell><div>{item.reason}</div><div className="mt-1 text-xs text-amber-800">{item.warnings.join(". ")}</div></DataTableCell>
+      <DataTableCell align="right">{item.orders90}</DataTableCell><DataTableCell align="right">{formatNumber(item.sold30)}</DataTableCell><DataTableCell align="right">{formatNumber(item.monthlyForecast)}</DataTableCell><DataTableCell align="right">{formatNumber(item.currentStock)}</DataTableCell><DataTableCell align="right">{formatNumber(item.suggestedQuantity)}</DataTableCell>
+    </DataTableRow>)}{!items.length ? <DataTableRow><DataTableCell colSpan={7}><EmptyState title="Sin artículos para revisar" description="No hay coincidencias con este filtro." /></DataTableCell></DataTableRow> : null}</DataTableBody>
+  </DataTable></Card>;
+}

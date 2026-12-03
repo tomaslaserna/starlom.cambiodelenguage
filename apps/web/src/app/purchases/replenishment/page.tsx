@@ -20,7 +20,7 @@ import { requireStaffSession } from "@/lib/auth";
 import { requirePagePermission } from "@/lib/page-auth";
 import { getReplenishmentSuggestions, type ReplenishmentItem, type ReplenishmentPriority } from "@/lib/replenishment-v2";
 import { PRODUCTS_READ_PERMISSION, PURCHASES_READ_PERMISSION } from "@/lib/route-auth";
-import { ProductTrendsTable, StagnantProductsTable } from "@/app/purchases/replenishment/replenishment-insights";
+import { DemandReviewTable, ProductTrendsTable, StagnantProductsTable } from "@/app/purchases/replenishment/replenishment-insights";
 
 function priorityLabel(priority: ReplenishmentPriority) {
   if (priority === "critico") return "Critico";
@@ -45,7 +45,7 @@ type SupplierGroup = {
   supplierId: string | null;
   supplier: string;
   items: ReplenishmentItem[];
-  units: number;
+  value: number;
   topPriority: ReplenishmentPriority;
 };
 
@@ -57,17 +57,17 @@ function groupBySupplier(items: ReplenishmentItem[]): SupplierGroup[] {
       supplierId: item.supplierId,
       supplier: item.supplier,
       items: [],
-      units: 0,
+      value: 0,
       topPriority: "medio" as const,
     };
     group.items.push(item);
-    group.units += item.suggestedQuantity;
+    group.value += item.suggestedCost;
     if (item.priority && PRIORITY_RANK[item.priority] < PRIORITY_RANK[group.topPriority]) group.topPriority = item.priority;
     groups.set(key, group);
   }
   return Array.from(groups.values()).sort((left, right) => {
     if ((left.supplierId === null) !== (right.supplierId === null)) return left.supplierId === null ? 1 : -1;
-    return PRIORITY_RANK[left.topPriority] - PRIORITY_RANK[right.topPriority] || right.units - left.units;
+    return PRIORITY_RANK[left.topPriority] - PRIORITY_RANK[right.topPriority] || right.value - left.value;
   });
 }
 
@@ -90,7 +90,7 @@ export default async function ReplenishmentPage({ searchParams }: ReplenishmentP
   await requirePagePermission(session, [PURCHASES_READ_PERMISSION, PRODUCTS_READ_PERMISSION]);
   const params = await searchParams;
   const replenishment = await getReplenishmentSuggestions(session.companyId);
-  const view = params.view === "tendencias" || params.view === "estancados" ? params.view : "reponer";
+  const view = params.view === "tendencias" || params.view === "estancados" || params.view === "revisar" || params.view === "sin_recompra" ? params.view : "reponer";
   const query = params.q?.trim().toLocaleLowerCase("es") ?? "";
   const matchesQuery = (item: ReplenishmentItem) =>
     !query || `${item.name} ${item.sku} ${item.supplier}`.toLocaleLowerCase("es").includes(query);
@@ -101,6 +101,11 @@ export default async function ReplenishmentPage({ searchParams }: ReplenishmentP
   const stagnantItems = replenishment.insights
     .filter((item) => item.trend === "estancado" && matchesQuery(item))
     .sort((left, right) => right.inventoryValue - left.inventoryValue);
+
+  const reviewItems = replenishment.insights.filter(item => matchesQuery(item) &&
+    (item.demandClass === "ocasional" || item.warnings.length > 0) && (item.sold90 > 0 || item.suggestedQuantity > 0));
+  const noBuyItems = replenishment.insights.filter(item => matchesQuery(item) && item.suggestedQuantity === 0 &&
+    (item.sold90 > 0 || item.currentStock > 0 || item.currentStock < 0));
 
   return (
     <ModulePage
@@ -132,40 +137,44 @@ export default async function ReplenishmentPage({ searchParams }: ReplenishmentP
           />
           <StatCard
             className="p-3"
-            detail="Sin stock efectivo y con venta reciente"
+            detail="Riesgo de faltante"
             label="Criticos"
             tone="danger"
             value={formatNumber(replenishment.meta.criticalProducts)}
           />
           <StatCard
             className="p-3"
-            detail="Ya descontadas de la recomendación"
-            label="Unidades en tránsito"
+            detail="Artículos ya pedidos"
+            label="Por ingresar"
             tone="info"
-            value={formatNumber(replenishment.meta.inTransitUnits)}
+            value={formatNumber(replenishment.insights.filter(item => item.pendingPurchase > 0).length)}
           />
           <StatCard
             className="p-3"
-            detail={`${formatNumber(replenishment.meta.stagnantProducts)} productos sin venta en 90 días`}
+            detail={`${formatNumber(replenishment.meta.stagnantProducts)} sin ventas en 90 días`}
             label="Capital estancado"
             tone="warning"
             value={formatCurrency(replenishment.meta.stagnantValue)}
           />
           <StatCard
             className="p-3"
-            detail={`${formatNumber(replenishment.meta.suggestedUnits)} unidades sugeridas`}
+            detail={`${replenishment.meta.suggestedProducts} artículos sugeridos`}
             label="Compra estimada"
             tone="success"
             value={formatCurrency(replenishment.meta.suggestedValue)}
           />
         </div>
 
+        {replenishment.insights.some(item => item.coverageRisk) ? <Card className="border-amber-300 bg-amber-50 p-4">
+          <b>Hay compras en tránsito sin cobertura física suficiente.</b> Confirmá cuándo llegan para evitar faltantes. No se sugiere duplicar esos pedidos.
+          <ButtonLink href="/purchases/replenishment?view=revisar" variant="secondary">Verificar recepciones</ButtonLink>
+        </Card> : null}
         <Card className="overflow-hidden border-[color:var(--accent)]/30">
           <div className="grid gap-3 bg-[linear-gradient(135deg,#f4f8ff_0%,#ffffff_100%)] p-4 lg:grid-cols-[1fr_auto] lg:items-center">
             <div>
-              <div className="font-black text-[color:var(--accent-strong)]">Demanda prevista + stock de seguridad − stock físico + reservas − compras por ingresar</div>
+              <div className="font-black text-[color:var(--accent-strong)]">Mayor entre demanda y compromisos + reserva − físico − compras por ingresar</div>
               <p className="mt-1 text-sm text-[color:var(--muted)]">
-                Pondera más los últimos 30 días, usa {replenishment.meta.safetyDays} días de seguridad o el mínimo configurado y redondea al bulto de cada producto.
+                Sólo repone demanda recurrente, mínimos estratégicos o pedidos confirmados sin cobertura. Reserva inicial del 20%, sin sumar otra semana de seguridad. Redondea al bulto configurado. Son sugerencias, no compras emitidas.
               </p>
             </div>
             <ButtonLink href="/purchases?view=nueva" variant="secondary">Registrar mercadería recibida</ButtonLink>
@@ -174,6 +183,8 @@ export default async function ReplenishmentPage({ searchParams }: ReplenishmentP
 
         <div className="flex flex-wrap gap-2 rounded-[var(--radius-lg)] border border-[color:var(--border)] bg-white p-2">
           <ButtonLink href="/purchases/replenishment" variant={view === "reponer" ? "primary" : "secondary"}>Plan de recompra</ButtonLink>
+          <ButtonLink href="/purchases/replenishment?view=revisar" variant={view === "revisar" ? "primary" : "secondary"}>Revisar demanda</ButtonLink>
+          <ButtonLink href="/purchases/replenishment?view=sin_recompra" variant={view === "sin_recompra" ? "primary" : "secondary"}>Sin recompra</ButtonLink>
           <ButtonLink href="/purchases/replenishment?view=tendencias" variant={view === "tendencias" ? "primary" : "secondary"}>Tendencias</ButtonLink>
           <ButtonLink href="/purchases/replenishment?view=estancados" variant={view === "estancados" ? "primary" : "secondary"}>Stock estancado</ButtonLink>
           <form action="/purchases/replenishment" className="ml-auto flex min-w-[260px] flex-1 gap-2 sm:max-w-md">
@@ -183,11 +194,11 @@ export default async function ReplenishmentPage({ searchParams }: ReplenishmentP
           </form>
         </div>
 
-        {view === "tendencias" ? <ProductTrendsTable items={trendItems} /> : null}
+        {view === "revisar" ? <DemandReviewTable items={reviewItems} /> : view === "sin_recompra" ? <DemandReviewTable items={noBuyItems} /> : view === "tendencias" ? <ProductTrendsTable items={trendItems} /> : null}
         {view === "estancados" ? <StagnantProductsTable items={stagnantItems} /> : null}
         {view === "reponer" && groups.length === 0 ? (
           <Card className="p-4">
-            <EmptyState description="No hay productos con faltante segun el consumo reciente y el stock disponible." title="Sin recompra sugerida" />
+            <EmptyState description="No hay necesidades de recompra según demanda recurrente, compromisos y existencias. Revisá las ventas aisladas en Revisar demanda." title="Sin recompra sugerida" />
           </Card>
         ) : view === "reponer" ? (
           <div className="grid gap-3">
@@ -201,7 +212,7 @@ export default async function ReplenishmentPage({ searchParams }: ReplenishmentP
                       <span className="ml-2 rounded-full bg-[color:var(--accent-subtle)] px-2 py-0.5 text-xs font-bold text-[color:var(--accent-strong)]">
                         {group.items.length} {group.items.length === 1 ? "articulo" : "articulos"}
                       </span>
-                      <span className="ml-2 text-xs text-[color:var(--muted)]">{formatNumber(group.units)} unidades sugeridas</span>
+                      <span className="ml-2 text-xs text-[color:var(--muted)]">{formatCurrency(group.items.reduce((sum, item) => sum + item.suggestedCost, 0))} estimados</span>
                     </span>
                     <StatusBadge tone={priorityTone(group.topPriority)}>{priorityLabel(group.topPriority)}</StatusBadge>
                     {group.supplierId ? (
@@ -216,14 +227,14 @@ export default async function ReplenishmentPage({ searchParams }: ReplenishmentP
                     <DataTableHeader>
                       <DataTableRow className="hover:bg-transparent">
                         <DataTableHead>Producto</DataTableHead><DataTableHead align="right">Físico</DataTableHead><DataTableHead align="right">Reservado / disponible</DataTableHead><DataTableHead align="right">Por ingresar</DataTableHead>
-                        <DataTableHead align="right">Demanda</DataTableHead><DataTableHead align="right">Seguridad</DataTableHead><DataTableHead align="right">Saldo para reposición</DataTableHead>
+                        <DataTableHead align="right">Demanda prevista</DataTableHead><DataTableHead align="right">Seguridad</DataTableHead><DataTableHead align="right">Saldo para reposición</DataTableHead>
                         <DataTableHead align="right">Cobertura</DataTableHead><DataTableHead align="right">Sugerido</DataTableHead><DataTableHead>Prioridad</DataTableHead>
                       </DataTableRow>
                     </DataTableHeader>
                     <DataTableBody>
                       {group.items.map((item) => (
                         <DataTableRow key={item.productId}>
-                          <DataTableCell><div className="font-semibold">{item.name}</div><div className="mt-0.5 font-mono text-xs text-[color:var(--muted)]">{item.sku || item.productId}</div></DataTableCell>
+                          <DataTableCell className="min-w-[300px] max-w-[380px]"><div className="font-semibold">{item.name}</div><div className="mt-0.5 font-mono text-xs text-[color:var(--muted)]">{item.sku || item.productId}</div><div className="mt-1 text-xs">{item.reason} ({item.orders90} pedidos en 90 días)</div>{item.warnings.length ? <details className="mt-1 text-xs text-amber-800"><summary>{item.warnings.length} avisos para revisar</summary>{item.warnings.join(". ")}</details> : null}</DataTableCell>
                           <DataTableCell align="right">{formatNumber(item.currentStock)}</DataTableCell><DataTableCell align="right">{formatNumber(item.reservedStock)} / {formatNumber(item.availableStock)}</DataTableCell><DataTableCell align="right">{formatNumber(item.pendingPurchase)}</DataTableCell>
                           <DataTableCell align="right">{formatNumber(item.demandHorizon)}</DataTableCell><DataTableCell align="right">{formatNumber(item.safetyStock)}</DataTableCell>
                           <DataTableCell align="right" className="font-semibold">{formatNumber(item.effectiveStock)}</DataTableCell><DataTableCell align="right">{coverText(item.coverDays)}</DataTableCell>

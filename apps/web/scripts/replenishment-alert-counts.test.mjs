@@ -11,64 +11,55 @@ function loadLib(name, dependencies = {}) {
   });
   const target = { exports: {} };
   Function("require", "module", "exports", outputText)(
-    (id) => dependencies[id] ?? (id === "@/lib/stock-balance-sql" ? loadLib("stock-balance-sql", {"@/lib/order-status": loadLib("order-status")}) : {}), target, target.exports,
+    (id) => dependencies[id] ?? (id === "@/lib/timezone" ? {localDateIso:()=>"2026-12-03"} : id.startsWith("@/lib/") ? loadLib(id.slice(6)) : {}), target, target.exports,
   );
   return target.exports;
 }
 
-test("alert counts match purchase details across rounded forecasts, coverage, transit and company scopes", async () => {
-  const db = new PGlite();
-  try {
-    await db.exec(`
-      CREATE TABLE products (id int, empresa_id int, name text, active boolean, minimum_stock numeric DEFAULT 0,
-        supplier_id int, sku text, cost numeric, presentation_units int, replenishment_days int);
-      CREATE TABLE suppliers (id int, empresa_id int, display_name text);
-      CREATE TABLE sales (id uuid, empresa_id int, sale_date date, order_status text, status text, stock_discounted boolean DEFAULT false, source_sheet text);
-      CREATE TABLE sale_items (product_id int, empresa_id int, sale_id uuid, quantity numeric);
-      CREATE TABLE stock_movements (product_id int, empresa_id int, movement_type text, quantity numeric, purchase_id int);
-      CREATE TABLE purchases (id int, empresa_id int, status text, purchase_type text);
-      CREATE TABLE purchase_items (purchase_id int, product_id int, empresa_id int, quantity numeric);
-
-      INSERT INTO products (id, empresa_id, name, active, minimum_stock) VALUES
-        (1,1,'critical',true,0), (2,1,'high',true,0), (3,1,'medium',true,0), (4,1,'in transit',true,0),
-        (5,1,'no demand',true,12), (6,1,'rounds to zero',true,0), (7,1,'inactive',false,0),
-        (8,2,'other company',true,0);
-      INSERT INTO sales (id,empresa_id,sale_date,order_status,status,source_sheet) VALUES ('00000000-0000-0000-0000-000000000001',1,CURRENT_DATE,'entregado',NULL,NULL), ('00000000-0000-0000-0000-000000000002',2,CURRENT_DATE,'entregado',NULL,NULL);
-      INSERT INTO sale_items VALUES
-        (1,1,'00000000-0000-0000-0000-000000000001',50), (2,1,'00000000-0000-0000-0000-000000000001',50), (3,1,'00000000-0000-0000-0000-000000000001',50), (4,1,'00000000-0000-0000-0000-000000000001',50), (6,1,'00000000-0000-0000-0000-000000000001',0.001), (7,1,'00000000-0000-0000-0000-000000000001',50), (8,2,'00000000-0000-0000-0000-000000000002',50);
-      INSERT INTO stock_movements (product_id,empresa_id,movement_type,quantity) VALUES (1,1,'salida_venta',1), (2,1,'entrada_compra',7.04), (3,1,'entrada_compra',7.06);
-      INSERT INTO purchases VALUES (1,1,'pendiente','orden'), (2,1,'pendiente','solicitud-compra');
-      INSERT INTO purchase_items VALUES (1,4,1,40), (2,1,1,40);
-    `);
-    const replenishment = loadLib("replenishment-v2", {
-      "@/lib/db": { queryWithCompanyContext(companyId, sql, params) {
-        assert.deepEqual(params, [companyId]);
-        return db.query(sql, params);
-      } },
-      "@/lib/order-status": loadLib("order-status"),
-      "@/lib/sales-source-sql": loadLib("sales-source-sql"),
-    });
-    const detail = await replenishment.getReplenishmentSuggestions(1);
-    const byName = Object.fromEntries(detail.insights.map((item) => [item.name, item]));
-    assert.equal(detail.meta.analyzedProducts, 6);
-    assert.equal(byName.critical.priority, "critico");
-    assert.equal(byName.high.coverDays, 7);
-    assert.equal(byName.high.priority, "alto");
-    assert.equal(byName.medium.coverDays, 7.1);
-    assert.equal(byName.medium.priority, "medio");
-    assert.equal(byName["in transit"].suggestedQuantity, 0);
-    assert.equal(byName["no demand"].coverDays, null);
-    assert.equal(byName["rounds to zero"].forecastDaily, 0);
-    assert.deepEqual(detail.items.map((item) => item.name).sort(), ["critical", "high", "medium"]);
-    assert.deepEqual(await replenishment.getReplenishmentAlertCounts(1), {
-      urgent: detail.items.filter((item) => ["critico", "alto"].includes(item.priority)).length,
-      critical: detail.meta.criticalProducts,
-    });
-    assert.deepEqual(await replenishment.getReplenishmentAlertCounts(2), { urgent: 1, critical: 1 });
-    assert.deepEqual(await replenishment.getReplenishmentAlertCounts(3), { urgent: 0, critical: 0 });
-  } finally {
-    await db.close();
-  }
+test("demand recommendations and alerts agree across recurrence, isolated sales, commitments and tenants", async () => {
+ const db=new PGlite();
+ try {
+  await db.exec(`
+   CREATE TABLE products(id int,empresa_id int,name text,active bool,minimum_stock numeric DEFAULT 0,supplier_id int,sku text,cost numeric,presentation_units int,replenishment_days int);
+   CREATE TABLE suppliers(id int,empresa_id int,display_name text);
+   CREATE TABLE sales(id uuid,empresa_id int,client_id int,sale_date date,order_status text,status text,stock_discounted bool DEFAULT false,source_sheet text);
+   CREATE TABLE sale_items(product_id int,empresa_id int,sale_id uuid,quantity numeric);
+   CREATE TABLE stock_movements(product_id int,empresa_id int,movement_type text,quantity numeric,purchase_id int,movement_date timestamptz);
+   CREATE TABLE purchases(id int,empresa_id int,status text,purchase_type text);
+   CREATE TABLE purchase_items(purchase_id int,product_id int,empresa_id int,quantity numeric);
+   CREATE TABLE sales_internal_documents(sale_id uuid,empresa_id int,class_name text,fiscal bool,stock_adjusted bool,issue_date date,detail_json jsonb,delivery_id uuid,operational_document_id uuid);
+   CREATE TABLE delivery_documents(id uuid,empresa_id int,sale_id uuid);
+   CREATE TABLE eventos_integracion(empresa_id int,tipo text,datos jsonb,created_at timestamptz);
+   INSERT INTO products(id,empresa_id,name,active,cost,presentation_units,replenishment_days) VALUES(1,1,'recurrente',true,10,1,5),(2,1,'aislado',true,10,1,5),(3,1,'compromiso',true,10,1,5),(4,2,'otra empresa',true,10,1,5);
+   INSERT INTO sales(id,empresa_id,client_id,sale_date,order_status) VALUES
+    ('00000000-0000-0000-0000-000000000001',1,1,'2026-11-05','entregado'),
+    ('00000000-0000-0000-0000-000000000002',1,1,'2026-11-15','entregado'),
+    ('00000000-0000-0000-0000-000000000003',1,1,'2026-11-25','entregado'),
+    ('00000000-0000-0000-0000-000000000004',1,1,'2026-12-01','confirmado');
+   INSERT INTO sale_items VALUES(1,1,'00000000-0000-0000-0000-000000000001',30),(1,1,'00000000-0000-0000-0000-000000000002',30),(1,1,'00000000-0000-0000-0000-000000000003',40),(2,1,'00000000-0000-0000-0000-000000000003',1),(3,1,'00000000-0000-0000-0000-000000000004',10);
+   INSERT INTO stock_movements VALUES(1,1,'entrada_compra',20,NULL,'2026-09-01'),(2,1,'salida_venta',1,NULL,'2026-12-01');
+  `);
+  const repl=loadLib("replenishment-v2",{"@/lib/db":{queryWithCompanyContext:(_,sql,params)=>db.query(sql,params)}});
+  const detail=await repl.getReplenishmentSuggestions(1);
+  const byName=Object.fromEntries(detail.insights.map(i=>[i.name,i]));
+  assert.equal(byName.recurrente.suggestedQuantity,100);
+  assert.equal(byName.aislado.suggestedQuantity,0);
+  assert.equal(byName.compromiso.suggestedQuantity,10);
+  assert.equal(byName.compromiso.priority,'critico');
+  assert.equal(byName.recurrente.orders90,3);
+  assert.deepEqual(await repl.getReplenishmentAlertCounts(1),{urgent:detail.items.filter(i=>['critico','alto'].includes(i.priority)).length,critical:detail.meta.criticalProducts});
+  assert.deepEqual(await repl.getReplenishmentAlertCounts(2),{urgent:0,critical:0});
+  // A fiscal credit without an operational return does not erase consumption.
+  await db.exec(`INSERT INTO sales_internal_documents(sale_id,empresa_id,class_name,fiscal,stock_adjusted,issue_date,detail_json) VALUES('00000000-0000-0000-0000-000000000001',1,'NC',true,false,'2026-12-01','[{"id":"1","quantity":30}]');`);
+  assert.equal((await repl.getReplenishmentSuggestions(1)).insights.find(i=>i.productId==='1').sold30,100);
+  await db.exec(`INSERT INTO sales_internal_documents(sale_id,empresa_id,class_name,fiscal,stock_adjusted,issue_date,detail_json) VALUES('00000000-0000-0000-0000-000000000003',1,'NC',false,true,'2026-12-02','[{"id":"1","quantity":10}]');`);
+  assert.equal((await repl.getReplenishmentSuggestions(1)).insights.find(i=>i.productId==='1').sold30,90);
+  await db.exec(`INSERT INTO delivery_documents VALUES('00000000-0000-0000-0000-000000000099',1,'00000000-0000-0000-0000-000000000002');
+    INSERT INTO sales_internal_documents(sale_id,empresa_id,class_name,fiscal,stock_adjusted,issue_date,detail_json,delivery_id) VALUES(NULL,1,'NC',false,true,'2026-12-02','[{"id":"1","quantity":5}]','00000000-0000-0000-0000-000000000099');`);
+  assert.equal((await repl.getReplenishmentSuggestions(1)).insights.find(i=>i.productId==='1').sold30,85);
+  await db.exec(`INSERT INTO eventos_integracion VALUES(1,'pedido.entregado','{"id":"00000000-0000-0000-0000-000000000001"}','2026-12-05');`);
+  assert.equal((await repl.getReplenishmentSuggestions(1)).insights.find(i=>i.productId==='1').sold30,55);
+ } finally {await db.close();}
 });
 
 test("only an authorized session reads its own company's replenishment totals", async () => {
