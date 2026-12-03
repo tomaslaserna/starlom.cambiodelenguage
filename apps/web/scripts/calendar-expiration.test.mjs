@@ -25,5 +25,7 @@ test("la migración archiva vencidas con auditoría y cron diario", () => {
   assert.match(sql, /'auto_cancelled_expired'/i);
   assert.match(sql, /cron\.schedule/i);
   assert.match(sql, /REVOKE ALL ON FUNCTION public\.expire_stale_calendar_activities\(\)/i);
+  assert.match(sql, /REVOKE ALL ON FUNCTION public\.sync_legacy_recordatorio_to_calendar\(\)/i);
+  assert.match(sql, /REVOKE ALL ON FUNCTION public\.sync_legacy_tarea_to_calendar\(\)/i);
   assert.match(sql, /SELECT public\.expire_stale_calendar_activities\(\)/i);
 });

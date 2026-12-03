@@ -54,6 +54,12 @@ $$;
 REVOKE ALL ON FUNCTION public.expire_stale_calendar_activities()
   FROM PUBLIC, anon, authenticated, service_role, starlim_app;
 
+-- These trigger helpers are internal database plumbing, not public RPCs.
+REVOKE ALL ON FUNCTION public.sync_legacy_recordatorio_to_calendar()
+  FROM PUBLIC, anon, authenticated, service_role, starlim_app;
+REVOKE ALL ON FUNCTION public.sync_legacy_tarea_to_calendar()
+  FROM PUBLIC, anon, authenticated, service_role, starlim_app;
+
 DO $migration$
 DECLARE
   existing_job bigint;
