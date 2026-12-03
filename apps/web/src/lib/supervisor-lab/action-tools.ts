@@ -1,0 +1,61 @@
+import "server-only";
+
+import { tool } from "ai";
+import { z } from "zod";
+import type { AuthSession } from "@/lib/auth";
+import { createActionProposal } from "@/lib/supervisor-lab/action-proposals";
+
+const recurrenceSchema = z.object({
+  type: z.enum(["none", "daily", "weekly", "monthly"]),
+  dayOfMonth: z.number().int().min(1).max(31).optional(),
+  dayOfWeek: z.number().int().min(0).max(6).optional(),
+  time: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+}).strict();
+
+export function createSupervisorActionTools(session: AuthSession) {
+  return {
+    proposeReminder: tool({
+      description: "Prepara un recordatorio para confirmación humana. No lo crea todavía. Usar solo si título y fecha/hora son inequívocos; si faltan, preguntar antes.",
+      inputSchema: z.object({
+        requestText: z.string().trim().min(1).max(4000),
+        title: z.string().trim().min(1).max(500),
+        description: z.string().trim().max(2000).optional().default(""),
+        deadline: z.string().datetime({ offset: true }),
+        assignedTo: z.string().trim().max(160).optional().default(""),
+        recurrence: recurrenceSchema.optional().default({ type: "none" }),
+      }).strict(),
+      execute: async ({ requestText, ...payload }) => ({
+        proposal: await createActionProposal(session, {
+          actionType: "calendar_reminder",
+          transcript: requestText,
+          payload,
+        }),
+        sources: [{ label: "Calendario", href: "/calendar" }],
+      }),
+    }),
+    proposeProspect: tool({
+      description: "Prepara el alta de un prospecto para confirmación humana. No lo crea todavía. El nombre debe ser inequívoco; no inventar datos faltantes.",
+      inputSchema: z.object({
+        requestText: z.string().trim().min(1).max(4000),
+        name: z.string().trim().min(1).max(160),
+        phone: z.string().trim().max(80).optional().default(""),
+        email: z.union([z.literal(""), z.string().trim().email().max(160)]).optional().default(""),
+        locality: z.string().trim().max(160).optional().default(""),
+        source: z.string().trim().max(120).optional().default("LA TIRRA"),
+        nextFollowup: z.union([z.literal(""), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]).optional().default(""),
+        notes: z.string().trim().max(2000).optional().default(""),
+        businessSegment: z.string().trim().max(120).optional().default(""),
+      }).strict(),
+      execute: async ({ requestText, ...payload }) => ({
+        proposal: await createActionProposal(session, {
+          actionType: "prospect_create",
+          transcript: requestText,
+          payload,
+        }),
+        duplicates: [],
+        sources: [{ label: "Prospectos", href: "/crm/leads" }],
+      }),
+    }),
+  };
+}
+

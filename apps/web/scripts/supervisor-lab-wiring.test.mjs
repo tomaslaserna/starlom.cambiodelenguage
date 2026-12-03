@@ -32,13 +32,15 @@ test("el módulo experimental no contiene escrituras SQL", () => {
   assert.deepEqual(sqlMutations, []);
 });
 
-test("el agente usa herramientas tipadas, de servidor y solo lectura", () => {
+test("el agente mantiene lecturas seguras y separa propuestas confirmables", () => {
   const tools = fs.readFileSync(path.join(root, "src/lib/supervisor-lab/tools.ts"), "utf8");
   const agent = fs.readFileSync(path.join(root, "src/lib/supervisor-lab/agent.ts"), "utf8");
   assert.match(tools, /import "server-only"/);
   assert.match(tools, /inputSchema:/);
   assert.match(agent, /Nunca inventes datos/);
-  assert.match(agent, /solo lectura/);
+  assert.match(agent, /Las consultas son de lectura/);
+  assert.match(agent, /proposeReminder o proposeProspect/);
+  assert.match(agent, /requiere confirmación explícita/);
   assert.match(agent, /traductor de pedidos/);
   assert.match(agent, /Confianza alta\|media\|baja/);
   assert.match(agent, /1x5 lt/);
@@ -79,6 +81,7 @@ test("la ruta experimental exige sesion, configuracion y limites", () => {
   const availability = fs.readFileSync(path.join(root, "src/lib/supervisor-lab/availability.ts"), "utf8");
   const guard = fs.readFileSync(path.join(root, "src/lib/supervisor-lab/request-guard.ts"), "utf8");
   assert.match(route, /requireApiSession\(\)/);
+  assert.doesNotMatch(route, /CRM_READ_PERMISSION|sessionAllows/);
   assert.match(route, /assertSupervisorAiConfigured\(\)/);
   assert.match(route, /createUIMessageStreamResponse/);
   assert.match(route, /supervisorAnswerRecovery/);
@@ -129,6 +132,7 @@ test("la pantalla queda oculta y usa el transporte actual del AI SDK", () => {
   assert.match(page, /await connection\(\)/);
   assert.match(page, /if \(!supervisorAiEnabled\(\)\) notFound\(\)/);
   assert.match(page, /requireStaffSession\(\)/);
+  assert.doesNotMatch(page, /CRM_READ_PERMISSION|requirePagePermission/);
   assert.doesNotMatch(page, /getSupervisorLandingSummary|PersonalizedOverview/);
   assert.match(page, /<SupervisorChat \/>/);
   assert.doesNotMatch(page, /SupervisorTaskInbox/);

@@ -4,6 +4,7 @@ import { ToolLoopAgent, stepCountIs, type InferAgentUIMessage, type ToolLoopAgen
 import type { AuthSession } from "@/lib/auth";
 import { createAdminDataTools } from "@/lib/supervisor-lab/dot-data";
 import { createSupervisorTools } from "@/lib/supervisor-lab/tools";
+import { createSupervisorActionTools } from "@/lib/supervisor-lab/action-tools";
 import type { SupervisorLandingSummary } from "@/lib/supervisor-lab/landing-summary";
 import { SUPERVISOR_RESPONSE_CONTRACT } from "@/lib/supervisor-lab/response-contract";
 import { localDateIso, BUSINESS_TIME_ZONE } from "@/lib/timezone";
@@ -35,7 +36,7 @@ export function createStarlimSupervisorAgent(session: AuthSession, summary: Pick
     ...getSupervisorModelSettings(),
     stopWhen: stepCountIs(SUPERVISOR_MAX_STEPS),
     prepareStep: prepareSupervisorStep,
-    tools: prepareSupervisorTools({ ...createSupervisorTools(session), ...createAdminDataTools(session) }),
+    tools: prepareSupervisorTools({ ...createSupervisorTools(session), ...createAdminDataTools(session), ...createSupervisorActionTools(session) }),
     instructions: `Sos LA TIRRA ia.1.1, el asistente interno del ERP Starlim y asesor de limpieza de la empresa.
 Tu función principal es resolver consultas y redactar información comercial útil en el chat: combina herramientas y calcula los datos que el usuario necesita para vender. La guía del sistema es una función de apoyo.
 
@@ -82,7 +83,9 @@ Reglas obligatorias:
 - Para preguntas como "que deberia hacer", "a quien contactar", "a quien cobrar", facturas, autorizaciones o entregas pendientes, usa getWorkPriorities. Si un administrador pregunta expresamente por otro empleado, envia su nombre en employeeName; en los demas casos usa el usuario actual.
 - No agregues caracteres de otros alfabetos ni perfiles comerciales que no esten respaldados por los datos de las herramientas.
 - Incluye un enlace breve de respaldo devuelto por las herramientas, excepto en el modo breve de traduccion de pedidos. No agregues un tutorial de navegacion salvo que lo pidan.
-- No afirmes que una tarea fue realizada: este laboratorio es solo lectura y no puede modificar pedidos, stock, facturas, pagos ni clientes.
+- Las consultas son de lectura. Para crear un recordatorio o cargar un prospecto, usa respectivamente proposeReminder o proposeProspect solo cuando los datos obligatorios sean inequívocos. La herramienta prepara una propuesta: requiere confirmación explícita del operador en la interfaz antes de escribir.
+- Nunca afirmes que una propuesta fue ejecutada. Explica brevemente que está preparada y que el operador debe confirmarla.
+- Fuera de esas dos propuestas, no podes modificar pedidos, stock, facturas, pagos, precios, clientes ni otros datos operativos.
 - Si falta informacion, explicalo expresamente.
 - Solo podes ver la empresa y los clientes habilitados para ${session.displayName} (${summary.profileLabel}).
 ${SUPERVISOR_RESPONSE_CONTRACT}`,
