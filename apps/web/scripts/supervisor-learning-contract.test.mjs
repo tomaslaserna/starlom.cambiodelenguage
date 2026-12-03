@@ -7,20 +7,23 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), "utf8");
 
-test("LA TIRRA exige permiso CRM tanto en la pantalla como en la API", () => {
+test("LA TIRRA exige sesión interna y conserva el permiso específico para crear prospectos", () => {
   const page = read("src/app/supervisor-lab/page.tsx");
   const route = read("src/app/api/supervisor-lab/chat/route.ts");
+  const execution = read("src/lib/supervisor-lab/action-execution.ts");
 
-  assert.match(page, /requirePagePermission\(session, \[CRM_READ_PERMISSION\]\)/);
-  assert.match(route, /requireSupervisorReadPermission/);
-  assert.match(route, /sessionAllows\(session, \[CRM_READ_PERMISSION\]\)/);
-  assert.match(route, /No tenés permiso para consultar LA TIRRA ia\.1\.1/);
+  assert.match(page, /requireStaffSession\(\)/);
+  assert.match(route, /requireApiSession\(\)/);
+  assert.doesNotMatch(page, /CRM_READ_PERMISSION|requirePagePermission/);
+  assert.doesNotMatch(route, /CRM_READ_PERMISSION|sessionAllows/);
+  assert.match(execution, /sessionAllows\(session, \[CRM_READ_PERMISSION\]\)/);
+  assert.match(execution, /No tenés permiso para crear prospectos/);
 });
 
 test("las respuestas resuelven la consulta comercial y usan fuentes como respaldo", () => {
   const agent = read("src/lib/supervisor-lab/agent.ts");
   const contract = read("src/lib/supervisor-lab/response-contract.ts");
-  const chat = read("src/app/supervisor-lab/supervisor-chat.tsx");
+  const conversation = read("src/components/tirra/tirra-conversation.tsx");
 
   assert.match(agent, /SUPERVISOR_RESPONSE_CONTRACT/);
   assert.match(contract, /Resuelve la consulta dentro del chat/);
@@ -30,8 +33,8 @@ test("las respuestas resuelven la consulta comercial y usan fuentes como respald
   assert.doesNotMatch(contract, /Usa el encabezado/);
   assert.match(contract, /No inventes rutas ni enlaces/);
   assert.match(contract, /no inventes pestañas, ordenamientos automáticos, campos ni comportamientos del ERP/);
-  assert.match(chat, /part.type === "source-url"/);
-  assert.match(chat, /href=\{part.url\}/);
+  assert.match(conversation, /part.type === "source-url"/);
+  assert.match(conversation, /href=\{part.url\}/);
 });
 
 test("la fuente de ventas aplica el mismo mes que la métrica consultada", () => {
@@ -50,15 +53,15 @@ test("la fuente de ventas aplica el mismo mes que la métrica consultada", () =>
 });
 
 test("el historial de LA TIRRA se compacta antes de viajar o guardarse", () => {
-  const chat = read("src/app/supervisor-lab/supervisor-chat.tsx");
+  const controller = read("src/components/tirra/tirra-chat-controller.ts");
   const route = read("src/app/api/supervisor-lab/chat/route.ts");
   const memory = read("src/lib/supervisor-lab/chat-memory.ts");
   const compact = read("src/lib/supervisor-lab/message-compact.ts");
 
-  assert.match(chat, /compactSupervisorMessages\(messages\.slice\(-30\)\)/);
+  assert.match(controller, /compactSupervisorMessages\(messages\.slice\(-30\)\)/);
   assert.match(route, /compactSupervisorMessages\(\s*parseSupervisorRequestBody/s);
-  assert.match(memory, /return compactSupervisorMessages\(/);
-  assert.match(memory, /return compactSupervisorMessages\(\s*result\.rows/s);
+  assert.match(memory, /return compactSupervisorMemoryMessages\(/);
+  assert.match(memory, /return compactSupervisorMemoryMessages\(\s*result\.rows/s);
   assert.match(compact, /SUPERVISOR_CHAT_CONTEXT_MAX_MESSAGES = 12/);
   assert.match(compact, /SUPERVISOR_CHAT_MESSAGE_MAX_CHARACTERS = 2_500/);
   assert.match(compact, /parts: \[\{ type: "text", text \}\]/);
