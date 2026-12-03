@@ -12,7 +12,10 @@ function loadTypeScriptModule(relativePath) {
     compilerOptions: { esModuleInterop: true, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const compiledModule = { exports: {} };
-  Function("require", "module", "exports", compiled)(require, compiledModule, compiledModule.exports);
+  const moduleRequire = (id) => id === "@/lib/leads-domain"
+    ? { LEAD_BUSINESS_SEGMENTS: ["Restaurante", "Carnicería", "Cafetería", "Bar", "Salón de eventos", "Cancha o club deportivo", "Consorcio", "Fábrica o industria", "Salud o rehabilitación", "Hotelería", "Comercio", "Empresa de limpieza", "Institución", "Otro"] }
+    : require(id);
+  Function("require", "module", "exports", compiled)(moduleRequire, compiledModule, compiledModule.exports);
   return compiledModule.exports;
 }
 
@@ -36,8 +39,12 @@ test("calendar reminder accepts the bounded immutable action payload", () => {
 
 test("calendar reminder rejects malformed dates, oversized text and injected status", () => {
   assert.throws(() => domain.parseTirraActionPayload("calendar_reminder", { title: "Llamar", deadline: "mañana" }), /fecha/i);
-  assert.throws(() => domain.parseTirraActionPayload("calendar_reminder", { title: "x".repeat(501), deadline: "2026-12-04T13:00:00.000Z" }), /500/);
+  assert.throws(() => domain.parseTirraActionPayload("calendar_reminder", { title: "x".repeat(181), deadline: "2026-12-04T13:00:00.000Z" }), /180/);
   assert.throws(() => domain.parseTirraActionPayload("calendar_reminder", { title: "Llamar", deadline: "2026-12-04T13:00:00.000Z", status: "confirmed" }), /campo|reconocido/i);
+});
+
+test("prospect rejects a business segment outside the shared CRM catalog", () => {
+  assert.throws(() => domain.parseTirraActionPayload("prospect_create", { name: "Prueba", businessSegment: "Rubro inventado" }), /rubro/i);
 });
 
 test("prospect requires a name and accepts only declared commercial fields", () => {

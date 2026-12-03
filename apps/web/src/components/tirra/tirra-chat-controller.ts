@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useChat } from "@ai-sdk/react";
-import { DefaultChatTransport } from "ai";
+import { DefaultChatTransport, isToolUIPart } from "ai";
 import type { StarlimSupervisorMessage } from "@/lib/supervisor-lab/agent";
 import { compactSupervisorMessages } from "@/lib/supervisor-lab/message-compact";
 
@@ -28,7 +28,9 @@ async function actionRequest(id: string, init?: RequestInit): Promise<TirraActio
     ...init,
   });
   const body = await response.json() as TirraActionResponse;
-  if (!response.ok && response.status !== 409) throw new Error(body.error || "No se pudo procesar la acción");
+  if (!response.ok && !(response.status === 409 && body.duplicates?.length)) {
+    throw new Error(body.error || "No se pudo procesar la acción");
+  }
   return body;
 }
 
@@ -43,6 +45,13 @@ export function useTirraChat() {
   }), []);
   const { messages, sendMessage, status, error, stop, setMessages } = useChat<StarlimSupervisorMessage>({ transport });
   const busy = status === "submitted" || status === "streaming";
+  const hasPendingAction = messages.some((message) => message.parts.some((part) => {
+    if (!isToolUIPart(part) || part.state !== "output-available") return false;
+    const output = part.output;
+    if (!output || typeof output !== "object" || !("proposal" in output)) return false;
+    const proposal = (output as { proposal?: unknown }).proposal;
+    return Boolean(proposal && typeof proposal === "object" && "status" in proposal && proposal.status === "pending");
+  }));
 
   useEffect(() => {
     const controller = new AbortController();
@@ -94,11 +103,11 @@ export function useTirraChat() {
     }
   }
 
-  async function recoverAction(id: string) {
+  const recoverAction = useCallback(async (id: string) => {
     return actionRequest(id);
-  }
+  }, []);
 
-  async function confirmAction(id: string, confirmDuplicate = false) {
+  const confirmAction = useCallback(async (id: string, confirmDuplicate = false) => {
     try {
       return await actionRequest(id, {
         method: "POST",
@@ -107,14 +116,20 @@ export function useTirraChat() {
       });
     } catch (error) {
       const recovered = await recoverAction(id).catch(() => null);
-      if (recovered?.proposal?.status === "confirmed") return recovered;
+      if (recovered?.proposal) return recovered;
       throw error;
     }
-  }
+  }, [recoverAction]);
 
-  async function cancelAction(id: string) {
-    return actionRequest(id, { method: "DELETE" });
-  }
+  const cancelAction = useCallback(async (id: string) => {
+    try {
+      return await actionRequest(id, { method: "DELETE" });
+    } catch (error) {
+      const recovered = await recoverAction(id).catch(() => null);
+      if (recovered?.proposal) return recovered;
+      throw error;
+    }
+  }, [recoverAction]);
 
   return {
     messages,
@@ -128,6 +143,7 @@ export function useTirraChat() {
     loadingHistory,
     clearingHistory,
     memoryError,
+    hasPendingAction,
     submitText,
     startNewConversation,
     confirmAction,

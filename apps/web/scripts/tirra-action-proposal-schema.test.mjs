@@ -29,5 +29,6 @@ test("proposal store owns row locking and returns an existing confirmed result",
   assert.match(source, /status === "confirmed"/);
   assert.match(source, /return[\s\S]*proposal\.result/);
   assert.match(source, /purge_after < NOW\(\)/i);
+  assert.doesNotMatch(source, /purge_after < NOW\(\) AND status <> 'pending'/i);
 });
 

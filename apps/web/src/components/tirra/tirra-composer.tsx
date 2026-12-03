@@ -10,11 +10,13 @@ export function TirraComposer({
   variant,
   expandedChat = false,
   onToggleExpanded,
+  onActivityChange,
 }: {
   controller: TirraChatController;
   variant: "page" | "floating";
   expandedChat?: boolean;
   onToggleExpanded?: () => void;
+  onActivityChange?: (active: boolean) => void;
 }) {
   const [input, setInput] = useState("");
   const [transcribing, setTranscribing] = useState(false);
@@ -70,6 +72,12 @@ export function TirraComposer({
       : reviewReady
         ? "Transcripción lista. Revisala antes de enviar."
         : recorder.error || transcriptionError;
+  const hasActiveVoiceDraft = recording || recorder.state === "requesting" || transcribing || reviewReady;
+
+  useEffect(() => {
+    onActivityChange?.(hasActiveVoiceDraft);
+    return () => onActivityChange?.(false);
+  }, [hasActiveVoiceDraft, onActivityChange]);
 
   return (
     <form className="grid min-w-0 gap-3 border-t border-[#d9e2ef] bg-[#f8fafc] p-3 sm:p-4" onSubmit={onSubmit}>

@@ -22,6 +22,8 @@ test("floating assistant is a portaled responsive accessible dialog", async () =
   assert.match(source, /motion-reduce:transition-none/);
   assert.match(source, /min-h-11|min-w-11/);
   assert.match(source, /variant="floating"/);
+  assert.match(source, /Descartar y cerrar/);
+  assert.match(source, /hasPendingAction/);
 });
 
 test("composer keeps text available and reviews editable transcripts before sending", async () => {

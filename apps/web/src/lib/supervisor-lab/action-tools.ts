@@ -4,6 +4,7 @@ import { tool } from "ai";
 import { z } from "zod";
 import type { AuthSession } from "@/lib/auth";
 import { createActionProposal } from "@/lib/supervisor-lab/action-proposals";
+import { LEAD_BUSINESS_SEGMENTS } from "@/lib/leads-domain";
 
 const recurrenceSchema = z.object({
   type: z.enum(["none", "daily", "weekly", "monthly"]),
@@ -18,7 +19,7 @@ export function createSupervisorActionTools(session: AuthSession) {
       description: "Prepara un recordatorio para confirmación humana. No lo crea todavía. Usar solo si título y fecha/hora son inequívocos; si faltan, preguntar antes.",
       inputSchema: z.object({
         requestText: z.string().trim().min(1).max(4000),
-        title: z.string().trim().min(1).max(500),
+        title: z.string().trim().min(1).max(180),
         description: z.string().trim().max(2000).optional().default(""),
         deadline: z.string().datetime({ offset: true }),
         assignedTo: z.string().trim().max(160).optional().default(""),
@@ -44,7 +45,10 @@ export function createSupervisorActionTools(session: AuthSession) {
         source: z.string().trim().max(120).optional().default("LA TIRRA"),
         nextFollowup: z.union([z.literal(""), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]).optional().default(""),
         notes: z.string().trim().max(2000).optional().default(""),
-        businessSegment: z.string().trim().max(120).optional().default(""),
+        businessSegment: z.string().trim().max(120).refine(
+          (value) => !value || (LEAD_BUSINESS_SEGMENTS as readonly string[]).includes(value),
+          "El rubro seleccionado no es válido",
+        ).optional().default(""),
       }).strict(),
       execute: async ({ requestText, ...payload }) => ({
         proposal: await createActionProposal(session, {

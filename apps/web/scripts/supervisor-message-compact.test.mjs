@@ -13,7 +13,7 @@ const compiled = ts.transpileModule(source, {
 }).outputText;
 const loadedModule = { exports: {} };
 new Function("module", "exports", compiled)(loadedModule, loadedModule.exports);
-const { compactSupervisorMessages } = loadedModule.exports;
+const { compactSupervisorMessages, compactSupervisorMemoryMessages } = loadedModule.exports;
 
 test("el contexto elimina metadatos del proveedor y conserva solo el texto útil", () => {
   const oversizedSignature = "x".repeat(75_000);
@@ -53,4 +53,22 @@ test("el contexto conserva los últimos doce mensajes y limita cada texto", () =
   assert.equal(compacted[0].id, "message-2");
   assert.equal(compacted.at(-1)?.id, "message-13");
   assert.equal(compacted[0].parts[0].text.length, 2_500);
+});
+
+test("la memoria conserva propuestas seguras aunque el contexto del modelo siga siendo solo texto", () => {
+  const compacted = compactSupervisorMemoryMessages([{
+    id: "assistant-action",
+    role: "assistant",
+    parts: [{
+      type: "tool-proposeReminder",
+      toolCallId: "call-action",
+      state: "output-available",
+      input: { requestText: "secreto no necesario" },
+      output: { proposal: { id: "p-1", actionType: "calendar_reminder", status: "pending", payload: { title: "Llamar", deadline: "2026-12-04T13:00:00.000Z" }, result: null, expiresAt: "2026-12-04T13:15:00.000Z" } },
+    }],
+  }]);
+  assert.equal(compacted.length, 1);
+  assert.equal(compacted[0].parts[0].state, "output-available");
+  assert.equal(compacted[0].parts[0].output.proposal.id, "p-1");
+  assert.deepEqual(compacted[0].parts[0].input, {});
 });

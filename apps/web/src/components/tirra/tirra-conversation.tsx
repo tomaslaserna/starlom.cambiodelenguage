@@ -30,7 +30,7 @@ function proposalFromOutput(output: unknown): TirraClientProposal | null {
   return proposal as TirraClientProposal;
 }
 
-export function TirraConversation({ controller, variant }: { controller: TirraChatController; variant: "page" | "floating" }) {
+export function TirraConversation({ controller, variant, onActivityChange }: { controller: TirraChatController; variant: "page" | "floating"; onActivityChange?: (active: boolean) => void }) {
   const conversationRef = useRef<HTMLDivElement>(null);
   const followConversation = useRef(true);
   const [expandedChat, setExpandedChat] = useState(false);
@@ -84,7 +84,7 @@ export function TirraConversation({ controller, variant }: { controller: TirraCh
         {completedWithoutText ? <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#fde68a] bg-[#fffbeb] px-4 py-3 text-sm font-semibold text-[#92400e]"><span>La consulta terminó, pero no se redactó la respuesta.</span><Button disabled={!lastUserText} onClick={() => { followConversation.current = true; controller.submitText(lastUserText); }} size="sm" type="button" variant="secondary">Reintentar respuesta</Button></div> : null}
         {controller.memoryError ? <div className="rounded-lg border border-[#fde68a] bg-[#fffbeb] px-4 py-3 text-sm font-semibold text-[#92400e]">{controller.memoryError}. Podés seguir usando LA TIRRA.</div> : null}
       </div>
-      <TirraComposer controller={controller} expandedChat={expandedChat} onToggleExpanded={() => setExpandedChat((value) => !value)} variant={variant} />
+      <TirraComposer controller={controller} expandedChat={expandedChat} onActivityChange={onActivityChange} onToggleExpanded={() => setExpandedChat((value) => !value)} variant={variant} />
     </Card>
   );
 }

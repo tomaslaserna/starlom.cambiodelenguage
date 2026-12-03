@@ -65,7 +65,7 @@ export async function createActionProposal(
   return withCompanyContext(session.companyId, async (client) => {
     await client.query(
       `DELETE FROM tirra_action_proposals
-        WHERE empresa_id = $1 AND purge_after < NOW() AND status <> 'pending'`,
+        WHERE empresa_id = $1 AND purge_after < NOW()`,
       [session.companyId],
     );
     const row = (await client.query<ProposalRow>(

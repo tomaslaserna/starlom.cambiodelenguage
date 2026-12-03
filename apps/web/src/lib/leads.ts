@@ -4,6 +4,7 @@ import { sellerCandidates } from "@/lib/crm";
 import { queryWithCompanyContext, withCompanyContext } from "@/lib/db";
 import {
   ACTIVE_LEAD_STAGES,
+  assertValidLeadBusinessSegment,
   leadToCustomerInput,
   leadStageAfterContact,
   normalizeLeadStage,
@@ -177,6 +178,7 @@ function leadInsertParams(session: AuthSession, input: LeadInput, automaticFollo
 }
 
 export async function createLeadWithClient(session: AuthSession, input: LeadInput, client: PoolClient): Promise<{ id: string }> {
+  assertValidLeadBusinessSegment(input.businessSegment);
   const automaticFollowup = new Date(`${localDateIso()}T12:00:00-03:00`);
   automaticFollowup.setDate(automaticFollowup.getDate() + 3);
   const result = await client.query<{ id: string }>(LEAD_INSERT_SQL, leadInsertParams(session, input, automaticFollowup));

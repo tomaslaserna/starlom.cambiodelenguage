@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui";
 import type { TirraActionResponse, TirraChatController, TirraClientProposal } from "@/components/tirra/tirra-chat-controller";
@@ -14,11 +14,20 @@ function details(proposal: TirraClientProposal) {
 }
 
 export function TirraActionCard({ proposal: initial, controller }: { proposal: TirraClientProposal; controller: TirraChatController }) {
+  const { recoverAction } = controller;
   const [proposal, setProposal] = useState(initial);
   const [duplicates, setDuplicates] = useState<TirraActionResponse["duplicates"]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [title, subtitle] = details(proposal);
+
+  useEffect(() => {
+    let active = true;
+    void recoverAction(initial.id).then((response) => {
+      if (active && response.proposal) setProposal(response.proposal);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [recoverAction, initial.id]);
 
   async function onConfirm(forceDuplicate = false) {
     setBusy(true);

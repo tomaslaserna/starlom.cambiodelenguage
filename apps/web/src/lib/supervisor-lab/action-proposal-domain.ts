@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LEAD_BUSINESS_SEGMENTS } from "@/lib/leads-domain";
 
 export const TIRRA_ACTION_TYPES = ["calendar_reminder", "prospect_create"] as const;
 export type TirraActionType = (typeof TIRRA_ACTION_TYPES)[number];
@@ -11,7 +12,7 @@ const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "La fecha no es válida"
 const optionalText = (max: number) => z.string().trim().max(max, `El texto no puede superar ${max} caracteres`).default("");
 
 const reminderSchema = z.object({
-  title: z.string().trim().min(1, "El título es obligatorio").max(500, "El título no puede superar 500 caracteres"),
+  title: z.string().trim().min(1, "El título es obligatorio").max(180, "El título no puede superar 180 caracteres"),
   description: optionalText(2000),
   deadline: isoInstant,
   assignedTo: optionalText(160),
@@ -31,7 +32,10 @@ const prospectSchema = z.object({
   source: optionalText(120).transform((value) => value || "LA TIRRA"),
   nextFollowup: z.union([z.literal(""), isoDate]).nullable().optional().transform((value) => value || null),
   notes: optionalText(2000),
-  businessSegment: optionalText(120),
+  businessSegment: optionalText(120).refine(
+    (value) => !value || (LEAD_BUSINESS_SEGMENTS as readonly string[]).includes(value),
+    "El rubro seleccionado no es válido",
+  ),
 }).strict();
 
 const confirmationSchema = z.object({

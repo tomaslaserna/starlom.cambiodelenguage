@@ -6,7 +6,8 @@ export const LEAD_STAGES = ["nuevo", "contactado", "interesado", "convertido", "
 export type LeadStage = (typeof LEAD_STAGES)[number];
 
 export const ACTIVE_LEAD_STAGES = ["nuevo", "contactado", "interesado"] as const;
-const VALID_LEAD_BUSINESS_SEGMENTS = new Set(["Restaurante", "Carnicería", "Cafetería", "Bar", "Salón de eventos", "Cancha o club deportivo", "Consorcio", "Fábrica o industria", "Salud o rehabilitación", "Hotelería", "Comercio", "Empresa de limpieza", "Institución", "Otro"]);
+export const LEAD_BUSINESS_SEGMENTS = ["Restaurante", "Carnicería", "Cafetería", "Bar", "Salón de eventos", "Cancha o club deportivo", "Consorcio", "Fábrica o industria", "Salud o rehabilitación", "Hotelería", "Comercio", "Empresa de limpieza", "Institución", "Otro"] as const;
+const VALID_LEAD_BUSINESS_SEGMENTS = new Set<string>(LEAD_BUSINESS_SEGMENTS);
 export type ActiveLeadStage = (typeof ACTIVE_LEAD_STAGES)[number];
 
 export const LEAD_CONTACT_OUTCOMES = ["sin_respuesta", "contactado", "interesado", "pedido_probable", "no_interesado"] as const;
@@ -44,6 +45,10 @@ export type LeadInput = {
   businessSegment: string;
 };
 
+export function assertValidLeadBusinessSegment(value: string) {
+  if (value && !VALID_LEAD_BUSINESS_SEGMENTS.has(value)) throw new ApiError(400, "El rubro seleccionado no es válido");
+}
+
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function leadInputFromBody(body: RequestBody): LeadInput {
@@ -58,7 +63,7 @@ export function leadInputFromBody(body: RequestBody): LeadInput {
   }
 
   const businessSegment = textField(body, "businessSegment") || textField(body, "business_segment") || textField(body, "rubro");
-  if (businessSegment && !VALID_LEAD_BUSINESS_SEGMENTS.has(businessSegment)) throw new ApiError(400, "El rubro seleccionado no es válido");
+  assertValidLeadBusinessSegment(businessSegment);
   return {
     name,
     phone: textField(body, "phone") || textField(body, "telefono"),

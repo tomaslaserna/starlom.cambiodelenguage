@@ -23,7 +23,7 @@ test("proposal cards only write from explicit confirm and cancel handlers", asyn
   assert.match(card, /Crear de todas formas/);
   assert.match(card, /onConfirm/);
   assert.match(card, /onCancel/);
-  assert.doesNotMatch(card, /useEffect/);
+  assert.match(card, /recoverAction/);
 });
 
 test("action controller confirms, cancels, and recovers uncertain requests", async () => {
@@ -32,5 +32,7 @@ test("action controller confirms, cancels, and recovers uncertain requests", asy
   assert.match(controller, /cancelAction/);
   assert.match(controller, /recoverAction/);
   assert.match(controller, /\/api\/supervisor-lab\/actions\//);
+  assert.match(controller, /response\.status === 409 && body\.duplicates\?\.length/);
+  assert.match(controller, /recovered\?\.proposal/);
 });
 
