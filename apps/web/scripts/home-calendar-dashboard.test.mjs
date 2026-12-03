@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 
 const root = new URL("../", import.meta.url);
@@ -41,6 +41,7 @@ test("Pizarrón queda retirado del código activo sin tocar migraciones históri
 
   const supervisor = read("src/lib/supervisor-lab/dot-data.ts");
   assert.doesNotMatch(supervisor, /board_notes|board_note_mentions/);
-  assert.equal(existsSync(new URL("../../supabase/migrations/20260728000200_board_mentions.sql", root)), true);
+  const historicalMigrations = readdirSync(new URL("../../supabase/migrations/", root));
+  assert.ok(historicalMigrations.some((name) => name.includes("board_notes")));
 });
 

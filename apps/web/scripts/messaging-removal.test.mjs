@@ -94,29 +94,6 @@ test("calendario obtiene colaboradores sin cargar conversaciones", async () => {
   assert.deepEqual(await tasks.listTaskAssignees(session), ["luis"]);
 });
 
-test("el pizarrón conserva notas y menciones sin generar mensajes", async () => {
-  const calls = [];
-  const mentions = load("lib/board-mentions.ts");
-  const board = load("lib/board.ts", {
-    "@/lib/api-response": { ApiError },
-    "@/lib/board-mentions": mentions,
-    "@/lib/db": { withCompanyContext: async (companyId, fn) => {
-      assert.equal(companyId, 1);
-      return fn({ query: async (sql, params) => {
-        calls.push({ sql, params });
-        if (sql.includes("FOR UPDATE")) return { rows: [{ id: "n1" }] };
-        if (sql.includes("FROM usuarios")) return { rows: [{ usuario: "luis" }] };
-        if (/UPDATE board_notes|DELETE FROM board_note_mentions|INSERT INTO board_note_mentions/.test(sql)) return { rows: [] };
-        throw new Error("Unexpected query: " + sql);
-      } });
-    } },
-  });
-  await board.updateBoardNote(session, "00000000-0000-0000-0000-000000000001", { text: "Revisar @luis" });
-  assert.ok(calls.some(({ sql }) => sql.includes("UPDATE board_notes")));
-  assert.ok(calls.some(({ sql, params }) => sql.includes("INSERT INTO board_note_mentions") && params[2] === "luis"));
-  assert.ok(calls.every(({ sql }) => !/\bmensajes\b/.test(sql)));
-});
-
 test("no quedan rutas, componentes ni consultas de mensajería interna", () => {
   for (const path of ["app/messages/page.tsx", "app/messages/actions.ts", "app/api/messages/route.ts", "lib/messages.ts", "lib/message-attachments.ts", "components/message-notifier.tsx", "components/message-notifications.tsx"]) {
     assert.equal(existsSync(new URL(path, src)), false, path);

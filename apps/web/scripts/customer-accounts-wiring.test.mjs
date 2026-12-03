@@ -687,9 +687,10 @@ test("el PDF contable agrupa toda la deuda por cliente, remito y factura", () =>
   assert.match(documents, /Activos informados/);
 });
 const homePage = readFileSync(new URL("../src/app/page.tsx", import.meta.url), "utf8");
-test("el acceso rapido Cobranzas del Escritorio abre Cuentas corrientes", () => {
-  assert.match(homePage, /href: "\/payments\/accounts", label: "Cobranzas"/);
-  assert.doesNotMatch(homePage, /href: "\/collections", label: "Cobranzas"/);
+test("Inicio no duplica el acceso a Cobranzas que ya vive en la navegación", () => {
+  const navigation = readFileSync(new URL("../src/lib/navigation.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(homePage, /href: "\/payments\/accounts", label: "Cobranzas"/);
+  assert.match(navigation, /href: "\/payments\/accounts"/);
 });
 
 test("estado de cuenta usa getCustomerStatement, filtro de fecha y saldo anterior", () => {

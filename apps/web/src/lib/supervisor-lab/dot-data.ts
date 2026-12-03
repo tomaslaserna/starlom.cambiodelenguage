@@ -69,8 +69,6 @@ const datasets: Record<
 > = {
   bank_folders: adminDataset("/bank", "id name scope created_at", "((t.scope='shared' AND t.owner_username IS NULL) OR (t.scope='personal' AND t.owner_username=$2))"),
   bank_files: adminDataset("/bank", "id folder_id name scope mime size_bytes created_at", "((t.scope='shared' AND t.owner_username IS NULL) OR (t.scope='personal' AND t.owner_username=$2))"),
-  board_notes: adminDataset("/", "id text color created_at updated_at", "t.owner_username=$2"),
-  board_note_mentions: adminDataset("/", "id note_id mentioned_username", "EXISTS (SELECT 1 FROM public.board_notes n WHERE n.empresa_id=t.empresa_id AND n.id=t.note_id AND n.owner_username=$2)"),
   recordatorios: adminDataset("/", "id titulo descripcion prioridad fecha_creacion fecha_limite fecha_envio completado", "(t.usuario='' OR t.usuario=$2)"),
   tareas_asignadas: adminDataset("/", "id titulo descripcion prioridad fecha_creacion fecha_limite fecha_envio asignado_por asignado_a completado fecha_completado", "(t.asignado_por=$2 OR t.asignado_a=$2)"),
   admin_bank_reconciliation_matches: adminDataset("/administration", "id statement_line_id payment_id matched_amount status created_by created_at"),

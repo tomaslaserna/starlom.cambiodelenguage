@@ -865,7 +865,8 @@ test("Mensajería interna queda retirada de la experiencia visible", () => {
   assert.doesNotMatch(presence, /href=\{`\/messages/);
   assert.match(home, /InicioTabs/);
   assert.match(home, /label: "Delegadas"/);
-  assert.match(home, /label="Notas en pizarrón"/);
+  assert.match(home, /label="Para hoy"/);
+  assert.doesNotMatch(home, /Pizarr[oó]n|boardNotes/);
   assert.match(home, /Delegada a \$\{task\.assignedTo\}/);
 });
 
