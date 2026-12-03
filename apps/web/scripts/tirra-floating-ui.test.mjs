@@ -17,6 +17,7 @@ test("floating assistant is a portaled responsive accessible dialog", async () =
   assert.match(source, /aria-modal="true"/);
   assert.match(source, /event\.key === "Escape"/);
   assert.match(source, /focus\(\)/);
+  assert.match(source, /event\.key !== "Tab"/);
   assert.match(source, /safe-area-inset-bottom/);
   assert.match(source, /motion-reduce:transition-none/);
   assert.match(source, /min-h-11|min-w-11/);

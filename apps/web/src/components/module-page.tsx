@@ -20,6 +20,7 @@ import {
 } from "@/lib/navigation";
 import { emptyOperationalNotificationSnapshot, getOperationalNotifications } from "@/lib/operational-notifications";
 import { buildMobileNavigation } from "@/lib/mobile-navigation";
+import { supervisorAiEnabled } from "@/lib/supervisor-lab/availability";
 
 type ModulePageProps = {
   title: string;
@@ -198,7 +199,7 @@ export async function ModulePage({
         <section className="erp-shell-content mx-auto min-w-0 max-w-[1480px] px-4 pb-24 pt-5 sm:px-6 lg:px-7 lg:pb-28 lg:pt-6">
           {children}
         </section>
-        {active !== "supervisor-lab" ? <TirraFloatingAssistant /> : null}
+        {active !== "supervisor-lab" && supervisorAiEnabled() ? <TirraFloatingAssistant /> : null}
         <SellerMobileNavigation navigation={mobileNavigation} />
       </main>
     </div>

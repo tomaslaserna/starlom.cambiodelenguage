@@ -11,6 +11,7 @@ export function TirraFloatingAssistant() {
   const [open, setOpen] = useState(false);
   const openerRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
   const controller = useTirraChat();
 
   useEffect(() => {
@@ -24,7 +25,22 @@ export function TirraFloatingAssistant() {
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") {
+        setOpen(false);
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = panelRef.current?.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], textarea:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])');
+      if (!focusable?.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => {
@@ -54,6 +70,7 @@ export function TirraFloatingAssistant() {
             aria-modal="true"
             className="absolute inset-x-0 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] top-16 grid overflow-hidden rounded-t-2xl border border-[#d9e2ef] bg-white shadow-[0_24px_80px_rgba(15,23,42,0.3)] transition motion-reduce:transition-none sm:inset-x-auto sm:bottom-20 sm:right-6 sm:top-auto sm:h-[min(720px,78dvh)] sm:w-[min(440px,calc(100vw-3rem))] sm:rounded-2xl lg:bottom-6"
             role="dialog"
+            ref={panelRef}
           >
             <header className="flex min-h-14 items-center justify-between border-b border-[#d9e2ef] bg-[#075ac7] px-4 text-white">
               <div><strong className="block text-sm">LA TIRRA</strong><span className="text-xs text-white/80">Consultá o encomendá una tarea</span></div>
