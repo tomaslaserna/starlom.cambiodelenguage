@@ -15,6 +15,8 @@ function revalidateOrderFlow() {
     "/sales",
     "/collections",
     "/stock",
+    "/purchases",
+    "/purchases/replenishment",
     "/products",
     "/treasury/current-accounts",
     "/metrics",

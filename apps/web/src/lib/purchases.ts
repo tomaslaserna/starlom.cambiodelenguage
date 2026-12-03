@@ -1,3 +1,4 @@
+import { stockBalanceJoinsSql } from "@/lib/stock-balance-sql";
 import { ApiError } from "@/lib/api-response";
 import { clearReadQueryCache, queryWithCompanyContext, withCompanyContext } from "@/lib/db";
 import { numberField, textField, type RequestBody } from "@/lib/request-body";
@@ -184,7 +185,7 @@ export async function listPurchaseFormSuppliers(companyId: number) {
 }
 
 export async function listPurchaseFormProducts(companyId: number, supplierId?: string) {
-  const supplierFilter = supplierId ? "AND supplier_id = $2::uuid" : "";
+  const supplierFilter = supplierId ? "AND p.supplier_id = $2::uuid" : "";
   const params = supplierId ? [companyId, supplierId] : [companyId];
   const result = await queryWithCompanyContext<{
     id: string;
@@ -193,13 +194,18 @@ export async function listPurchaseFormProducts(companyId: number, supplierId?: s
     supplier_id: string | null;
     cost: string | null;
     image_path: string | null;
+    stock: string; reserved_stock: string; available_stock: string; pending_purchase: string;
   }>(
     companyId,
     `
-      SELECT id, sku, name, supplier_id::text, cost::text, image_path
-      FROM products
-      WHERE empresa_id = $1 AND active = true ${supplierFilter}
-      ORDER BY name ASC, id ASC
+      SELECT p.id, p.sku, p.name, p.supplier_id::text, p.cost::text, p.image_path,
+        stock_balance.physical::text AS stock, stock_balance.reserved::text AS reserved_stock,
+        GREATEST(0, stock_balance.physical - stock_balance.reserved)::text AS available_stock,
+        stock_balance.incoming::text AS pending_purchase
+      FROM products p
+      ${stockBalanceJoinsSql()}
+      WHERE p.empresa_id = $1 AND p.active = true ${supplierFilter}
+      ORDER BY p.name ASC, p.id ASC
     `,
     params,
   );
@@ -210,6 +216,8 @@ export async function listPurchaseFormProducts(companyId: number, supplierId?: s
     name: row.name,
     supplierId: row.supplier_id,
     cost: Number(row.cost ?? 0),
+    stock: Number(row.stock), reservedStock: Number(row.reserved_stock),
+    availableStock: Number(row.available_stock), pendingPurchase: Number(row.pending_purchase),
     imageUrl: row.image_path ? storageDownloadUrl(row.image_path) : "",
   }));
 }

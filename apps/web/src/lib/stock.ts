@@ -1,3 +1,4 @@
+import { stockMovementDeltaSql } from "@/lib/stock-balance-sql";
 import { ApiError } from "@/lib/api-response";
 import { saleReservesStockSql } from "@/lib/order-status";
 import type { PoolClient } from "pg";
@@ -96,11 +97,7 @@ export async function assertSaleStockAvailableForConfirmation(
       SELECT p.id::text AS product_id,
              p.name AS product_name,
              COALESCE(SUM(
-               CASE
-                 WHEN sm.movement_type IN ('entrada_compra', 'ajuste_positivo') THEN sm.quantity
-                 WHEN sm.movement_type IN ('salida_venta', 'ajuste_negativo') THEN -sm.quantity
-                 ELSE 0
-               END
+               ${stockMovementDeltaSql("sm")}
              ), 0)::text AS current_stock,
              COALESCE((
                SELECT SUM(si.quantity)

@@ -11,7 +11,7 @@ function loadLib(name, dependencies = {}) {
   });
   const target = { exports: {} };
   Function("require", "module", "exports", outputText)(
-    (id) => dependencies[id] ?? {}, target, target.exports,
+    (id) => dependencies[id] ?? (id === "@/lib/stock-balance-sql" ? loadLib("stock-balance-sql", {"@/lib/order-status": loadLib("order-status")}) : {}), target, target.exports,
   );
   return target.exports;
 }
@@ -23,9 +23,9 @@ test("alert counts match purchase details across rounded forecasts, coverage, tr
       CREATE TABLE products (id int, empresa_id int, name text, active boolean, minimum_stock numeric DEFAULT 0,
         supplier_id int, sku text, cost numeric, presentation_units int, replenishment_days int);
       CREATE TABLE suppliers (id int, empresa_id int, display_name text);
-      CREATE TABLE sales (id int, empresa_id int, sale_date date, order_status text, status text, source_sheet text);
-      CREATE TABLE sale_items (product_id int, empresa_id int, sale_id int, quantity numeric);
-      CREATE TABLE stock_movements (product_id int, empresa_id int, movement_type text, quantity numeric);
+      CREATE TABLE sales (id uuid, empresa_id int, sale_date date, order_status text, status text, stock_discounted boolean DEFAULT false, source_sheet text);
+      CREATE TABLE sale_items (product_id int, empresa_id int, sale_id uuid, quantity numeric);
+      CREATE TABLE stock_movements (product_id int, empresa_id int, movement_type text, quantity numeric, purchase_id int);
       CREATE TABLE purchases (id int, empresa_id int, status text, purchase_type text);
       CREATE TABLE purchase_items (purchase_id int, product_id int, empresa_id int, quantity numeric);
 
@@ -33,10 +33,10 @@ test("alert counts match purchase details across rounded forecasts, coverage, tr
         (1,1,'critical',true,0), (2,1,'high',true,0), (3,1,'medium',true,0), (4,1,'in transit',true,0),
         (5,1,'no demand',true,12), (6,1,'rounds to zero',true,0), (7,1,'inactive',false,0),
         (8,2,'other company',true,0);
-      INSERT INTO sales VALUES (1,1,CURRENT_DATE,'entregado',NULL,NULL), (2,2,CURRENT_DATE,'entregado',NULL,NULL);
+      INSERT INTO sales (id,empresa_id,sale_date,order_status,status,source_sheet) VALUES ('00000000-0000-0000-0000-000000000001',1,CURRENT_DATE,'entregado',NULL,NULL), ('00000000-0000-0000-0000-000000000002',2,CURRENT_DATE,'entregado',NULL,NULL);
       INSERT INTO sale_items VALUES
-        (1,1,1,50), (2,1,1,50), (3,1,1,50), (4,1,1,50), (6,1,1,0.001), (7,1,1,50), (8,2,2,50);
-      INSERT INTO stock_movements VALUES (1,1,'salida_venta',1), (2,1,'entrada_compra',7.04), (3,1,'entrada_compra',7.06);
+        (1,1,'00000000-0000-0000-0000-000000000001',50), (2,1,'00000000-0000-0000-0000-000000000001',50), (3,1,'00000000-0000-0000-0000-000000000001',50), (4,1,'00000000-0000-0000-0000-000000000001',50), (6,1,'00000000-0000-0000-0000-000000000001',0.001), (7,1,'00000000-0000-0000-0000-000000000001',50), (8,2,'00000000-0000-0000-0000-000000000002',50);
+      INSERT INTO stock_movements (product_id,empresa_id,movement_type,quantity) VALUES (1,1,'salida_venta',1), (2,1,'entrada_compra',7.04), (3,1,'entrada_compra',7.06);
       INSERT INTO purchases VALUES (1,1,'pendiente','orden'), (2,1,'pendiente','solicitud-compra');
       INSERT INTO purchase_items VALUES (1,4,1,40), (2,1,1,40);
     `);

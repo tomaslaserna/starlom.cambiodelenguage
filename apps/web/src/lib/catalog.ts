@@ -1,3 +1,4 @@
+import { stockMovementDeltaSql } from "@/lib/stock-balance-sql";
 import { queryWithCompanyContext } from "@/lib/db";
 import { parsePagination } from "@/lib/pagination";
 import { productMarginCodeExpression } from "@/lib/product-pricing-sql";
@@ -125,10 +126,7 @@ const DEFAULT_COMPANY_ID = 1;
 const STOCK_MOVEMENTS_LATERAL = `
       LEFT JOIN LATERAL (
         SELECT SUM(
-          CASE
-            WHEN sm.movement_type IN ('entrada_compra', 'ajuste_positivo') THEN sm.quantity
-            ELSE -sm.quantity
-          END
+          ${stockMovementDeltaSql("sm")}
         ) AS stock_real
         FROM stock_movements sm
         WHERE sm.empresa_id = p.empresa_id
@@ -402,7 +400,7 @@ export async function listStorefrontProducts(companyId = DEFAULT_COMPANY_ID) {
        LEFT JOIN margenes_listas l2_margin ON l2_margin.empresa_id=p.empresa_id AND l2_margin.lista_id=l2.id AND l2_margin.codigo=${productMarginCodeExpression("p")}
        LEFT JOIN margenes_listas l3_margin ON l3_margin.empresa_id=p.empresa_id AND l3_margin.lista_id=l3.id AND l3_margin.codigo=${productMarginCodeExpression("p")}
        LEFT JOIN LATERAL (
-         SELECT SUM(CASE WHEN sm.movement_type IN ('entrada_compra', 'ajuste_positivo') THEN sm.quantity ELSE -sm.quantity END) AS available
+         SELECT SUM(${stockMovementDeltaSql("sm")}) AS available
            FROM stock_movements sm
           WHERE sm.empresa_id = p.empresa_id AND sm.product_id = p.id
        ) stock ON TRUE

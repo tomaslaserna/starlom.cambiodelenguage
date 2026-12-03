@@ -1,3 +1,4 @@
+import { physicalStockSql, reservedStockSql } from "@/lib/stock-balance-sql";
 import { ApiError } from "@/lib/api-response";
 import { hasCompleteFiscalData } from "@/lib/client-fiscal";
 import { reactivateClientIfInactive } from "@/lib/client-reactivation";
@@ -21,7 +22,6 @@ import {
   normalizeOrderStatusValue,
   normalizedOrderStatusSql,
   orderStatusTransitionError,
-  saleReservesStockSql,
 } from "@/lib/order-status";
 import {
   invoiceSaleOrderDocument,
@@ -887,26 +887,8 @@ async function replaceOrderDetailLines(
 
 const availableOrderStock = "GREATEST(COALESCE(stock.stock_real, 0) - COALESCE(reserved.reserved, 0), 0)";
 function orderStockJoins() {
-  return `
-      LEFT JOIN LATERAL (
-        SELECT COALESCE(SUM(
-          CASE
-            WHEN sm.movement_type IN ('entrada_compra', 'ajuste_positivo') THEN sm.quantity
-            ELSE -sm.quantity
-          END
-        ), 0) AS stock_real
-        FROM stock_movements sm
-        WHERE sm.empresa_id = p.empresa_id AND sm.product_id = p.id
-      ) stock ON true
-      LEFT JOIN LATERAL (
-        SELECT COALESCE(SUM(si.quantity), 0) AS reserved
-        FROM sale_items si
-        JOIN sales s ON s.id = si.sale_id AND s.empresa_id = si.empresa_id
-        WHERE si.empresa_id = p.empresa_id
-          AND si.product_id = p.id
-          AND ${saleReservesStockSql("s")}
-          AND ($2::uuid IS NULL OR s.id <> $2::uuid)
-      ) reserved ON true`;
+  return `LEFT JOIN LATERAL (SELECT ${physicalStockSql()} AS stock_real) stock ON true
+    LEFT JOIN LATERAL (SELECT ${reservedStockSql("p", "$2")} AS reserved) reserved ON true`;
 }
 
 export type OfferProductOption = Pick<OrderFormProduct, "id" | "code" | "name" | "available">;

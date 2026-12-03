@@ -1,3 +1,4 @@
+import { stockMovementDeltaSql } from "@/lib/stock-balance-sql";
 import { ApiError } from "@/lib/api-response";
 import { documentFilename } from "@/lib/pdf/document-filename";
 import QRCode from "qrcode";
@@ -740,10 +741,7 @@ export async function buildAccountsReceivablePdf(companyId: number, query = "") 
        FROM (
          SELECT p.id,
                 COALESCE(p.cost, 0) AS unit_cost,
-                COALESCE(SUM(CASE
-                  WHEN sm.movement_type IN ('entrada_compra', 'ajuste_positivo') THEN sm.quantity
-                  ELSE -sm.quantity
-                END), 0) AS current_stock
+                COALESCE(SUM(${stockMovementDeltaSql("sm")}), 0) AS current_stock
            FROM products p
            LEFT JOIN stock_movements sm ON sm.product_id = p.id AND sm.empresa_id = p.empresa_id
           WHERE p.empresa_id = $1 AND p.active = true
@@ -1404,7 +1402,7 @@ export async function buildPriceListPdf(companyId: number, options: PriceListPdf
         ON ml.empresa_id = p.empresa_id AND ml.lista_id = $2 AND ml.codigo = ${marginCode}
       LEFT JOIN LATERAL (
         SELECT SUM(
-          CASE WHEN sm.movement_type IN ('entrada_compra', 'ajuste_positivo') THEN sm.quantity ELSE -sm.quantity END
+          ${stockMovementDeltaSql("sm")}
         ) AS stock_real
         FROM stock_movements sm
         WHERE sm.empresa_id = p.empresa_id AND sm.product_id = p.id
@@ -1534,10 +1532,7 @@ export async function buildOrderRequestPdf(companyId: number, orderId: string) {
       LEFT JOIN products p ON p.id = dv.product_id AND p.empresa_id = dv.empresa_id
       LEFT JOIN LATERAL (
         SELECT SUM(
-          CASE
-            WHEN sm.movement_type IN ('entrada_compra', 'ajuste_positivo') THEN sm.quantity
-            ELSE -sm.quantity
-          END
+          ${stockMovementDeltaSql("sm")}
         ) AS current_stock
         FROM stock_movements sm
         WHERE sm.product_id = dv.product_id AND sm.empresa_id = dv.empresa_id

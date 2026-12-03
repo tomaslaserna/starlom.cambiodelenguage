@@ -1,3 +1,5 @@
+import { stockBalanceJoinsSql } from "@/lib/stock-balance-sql";
+import { stockMovementDeltaSql } from "@/lib/stock-balance-sql";
 import { ApiError } from "@/lib/api-response";
 import type { AuthSession } from "@/lib/auth";
 import { clearReadQueryCache, queryWithCompanyContext, withCompanyContext } from "@/lib/db";
@@ -19,6 +21,9 @@ export type InventoryProduct = {
   name: string;
   cost: number;
   stock: number;
+  reservedStock: number;
+  availableStock: number;
+  pendingPurchase: number;
 };
 
 export type StockMovement = {
@@ -94,10 +99,7 @@ export async function listInventoryProducts(companyId: number, query = "", limit
   const candidateStockJoin = stockFilter
     ? `LEFT JOIN LATERAL (
          SELECT SUM(
-           CASE
-             WHEN sm.movement_type IN ('entrada_compra', 'ajuste_positivo') THEN sm.quantity
-             ELSE -sm.quantity
-           END
+           ${stockMovementDeltaSql("sm")}
          ) AS current_stock
          FROM stock_movements sm
          WHERE sm.product_id = p.id AND sm.empresa_id = p.empresa_id
@@ -145,7 +147,7 @@ export async function listInventoryProducts(companyId: number, query = "", limit
     supplier: string | null;
     name: string;
     cost: string | null;
-    stock: string;
+    stock: string; reserved_stock: string; available_stock: string; pending_purchase: string;
   }>(
     companyId,
     `
@@ -156,19 +158,20 @@ export async function listInventoryProducts(companyId: number, query = "", limit
              s.display_name AS supplier,
              p.name,
              p.cost::text,
-             COALESCE(stock.current_stock, 0)::text AS stock
+             COALESCE(stock.current_stock, 0)::text AS stock,
+             stock_balance.reserved::text AS reserved_stock,
+             GREATEST(0, stock_balance.physical - stock_balance.reserved)::text AS available_stock,
+             stock_balance.incoming::text AS pending_purchase
       FROM products p
       LEFT JOIN suppliers s ON s.id = p.supplier_id AND s.empresa_id = p.empresa_id
       LEFT JOIN LATERAL (
         SELECT SUM(
-          CASE
-            WHEN sm.movement_type IN ('entrada_compra', 'ajuste_positivo') THEN sm.quantity
-            ELSE -sm.quantity
-          END
+          ${stockMovementDeltaSql("sm")}
         ) AS current_stock
         FROM stock_movements sm
         WHERE sm.product_id = p.id AND sm.empresa_id = p.empresa_id
       ) stock ON true
+      ${stockBalanceJoinsSql()}
       WHERE p.empresa_id = $1
         AND p.active = true
         ${productFilter}
@@ -188,6 +191,9 @@ export async function listInventoryProducts(companyId: number, query = "", limit
     name: row.name,
     cost: stockNumber(row.cost),
     stock: stockNumber(row.stock),
+    reservedStock: stockNumber(row.reserved_stock),
+    availableStock: stockNumber(row.available_stock),
+    pendingPurchase: stockNumber(row.pending_purchase),
   }));
   if (!rankedProductIds) return products;
 
@@ -207,7 +213,7 @@ export async function getInventorySummary(companyId: number) {
       FROM products p
       LEFT JOIN (
         SELECT product_id,
-               SUM(CASE WHEN movement_type IN ('entrada_compra', 'ajuste_positivo') THEN quantity ELSE -quantity END) AS current_stock
+               SUM(${stockMovementDeltaSql("stock_movements")}) AS current_stock
         FROM stock_movements
         WHERE empresa_id = $1
         GROUP BY product_id
@@ -304,10 +310,7 @@ async function currentStockForProducts(
     `
       SELECT p.id::text AS product_id,
              COALESCE(SUM(
-               CASE
-                 WHEN sm.movement_type IN ('entrada_compra', 'ajuste_positivo') THEN sm.quantity
-                 ELSE -sm.quantity
-               END
+               ${stockMovementDeltaSql("sm")}
              ), 0)::text AS stock
       FROM products p
       LEFT JOIN stock_movements sm ON sm.product_id = p.id AND sm.empresa_id = p.empresa_id
@@ -492,7 +495,7 @@ export async function previewStockImport(companyId: number, rows: StockImportSou
         `
           SELECT p.id::text AS product_id,
                  COALESCE(SUM(
-                   CASE WHEN sm.movement_type IN ('entrada_compra', 'ajuste_positivo') THEN sm.quantity ELSE -sm.quantity END
+                   ${stockMovementDeltaSql("sm")}
                  ), 0)::text AS stock
           FROM products p
           LEFT JOIN stock_movements sm ON sm.product_id = p.id AND sm.empresa_id = p.empresa_id

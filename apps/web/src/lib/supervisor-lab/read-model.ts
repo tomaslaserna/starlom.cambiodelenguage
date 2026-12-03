@@ -1,3 +1,4 @@
+import { stockMovementDeltaSql } from "@/lib/stock-balance-sql";
 import type { AuthSession } from "@/lib/auth";
 import { isStaffRole, normalizeRole } from "@/lib/auth";
 import { hasAllCustomerAccess, sellerCandidates } from "@/lib/crm";
@@ -76,7 +77,7 @@ export async function searchSupervisorCatalogForCleaning(
        FROM products p
        LEFT JOIN suppliers s ON s.id = p.supplier_id AND s.empresa_id = p.empresa_id
        LEFT JOIN LATERAL (
-         SELECT SUM(CASE WHEN sm.movement_type IN ('entrada_compra', 'ajuste_positivo') THEN sm.quantity ELSE -sm.quantity END) AS available
+         SELECT SUM(${stockMovementDeltaSql("sm")}) AS available
            FROM stock_movements sm
           WHERE sm.empresa_id = p.empresa_id AND sm.product_id = p.id
        ) stock ON TRUE

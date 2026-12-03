@@ -134,7 +134,8 @@ export async function queryWithCompanyContext<T extends QueryResultRow>(
   options: { cache?: boolean } = {},
 ) {
   const readOnly = isCacheableRead(sql);
-  const cacheable = options.cache !== false && readOnly;
+  const stockRead = /\bstock_movements\b/i.test(sql);
+  const cacheable = options.cache !== false && readOnly && !stockRead;
   const key = cacheable ? readCacheKey(companyId, sql, params) : "";
 
   if (cacheable) {

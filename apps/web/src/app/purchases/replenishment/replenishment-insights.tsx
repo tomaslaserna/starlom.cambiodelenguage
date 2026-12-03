@@ -40,7 +40,7 @@ export function ProductTrendsTable({ items }: { items: ReplenishmentItem[] }) {
             <DataTableHead align="right">Últimos 30 días</DataTableHead>
             <DataTableHead align="right">30 días anteriores</DataTableHead>
             <DataTableHead align="right">Variación</DataTableHead>
-            <DataTableHead align="right">Stock + tránsito</DataTableHead>
+            <DataTableHead align="right">Saldo para reposición</DataTableHead>
             <DataTableHead>Tendencia</DataTableHead>
           </DataTableRow>
         </DataTableHeader>

@@ -16,7 +16,7 @@ function loadTypeScriptModule(relativePath, aliases = {}) {
     },
   }).outputText;
   const compiledModule = { exports: {} };
-  const moduleRequire = (specifier) => aliases[specifier] ?? (specifier === "@/lib/customer-access" ? {customerAccessIds: async () => null, assertCustomerAccess: async () => {}, assertQuoteAccess: async () => {}} : require(specifier));
+  const moduleRequire = (specifier) => aliases[specifier] ?? (specifier === "@/lib/stock-balance-sql" ? loadTypeScriptModule("../src/lib/stock-balance-sql.ts", {"@/lib/order-status": loadTypeScriptModule("../src/lib/order-status.ts")}) : undefined) ?? (specifier === "@/lib/customer-access" ? {customerAccessIds: async () => null, assertCustomerAccess: async () => {}, assertQuoteAccess: async () => {}} : require(specifier));
   Function("require", "module", "exports", compiled)(moduleRequire, compiledModule, compiledModule.exports);
   return compiledModule.exports;
 }

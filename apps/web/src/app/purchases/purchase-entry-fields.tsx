@@ -17,6 +17,7 @@ type PurchaseFormProduct = {
   name: string;
   supplierId: string | null;
   cost: number;
+  stock: number; reservedStock: number; availableStock: number; pendingPurchase: number;
   imageUrl: string;
 };
 
@@ -125,7 +126,7 @@ export function PurchaseEntryFields({ categories, defaultDate, initialSupplierId
       filteredProducts.map((product) => ({
         value: product.id,
         label: product.name,
-        description: `${product.code || "Sin código"} · Costo actual ${formatCurrency(product.cost)}`,
+        description: `${product.code || "Sin código"} · Físico ${formatNumber(product.stock)} · Reservado ${formatNumber(product.reservedStock)} · Disponible ${formatNumber(product.availableStock)} · Por ingresar ${formatNumber(product.pendingPurchase)} · Costo ${formatCurrency(product.cost)}`,
         searchText: `${product.code} ${product.name}`,
       })),
     [filteredProducts],

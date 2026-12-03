@@ -163,7 +163,7 @@ export default async function ReplenishmentPage({ searchParams }: ReplenishmentP
         <Card className="overflow-hidden border-[color:var(--accent)]/30">
           <div className="grid gap-3 bg-[linear-gradient(135deg,#f4f8ff_0%,#ffffff_100%)] p-4 lg:grid-cols-[1fr_auto] lg:items-center">
             <div>
-              <div className="font-black text-[color:var(--accent-strong)]">Demanda prevista + stock de seguridad − stock disponible − compras en tránsito</div>
+              <div className="font-black text-[color:var(--accent-strong)]">Demanda prevista + stock de seguridad − stock físico + reservas − compras por ingresar</div>
               <p className="mt-1 text-sm text-[color:var(--muted)]">
                 Pondera más los últimos 30 días, usa {replenishment.meta.safetyDays} días de seguridad o el mínimo configurado y redondea al bulto de cada producto.
               </p>
@@ -215,8 +215,8 @@ export default async function ReplenishmentPage({ searchParams }: ReplenishmentP
                   <DataTable caption={`Recompra sugerida para ${group.supplier}`} className="rounded-none border-x-0 border-b-0 shadow-none" minWidth="980px" tableLabel={`Recompra ${group.supplier}`}>
                     <DataTableHeader>
                       <DataTableRow className="hover:bg-transparent">
-                        <DataTableHead>Producto</DataTableHead><DataTableHead align="right">Stock</DataTableHead><DataTableHead align="right">Pendiente</DataTableHead>
-                        <DataTableHead align="right">Demanda</DataTableHead><DataTableHead align="right">Seguridad</DataTableHead><DataTableHead align="right">Stock + tránsito</DataTableHead>
+                        <DataTableHead>Producto</DataTableHead><DataTableHead align="right">Físico</DataTableHead><DataTableHead align="right">Reservado / disponible</DataTableHead><DataTableHead align="right">Por ingresar</DataTableHead>
+                        <DataTableHead align="right">Demanda</DataTableHead><DataTableHead align="right">Seguridad</DataTableHead><DataTableHead align="right">Saldo para reposición</DataTableHead>
                         <DataTableHead align="right">Cobertura</DataTableHead><DataTableHead align="right">Sugerido</DataTableHead><DataTableHead>Prioridad</DataTableHead>
                       </DataTableRow>
                     </DataTableHeader>
@@ -224,7 +224,7 @@ export default async function ReplenishmentPage({ searchParams }: ReplenishmentP
                       {group.items.map((item) => (
                         <DataTableRow key={item.productId}>
                           <DataTableCell><div className="font-semibold">{item.name}</div><div className="mt-0.5 font-mono text-xs text-[color:var(--muted)]">{item.sku || item.productId}</div></DataTableCell>
-                          <DataTableCell align="right">{formatNumber(item.currentStock)}</DataTableCell><DataTableCell align="right">{formatNumber(item.pendingPurchase)}</DataTableCell>
+                          <DataTableCell align="right">{formatNumber(item.currentStock)}</DataTableCell><DataTableCell align="right">{formatNumber(item.reservedStock)} / {formatNumber(item.availableStock)}</DataTableCell><DataTableCell align="right">{formatNumber(item.pendingPurchase)}</DataTableCell>
                           <DataTableCell align="right">{formatNumber(item.demandHorizon)}</DataTableCell><DataTableCell align="right">{formatNumber(item.safetyStock)}</DataTableCell>
                           <DataTableCell align="right" className="font-semibold">{formatNumber(item.effectiveStock)}</DataTableCell><DataTableCell align="right">{coverText(item.coverDays)}</DataTableCell>
                           <DataTableCell align="right" className="font-bold">{formatNumber(item.suggestedQuantity)}</DataTableCell>

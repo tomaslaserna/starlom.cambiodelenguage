@@ -11,7 +11,7 @@ function loadLibrary(name, dependencies = {}) {
   }).outputText;
   const compiledModule = { exports: {} };
   Function("require", "module", "exports", compiled)(
-    (id) => dependencies[id] ?? {}, compiledModule, compiledModule.exports,
+    (id) => dependencies[id] ?? (id === "@/lib/stock-balance-sql" ? loadLibrary("stock-balance-sql", {"@/lib/order-status": loadLibrary("order-status")}) : {}), compiledModule, compiledModule.exports,
   );
   return compiledModule.exports;
 }

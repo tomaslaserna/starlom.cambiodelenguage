@@ -25,6 +25,7 @@ export function StockProductWorkspace({ action, canEdit, idempotencyKey }: Stock
       products.map((product) => ({
         value: product.id,
         label: product.name,
+        description: `Físico ${formatNumber(product.stock)} · Reservado ${formatNumber(product.reservedStock)} · Disponible ${formatNumber(product.availableStock)} · Por ingresar ${formatNumber(product.pendingPurchase)}`,
         searchText: `${product.code} ${product.categoryCode} ${product.supplier}`,
         availableStock: product.stock,
       })),
@@ -129,7 +130,7 @@ export function StockProductWorkspace({ action, canEdit, idempotencyKey }: Stock
                   <div className="mt-1 truncate text-base font-semibold">{selectedProduct.name}</div>
                 </div>
                 <div className="p-3 sm:text-right">
-                  <div className="text-xs font-semibold uppercase tracking-wide text-[color:var(--muted)]">Stock actual</div>
+                  <div className="text-xs font-semibold uppercase tracking-wide text-[color:var(--muted)]">Stock físico</div>
                   <div className="mt-1 text-base font-semibold">{formatNumber(selectedProduct.stock)}</div>
                 </div>
               </div>
@@ -138,6 +139,9 @@ export function StockProductWorkspace({ action, canEdit, idempotencyKey }: Stock
                 <ProductDetail label="Código de categoría" value={selectedProduct.categoryCode || "Sin código"} mono />
                 <ProductDetail label="Categoría" value={selectedProduct.category || "Sin categoría"} />
                 <ProductDetail label="Proveedor" value={selectedProduct.supplier || "Sin proveedor"} />
+                <ProductDetail label="Reservado" value={formatNumber(selectedProduct.reservedStock)} />
+                <ProductDetail label="Disponible para vender" value={formatNumber(selectedProduct.availableStock)} />
+                <ProductDetail label="Por ingresar" value={formatNumber(selectedProduct.pendingPurchase)} />
                 <ProductDetail label="Costo" value={formatCurrency(selectedProduct.cost)} />
               </dl>
             </div>

@@ -1,3 +1,4 @@
+import { stockMovementDeltaSql } from "@/lib/stock-balance-sql";
 import { ApiError } from "@/lib/api-response";
 import { CUSTOMER_BUSINESS_SEGMENTS } from "@/lib/customer-segments";
 import { clearReadQueryCache, queryWithCompanyContext, withCompanyContext } from "@/lib/db";
@@ -969,10 +970,7 @@ export async function getProduct(companyId: number, id: string) {
       LEFT JOIN suppliers s ON s.id = p.supplier_id AND s.empresa_id = p.empresa_id
       LEFT JOIN LATERAL (
         SELECT SUM(
-          CASE
-            WHEN sm.movement_type IN ('entrada_compra', 'ajuste_positivo') THEN sm.quantity
-            ELSE -sm.quantity
-          END
+          ${stockMovementDeltaSql("sm")}
         ) AS current_stock
         FROM stock_movements sm
         WHERE sm.product_id = p.id AND sm.empresa_id = p.empresa_id
@@ -1004,10 +1002,7 @@ export async function updateProduct(
         LEFT JOIN suppliers s ON s.id = p.supplier_id AND s.empresa_id = p.empresa_id
         LEFT JOIN LATERAL (
           SELECT SUM(
-            CASE
-              WHEN sm.movement_type IN ('entrada_compra', 'ajuste_positivo') THEN sm.quantity
-              ELSE -sm.quantity
-            END
+            ${stockMovementDeltaSql("sm")}
           ) AS current_stock
           FROM stock_movements sm
           WHERE sm.product_id = p.id AND sm.empresa_id = p.empresa_id

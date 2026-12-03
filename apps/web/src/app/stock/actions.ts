@@ -19,6 +19,10 @@ export async function createStockMovementAction(formData: FormData) {
 
   revalidatePath("/stock");
   revalidatePath("/products");
+  revalidatePath("/orders/new");
+  revalidatePath("/quotes/new");
+  revalidatePath("/purchases");
+  revalidatePath("/purchases/replenishment");
   const status = result.duplicate ? "duplicate" : result.changed ? "created" : "unchanged";
   redirect(`/stock?status=${status}`);
 }

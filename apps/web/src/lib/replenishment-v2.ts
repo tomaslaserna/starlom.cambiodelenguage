@@ -1,3 +1,4 @@
+import { stockBalanceJoinsSql } from "@/lib/stock-balance-sql";
 import { queryWithCompanyContext } from "@/lib/db";
 import { normalizedOrderStatusSql } from "@/lib/order-status";
 import { canonicalSalesSourceSql } from "@/lib/sales-source-sql";
@@ -13,6 +14,8 @@ export type ReplenishmentItem = {
   supplier: string;
   unitCost: number;
   currentStock: number;
+  reservedStock: number;
+  availableStock: number;
   pendingPurchase: number;
   effectiveStock: number;
   minimumStock: number;
@@ -82,6 +85,8 @@ function mapItem(row: {
   supplier: string | null;
   unit_cost: string | null;
   current_stock: string;
+  reserved_stock: string;
+  available_stock: string;
   pending_purchase: string;
   effective_stock: string;
   minimum_stock: string;
@@ -122,6 +127,8 @@ function mapItem(row: {
     supplier: row.supplier ?? "Sin proveedor",
     unitCost,
     currentStock,
+    reservedStock: numeric(row.reserved_stock),
+    availableStock: numeric(row.available_stock),
     pendingPurchase,
     effectiveStock: numeric(row.effective_stock),
     minimumStock: numeric(row.minimum_stock),
@@ -147,22 +154,7 @@ function mapItem(row: {
 }
 
 const replenishmentScoresSql = `
-      WITH stock AS (
-        SELECT
-          p.id AS product_id,
-          COALESCE(SUM(
-            CASE
-              WHEN sm.movement_type IN ('entrada_compra', 'ajuste_positivo') THEN sm.quantity
-              WHEN sm.movement_type IN ('salida_venta', 'ajuste_negativo') THEN -sm.quantity
-              ELSE 0
-            END
-          ), 0) AS current_stock
-        FROM products p
-        LEFT JOIN stock_movements sm ON sm.product_id = p.id AND sm.empresa_id = p.empresa_id
-        WHERE p.empresa_id = $1 AND COALESCE(p.active, TRUE) = TRUE
-        GROUP BY p.id
-      ),
-      sales_history AS (
+      WITH sales_history AS (
         SELECT
           si.product_id,
           COALESCE(SUM(si.quantity) FILTER (WHERE s.sale_date >= CURRENT_DATE - INTERVAL '30 days'), 0) AS sold_30,
@@ -180,20 +172,6 @@ const replenishmentScoresSql = `
           AND ${canonicalSalesSourceSql("s")}
         GROUP BY si.product_id
       ),
-      pending_purchase AS (
-        SELECT
-          pi.product_id,
-          COALESCE(SUM(pi.quantity), 0) AS pending_purchase
-        FROM purchase_items pi
-        JOIN purchases pu ON pu.id = pi.purchase_id AND pu.empresa_id = pi.empresa_id
-        WHERE pi.empresa_id = $1
-          AND pi.product_id IS NOT NULL
-          AND pu.status = 'pendiente'
-          AND LOWER(REPLACE(COALESCE(pu.purchase_type, ''), '-', '_')) NOT IN (
-            'solicitud', 'solicitud_compra', 'solicitud de compra'
-          )
-        GROUP BY pi.product_id
-      ),
       base AS (
         SELECT
           p.id,
@@ -202,9 +180,11 @@ const replenishmentScoresSql = `
           p.name,
           supplier.display_name AS supplier,
           COALESCE(p.cost, 0) AS unit_cost,
-          COALESCE(st.current_stock, 0) AS current_stock,
-          COALESCE(pp.pending_purchase, 0) AS pending_purchase,
-          COALESCE(st.current_stock, 0) + COALESCE(pp.pending_purchase, 0) AS effective_stock,
+          stock_balance.physical AS current_stock,
+          stock_balance.reserved AS reserved_stock,
+          GREATEST(0, stock_balance.physical - stock_balance.reserved) AS available_stock,
+          stock_balance.incoming AS pending_purchase,
+          stock_balance.physical - stock_balance.reserved + stock_balance.incoming AS effective_stock,
           GREATEST(COALESCE(p.minimum_stock, 0), 0) AS minimum_stock,
           GREATEST(COALESCE(p.presentation_units, 1), 1) AS presentation_units,
           GREATEST(COALESCE(p.replenishment_days, 0), 0) AS replenishment_days,
@@ -220,9 +200,8 @@ const replenishmentScoresSql = `
           GREATEST(${TARGET_COVER_DAYS}, GREATEST(COALESCE(p.replenishment_days, 0), 0)) AS demand_horizon_days
         FROM products p
         LEFT JOIN suppliers supplier ON supplier.id = p.supplier_id AND supplier.empresa_id = p.empresa_id
-        LEFT JOIN stock st ON st.product_id = p.id
+        ${stockBalanceJoinsSql()}
         LEFT JOIN sales_history sh ON sh.product_id = p.id
-        LEFT JOIN pending_purchase pp ON pp.product_id = p.id
         WHERE p.empresa_id = $1 AND COALESCE(p.active, TRUE) = TRUE
       ),
       scored AS (
@@ -286,6 +265,8 @@ export async function getReplenishmentSuggestions(companyId: number): Promise<Re
         supplier,
         unit_cost::text,
         current_stock::text,
+        reserved_stock::text,
+        available_stock::text,
         pending_purchase::text,
         effective_stock::text,
         minimum_stock::text,

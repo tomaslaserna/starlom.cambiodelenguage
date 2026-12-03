@@ -1,3 +1,4 @@
+import { stockMovementDeltaSql } from "@/lib/stock-balance-sql";
 import {readMonthlyExpenseObligations} from '@/lib/cost-obligations';
 import { validCustomerPaymentSql } from "@/lib/treasury-read";
 import { queryWithCompanyContext } from "@/lib/db";
@@ -160,10 +161,7 @@ async function loadAdminMetrics(companyId: number, bounds = monthBounds()): Prom
         FROM (
           SELECT p.id, p.cost,
                  COALESCE(SUM(
-                   CASE
-                     WHEN sm.movement_type IN ('entrada_compra', 'ajuste_positivo') THEN sm.quantity
-                     ELSE -sm.quantity
-                   END
+                   ${stockMovementDeltaSql("sm")}
                  ), 0) AS current_stock
           FROM products p
           LEFT JOIN stock_movements sm ON sm.product_id = p.id AND sm.empresa_id = p.empresa_id

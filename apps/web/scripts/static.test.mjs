@@ -405,7 +405,7 @@ test("orders lifecycle delivers loaded orders directly and opens collection only
   const purchases = read("apps/web/src/lib/purchases.ts");
   assert.match(purchases, /body\.productsJson/);
   assert.match(purchases, /Detalle de compra invalido/);
-  assert.match(purchases, /SELECT id, sku, name, supplier_id::text/);
+  assert.match(purchases, /SELECT p\.id, p\.sku, p\.name, p\.supplier_id::text/);
   assert.match(purchases, /supplierId: row\.supplier_id/);
   assert.match(purchases, /Proveedor invalido o inactivo/);
   assert.match(purchases, /product\.supplier_id !== input\.supplierId/);

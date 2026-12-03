@@ -37,6 +37,9 @@ export async function createPurchaseAction(formData: FormData) {
   );
   revalidatePath("/purchases");
   revalidatePath("/stock");
+  revalidatePath("/orders/new");
+  revalidatePath("/quotes/new");
+  revalidatePath("/purchases/replenishment");
   revalidatePath("/products");
   revalidatePath("/prices");
   revalidatePath("/billing");
@@ -52,6 +55,7 @@ export async function updatePurchaseStatusAction(formData: FormData) {
   if (!status) throw new ApiError(400, "Estado invalido");
   await updatePurchaseStatus(session.companyId, id, status);
   revalidatePath("/purchases");
+  revalidatePath("/purchases/replenishment");
 }
 
 export async function reviewPurchasePackageAction(formData: FormData) {
@@ -73,6 +77,11 @@ export async function reviewPurchasePackageAction(formData: FormData) {
     }),
   );
   revalidatePath("/purchases");
+  revalidatePath("/stock");
+  revalidatePath("/products");
+  revalidatePath("/orders/new");
+  revalidatePath("/quotes/new");
+  revalidatePath("/purchases/replenishment");
 }
 
 export async function uploadPurchaseReceiptAction(formData: FormData) {
@@ -96,6 +105,10 @@ export async function deletePurchaseAction(formData: FormData) {
     const id = purchaseIdFromParam(String(formData.get("id") ?? ""), "Compra");
     await deletePurchase(session, id);
     revalidatePath("/purchases");
+    revalidatePath("/stock");
+    revalidatePath("/products");
+    revalidatePath("/orders/new");
+    revalidatePath("/purchases/replenishment");
     revalidatePath("/treasury/accounts-payable");
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;
