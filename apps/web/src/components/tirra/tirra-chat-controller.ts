@@ -12,6 +12,7 @@ export type TirraClientProposal = {
   status: "pending" | "confirmed" | "cancelled" | "expired" | "failed";
   payload: Record<string, unknown>;
   result: { id: string; href: string; message: string } | null;
+  errorMessage: string;
   expiresAt: string;
 };
 

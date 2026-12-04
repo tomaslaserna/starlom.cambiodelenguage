@@ -500,6 +500,12 @@ button:disabled,
 }
 
 @media (max-width: 639px) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
   .erp-workspace-surface {
     border-left: 0;
     border-radius: 0;

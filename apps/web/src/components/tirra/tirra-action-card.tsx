@@ -81,8 +81,12 @@ export function TirraActionCard({ proposal: initial, controller }: { proposal: T
           </Button>
           <Button disabled={busy} onClick={() => void onCancel()} size="sm" type="button" variant="secondary">Cancelar</Button>
         </div>
+      ) : proposal.status === "failed" ? (
+        <div className="text-xs font-bold text-[#b91c1c]">{proposal.errorMessage || "No se pudo completar esta propuesta."}</div>
+      ) : proposal.status === "expired" ? (
+        <div className="text-xs font-bold text-[#b91c1c]">La propuesta venció. Pedile a LA TIRRA que la prepare nuevamente.</div>
       ) : (
-        <div className="text-xs font-bold text-[#b91c1c]">La propuesta ya no está disponible.</div>
+        <div className="text-xs font-bold text-[#b91c1c]">La propuesta no está disponible.</div>
       )}
     </section>
   );

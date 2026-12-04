@@ -64,7 +64,7 @@ export function TirraConversation({ controller, variant, onActivityChange }: { c
       <div aria-live="polite" ref={conversationRef} onScroll={(event) => { const node = event.currentTarget; followConversation.current = node.scrollHeight - node.scrollTop - node.clientHeight < 96; }} className="grid min-h-0 min-w-0 content-start gap-5 overflow-x-hidden overflow-y-auto bg-white p-4 sm:p-6">
         {loadingHistory ? <div className="sr-only">Recuperando tu conversación de las últimas 48 horas…</div> : null}
         {messages.map((message) => (
-          <div className={message.role === "user" ? "ml-auto min-w-0 max-w-[92%] sm:max-w-[76%]" : "mr-auto min-w-0 max-w-[1100px]"} key={message.id}>
+          <div className={message.role === "user" ? "ml-auto min-w-0 max-w-[92%] sm:max-w-[76%]" : "mr-auto w-full min-w-0 max-w-[1100px] overflow-hidden"} key={message.id}>
             <div className={message.role === "user" ? "min-w-0 break-words rounded-[14px] bg-[#075ac7] px-3 py-3 text-sm font-medium text-white shadow-sm sm:px-4" : "grid min-w-0 gap-2 overflow-hidden break-words rounded-[14px] border border-[#d9e2ef] bg-white px-3 py-3 text-sm text-[#0f172a] shadow-sm sm:px-4"}>
               {message.parts.map((part, index) => {
                 if (part.type === "text") return message.role === "assistant" ? <MessageResponse key={`${message.id}-${index}`}>{part.text}</MessageResponse> : <div className="whitespace-pre-wrap leading-6" key={`${message.id}-${index}`}>{part.text}</div>;

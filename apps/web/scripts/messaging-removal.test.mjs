@@ -84,6 +84,35 @@ test("un destinatario inexistente no permite crear una tarea", async () => {
   assert.equal(queries, 1);
 });
 
+test("un nombre corto identifica de forma inequívoca a un colaborador activo", async () => {
+  const drafts = [];
+  const tasks = taskModule(async (sql, params) => {
+    if (sql.includes("FROM profiles") && sql.includes("p.full_name")) {
+      assert.deepEqual(params, [1, "Fran"]);
+      return { rows: [{ id: "22222222-2222-4222-8222-222222222222" }] };
+    }
+    return { rows: [] };
+  }, { createCalendarActivity: async (_session, draft) => { drafts.push(draft); return { id: "77777777-7777-4777-8777-777777777777" }; } });
+
+  assert.deepEqual(
+    await tasks.createTask(session, { title: "Contactar a Florencia", assignedTo: "Fran" }),
+    { id: "77777777-7777-4777-8777-777777777777", type: "assigned" },
+  );
+  assert.equal(drafts[0].assigneeProfileId, "22222222-2222-4222-8222-222222222222");
+});
+
+test("un nombre corto ambiguo no delega la tarea al primer colaborador", async () => {
+  const tasks = taskModule(async () => ({ rows: [
+    { id: "22222222-2222-4222-8222-222222222222" },
+    { id: "33333333-3333-4333-8333-333333333333" },
+  ] }));
+
+  await assert.rejects(
+    tasks.createTask(session, { title: "Contactar cliente", assignedTo: "Fran" }),
+    (error) => error.status === 409 && /más de un responsable/i.test(error.message),
+  );
+});
+
 test("calendario obtiene colaboradores sin cargar conversaciones", async () => {
   const tasks = taskModule(async (sql, params) => {
     assert.match(sql, /FROM profiles/);

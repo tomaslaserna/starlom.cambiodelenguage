@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import postcss from "postcss";
 
 const component = (name) => new URL(`../src/components/tirra/${name}`, import.meta.url);
 
@@ -33,5 +34,25 @@ test("composer keeps text available and reviews editable transcripts before send
   assert.match(source, /Transcripción lista/);
   assert.match(source, /submitText/);
   assert.match(source, /aria-live="polite"/);
+});
+
+test("mobile form controls stay at 16px so iOS does not zoom and crop the assistant", async () => {
+  const css = await readFile(new URL("../src/app/globals.css", import.meta.url), "utf8");
+  const root = postcss.parse(css);
+  let protectedControls = false;
+
+  root.walkAtRules("media", (media) => {
+    if (!/max-width:\s*639px/.test(media.params)) return;
+    media.walkRules((rule) => {
+      const selectors = rule.selectors ?? [];
+      const coversControls = ["input", "select", "textarea"].every((control) =>
+        selectors.some((selector) => selector.includes(control)),
+      );
+      const fontSize = rule.nodes?.find((node) => node.type === "decl" && node.prop === "font-size")?.value;
+      if (coversControls && (fontSize === "16px" || fontSize === "1rem")) protectedControls = true;
+    });
+  });
+
+  assert.equal(protectedControls, true);
 });
 

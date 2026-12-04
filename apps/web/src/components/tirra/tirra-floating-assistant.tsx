@@ -73,12 +73,12 @@ export function TirraFloatingAssistant() {
           <AppIcon className="h-6 w-6" name="microphone" />
       </button>
       {open ? (
-        <div className="fixed inset-0 z-[90]">
+        <div className="fixed inset-0 z-[90] min-w-0 max-w-[100vw] overflow-hidden">
           <button aria-label="Cerrar LA TIRRA" className="absolute inset-0 bg-[#0f172a]/35 backdrop-blur-[1px]" onClick={requestClose} type="button" />
           <section
             aria-label="Chat con LA TIRRA"
             aria-modal="true"
-            className="absolute inset-x-0 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] top-16 grid overflow-hidden rounded-t-2xl border border-[#d9e2ef] bg-white shadow-[0_24px_80px_rgba(15,23,42,0.3)] transition motion-reduce:transition-none sm:inset-x-auto sm:bottom-20 sm:right-6 sm:top-auto sm:h-[min(720px,78dvh)] sm:w-[min(440px,calc(100vw-3rem))] sm:rounded-2xl lg:bottom-6"
+            className="absolute inset-x-0 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] top-16 grid w-full min-w-0 max-w-[100vw] overflow-hidden rounded-t-2xl border border-[#d9e2ef] bg-white shadow-[0_24px_80px_rgba(15,23,42,0.3)] transition motion-reduce:transition-none sm:inset-x-auto sm:bottom-20 sm:right-6 sm:top-auto sm:h-[min(720px,78dvh)] sm:w-[min(440px,calc(100vw-3rem))] sm:rounded-2xl lg:bottom-6"
             role="dialog"
             ref={panelRef}
           >
@@ -86,7 +86,7 @@ export function TirraFloatingAssistant() {
               <div><strong className="block text-sm">LA TIRRA</strong><span className="text-xs text-white/80">Consultá o encomendá una tarea</span></div>
               <button aria-label="Cerrar asistente" className="flex min-h-11 min-w-11 items-center justify-center rounded-full border border-white/25 bg-white/10 text-xl" onClick={requestClose} ref={closeRef} type="button">×</button>
             </header>
-            <div className="min-h-0"><TirraConversation controller={controller} onActivityChange={setComposerActive} variant="floating" /></div>
+            <div className="min-h-0 min-w-0 overflow-hidden"><TirraConversation controller={controller} onActivityChange={setComposerActive} variant="floating" /></div>
             {confirmClose ? (
               <div className="absolute inset-0 z-10 grid place-items-center bg-[#0f172a]/45 p-5">
                 <div className="grid max-w-sm gap-3 rounded-xl bg-white p-5 text-[#0f172a] shadow-xl">

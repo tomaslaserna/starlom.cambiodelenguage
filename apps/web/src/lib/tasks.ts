@@ -161,15 +161,33 @@ async function createTaskInternal(session: AuthSession, body: RequestBody, clien
   const input = taskInputFromBody(body);
   let assigneeProfileId: string | null = null;
   if (input.assignedTo) {
-    const sql = `SELECT p.id::text
-       FROM profiles p
-       JOIN usuario_empresa ue ON ue.id_usuario = p.id
-       WHERE ue.empresa_id = $1 AND ue.activo = true AND p.active = true
-         AND lower(COALESCE(NULLIF(p.username, ''), p.email)) = lower($2)
-       LIMIT 1`;
+    const sql = `WITH candidates AS (
+         SELECT p.id::text,
+                CASE
+                  WHEN lower(btrim(COALESCE(NULLIF(p.username, ''), p.email))) = lower(btrim($2))
+                    OR lower(btrim(p.email)) = lower(btrim($2))
+                    OR lower(btrim(COALESCE(p.full_name, ''))) = lower(btrim($2)) THEN 0
+                  ELSE 1
+                END AS match_rank
+         FROM profiles p
+         JOIN usuario_empresa ue ON ue.id_usuario = p.id
+         WHERE ue.empresa_id = $1 AND ue.activo = true AND p.active = true
+           AND (
+             lower(btrim(COALESCE(NULLIF(p.username, ''), p.email))) = lower(btrim($2))
+             OR lower(btrim(p.email)) = lower(btrim($2))
+             OR lower(btrim(COALESCE(p.full_name, ''))) = lower(btrim($2))
+             OR lower(btrim(COALESCE(NULLIF(p.username, ''), p.email))) LIKE lower(btrim($2)) || '%'
+             OR lower(btrim(COALESCE(p.full_name, ''))) LIKE lower(btrim($2)) || '%'
+           )
+       )
+       SELECT id FROM candidates
+       WHERE match_rank = (SELECT MIN(match_rank) FROM candidates)
+       ORDER BY id
+       LIMIT 2`;
     const assignee = client
       ? await client.query<{ id: string }>(sql, [session.companyId, input.assignedTo])
       : await queryWithCompanyContext<{ id: string }>(session.companyId, sql, [session.companyId, input.assignedTo], { cache: false });
+    if (assignee.rows.length > 1) throw new ApiError(409, "Hay más de un responsable que coincide con ese nombre; indicá el nombre completo");
     assigneeProfileId = assignee.rows[0]?.id ?? null;
     if (!assigneeProfileId) throw new ApiError(404, "El responsable seleccionado ya no esta activo en esta empresa");
   }
