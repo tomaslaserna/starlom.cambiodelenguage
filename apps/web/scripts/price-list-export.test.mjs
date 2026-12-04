@@ -70,3 +70,12 @@ test("el encabezado resume los rubros elegidos", () => {
   assert.equal(priceListExport.categoryScopeLabel([]), "Catálogo completo");
   assert.equal(priceListExport.categoryScopeLabel(["Librería", "Papelería"]), "Rubros: Librería, Papelería");
 });
+
+test("solo conserva rubros disponibles en la empresa", () => {
+  assert.equal(typeof priceListExport.retainAvailableCategories, "function");
+  assert.deepEqual(
+    priceListExport.retainAvailableCategories(["librería", "Rubro ajeno"], ["Librería", "Papelería"]),
+    ["Librería"],
+  );
+  assert.deepEqual(priceListExport.retainAvailableCategories(["Rubro ajeno"], ["Librería"]), []);
+});

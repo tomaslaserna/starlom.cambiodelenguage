@@ -15,6 +15,7 @@ import {
   normalizeGroupBy,
   normalizeStock,
   priceListFilename,
+  retainAvailableCategories,
   type PriceListGroupBy,
   type PriceListStock,
 } from "@/lib/price-list-export";
@@ -1369,7 +1370,7 @@ export async function buildPriceListPdf(companyId: number, options: PriceListPdf
   const stock = normalizeStock(options.stock);
   const groupBy = normalizeGroupBy(options.groupBy);
   const filter = (options.filter ?? "").trim().toLocaleLowerCase("es");
-  const categories = normalizeCategories(options.categories ?? []);
+  const requestedCategories = normalizeCategories(options.categories ?? []);
   const vigencia = options.vigencia && /^\d{4}-\d{2}-\d{2}$/.test(options.vigencia) ? options.vigencia : localDateIso();
 
   const listRow = await queryWithCompanyContext<{ id: number; nombre: string }>(
@@ -1418,6 +1419,11 @@ export async function buildPriceListPdf(companyId: number, options: PriceListPdf
     `,
     [companyId, selectedList.id],
   );
+
+  const categories = retainAvailableCategories(requestedCategories, result.rows.map((row) => row.categoria));
+  if (requestedCategories.length > 0 && categories.length === 0) {
+    throw new ApiError(400, "Los rubros seleccionados no están disponibles");
+  }
 
   const rows = result.rows.filter((row) => {
     if (Number(row.precio) <= 0) return false;

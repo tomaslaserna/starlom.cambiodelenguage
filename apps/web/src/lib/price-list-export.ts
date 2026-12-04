@@ -51,6 +51,12 @@ export function matchesSelectedCategory(category: string, selectedCategories: re
   return selected.some((value) => categoryKey(value) === key);
 }
 
+export function retainAvailableCategories(requested: readonly string[], available: readonly string[]): string[] {
+  const requestedKeys = new Set(normalizeCategories(requested).map(categoryKey));
+  if (requestedKeys.size === 0) return [];
+  return normalizeCategories(available).filter((category) => requestedKeys.has(categoryKey(category)));
+}
+
 function safeExportFilename(value: string) {
   return value
     .normalize("NFD")
