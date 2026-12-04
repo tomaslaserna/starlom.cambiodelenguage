@@ -124,7 +124,7 @@ export default async function EditOrderPage({ params }: EditOrderPageProps) {
               </p>
             ) : null}
             <OrderEntryFields
-              clients={formData.clients}
+              clients={await filterCustomerAccess(session, formData.clients)}
               initialValue={initialValue}
               offers={availableOffers}
               offersEnabled={breakEven.reached}
@@ -139,3 +139,4 @@ export default async function EditOrderPage({ params }: EditOrderPageProps) {
     </ModulePage>
   );
 }
+import { filterCustomerAccess } from "@/lib/customer-access";

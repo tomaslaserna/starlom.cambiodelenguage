@@ -19,6 +19,7 @@ import {
 import { formatCurrency, formatNumber } from "@/lib/format";
 import { DEFAULT_PRICE_LIST_NAME, lineSubtotal, priceForList, resolvePriceListName } from "@/lib/order-pricing";
 import { presentationPriceForLine } from "@/lib/presentation-pricing";
+import { CustomerServiceNotes } from "@/components/customer-service-notes";
 import { desiredDocumentLabel, saleOrderDocument, saleVatRateForDocument } from "@/lib/receipt-types";
 import type { OrderFormClient, OrderFormPriceList, OrderFormProduct } from "@/lib/orders";
 import { vatAmountsFromNet } from "@/lib/vat-calculation";
@@ -244,6 +245,7 @@ export function QuoteEntryFields({
 
   return (
     <div className="grid gap-4">
+      {!isProspect && <CustomerServiceNotes notes={selectedClient?.serviceNotes} />}
       {isEdit && quoteId ? <input name="quoteId" type="hidden" value={quoteId} /> : null}
       <input name="productsJson" type="hidden" value={JSON.stringify(payload)} />
       <input name="priceListOverride" type="hidden" value={activePriceList} />

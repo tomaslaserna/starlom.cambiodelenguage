@@ -30,6 +30,7 @@ export function useAudioRecorder({ maxSeconds = 90 }: { maxSeconds?: number } = 
   const startedAtRef = useRef(0);
   const cancelledRef = useRef(false);
   const mountedRef = useRef(true);
+  const requestGenerationRef = useRef(0);
 
   const stopTimer = useCallback(() => {
     if (timerRef.current !== null) window.clearInterval(timerRef.current);
@@ -54,6 +55,7 @@ export function useAudioRecorder({ maxSeconds = 90 }: { maxSeconds?: number } = 
   }, [cleanup]);
 
   const reset = useCallback(() => {
+    requestGenerationRef.current += 1;
     cancelledRef.current = true;
     cleanup();
     chunksRef.current = [];
@@ -66,12 +68,14 @@ export function useAudioRecorder({ maxSeconds = 90 }: { maxSeconds?: number } = 
 
   const cancel = useCallback(() => {
     cancelledRef.current = true;
+    requestGenerationRef.current += 1;
     const recorder = recorderRef.current;
     if (recorder?.state === "recording") recorder.stop();
-    else reset();
+    reset();
   }, [reset]);
 
   const start = useCallback(async () => {
+    const generation = ++requestGenerationRef.current;
     cleanup();
     chunksRef.current = [];
     cancelledRef.current = false;
@@ -86,16 +90,18 @@ export function useAudioRecorder({ maxSeconds = 90 }: { maxSeconds?: number } = 
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (!mountedRef.current) {
+      if (!mountedRef.current || cancelledRef.current || generation !== requestGenerationRef.current || (typeof document !== 'undefined' && document.hidden)) {
         stream.getTracks().forEach((track) => track.stop());
+        if (mountedRef.current && generation === requestGenerationRef.current) setState('idle');
         return;
       }
       streamRef.current = stream;
       const mimeType = supportedMimeType();
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       recorderRef.current = recorder;
-      recorder.ondataavailable = (event) => { if (event.data.size > 0) chunksRef.current.push(event.data); };
+      recorder.ondataavailable = (event) => { if (generation === requestGenerationRef.current && !cancelledRef.current && event.data.size > 0) chunksRef.current.push(event.data); };
       recorder.onstop = () => {
+        if (generation !== requestGenerationRef.current) { stream.getTracks().forEach(track=>track.stop()); return; }
         const actualType = recorder.mimeType || mimeType || "audio/webm";
         const result = new Blob(chunksRef.current, { type: actualType });
         cleanup();
@@ -123,6 +129,7 @@ export function useAudioRecorder({ maxSeconds = 90 }: { maxSeconds?: number } = 
         if (seconds >= maxSeconds && recorder.state === "recording") recorder.stop();
       }, 250);
     } catch {
+      if (!mountedRef.current || cancelledRef.current || generation !== requestGenerationRef.current) return;
       cleanup();
       setError("No pudimos acceder al micrófono. Revisá el permiso o escribí tu consulta.");
       setState("error");
@@ -134,6 +141,7 @@ export function useAudioRecorder({ maxSeconds = 90 }: { maxSeconds?: number } = 
     return () => {
       mountedRef.current = false;
       cancelledRef.current = true;
+      requestGenerationRef.current += 1;
       const recorder = recorderRef.current;
       if (recorder?.state === "recording") recorder.stop();
       cleanup();

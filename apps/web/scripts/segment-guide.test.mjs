@@ -158,6 +158,7 @@ function renderQuoteFields({name='',price=123}={}) {
     '@/components/ui':ui,'@/lib/format':load('format'),'@/lib/order-pricing':load('order-pricing'),
     '@/lib/receipt-types':load('receipt-types'),'@/lib/vat-calculation':load('vat-calculation'),
     '@/lib/presentation-pricing':load('presentation-pricing', {'@/lib/order-pricing':load('order-pricing')}),
+    '@/components/customer-service-notes':load('../components/customer-service-notes.tsx'),
   });
   return renderToStaticMarkup(React.createElement(QuoteEntryFields,{
     clients:[],vendors:[],priceLists:[{name:'L2 - ANCLA'}],

@@ -226,6 +226,7 @@ export function createSupervisorTools(session: AuthSession) {
         )).filter((history) => history !== null);
         return {
           customerNames: histories.map((history) => history.customerName),
+          servicePreferences: histories.filter(history=>Boolean(history.serviceNotes)).map(history=>({customerName:history.customerName,notes:history.serviceNotes})),
           products: summarizeCustomerProductPatterns(histories),
           sources: histories.map((history) => ({
             label: history.customerName,

@@ -1,5 +1,6 @@
 "use client";
 import { CustomerReputation } from "@/components/customer-reputation";
+import { CustomerServiceNotes } from "@/components/customer-service-notes";
 import type { Reputation } from "@/lib/customer-reputation";
 
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
@@ -389,6 +390,7 @@ export function OrderEntryFields({
 
   return (
     <div className="grid gap-4">
+      <CustomerServiceNotes notes={selectedClient?.serviceNotes} />
       <input name="productsJson" type="hidden" value={JSON.stringify(payload)} />
       <input name="customerId" type="hidden" value={customerId} />
       <input name="date" type="hidden" value={date} />

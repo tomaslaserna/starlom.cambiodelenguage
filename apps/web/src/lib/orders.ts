@@ -126,6 +126,7 @@ export type OrderFormClient = {
   receiptType: string;
   seller: string;
   paymentTermDays: number | null;
+  serviceNotes?: string;
 };
 
 export type OrderFormProduct = {
@@ -931,16 +932,18 @@ export async function getOrderFormData(
     receipt_type: string | null;
     seller_name: string | null;
     payment_term_days: number | null;
+    notes: string | null;
   }>(
     companyId,
     `
       SELECT id::text, display_name, legal_name, tax_id, fiscal_condition,
-             phone, address, price_list_name, receipt_type, seller_name, payment_term_days
+             phone, address, price_list_name, receipt_type, seller_name, payment_term_days, notes
       FROM clients
       WHERE empresa_id = $1
       ORDER BY display_name ASC, id ASC
     `,
     [companyId],
+    { cache: false },
   ),
     listPriceLists(companyId),
   ]);
@@ -1004,6 +1007,7 @@ export async function getOrderFormData(
       receiptType: row.receipt_type ?? "",
       seller: row.seller_name ?? "",
       paymentTermDays: row.payment_term_days,
+      serviceNotes: row.notes ?? '',
     })),
     priceLists: priceLists
       .filter((list) => priceLists.length === 1 || !samePriceListName(list.name, "General"))

@@ -1,4 +1,5 @@
 import { stockMovementDeltaSql } from "@/lib/stock-balance-sql";
+import { customerAccessIds } from "@/lib/customer-access";
 import type { AuthSession } from "@/lib/auth";
 import { isStaffRole, normalizeRole } from "@/lib/auth";
 import { hasAllCustomerAccess, sellerCandidates } from "@/lib/crm";
@@ -30,6 +31,7 @@ export type SupervisorCustomerHistory = {
   customerName: string;
   seller: string;
   purchases: SupervisorPurchase[];
+  serviceNotes?: string;
 };
 
 export type SupervisorCustomerMatch = {
@@ -218,10 +220,13 @@ export async function getSupervisorCustomerHistory(
   customerId: string,
 ): Promise<SupervisorCustomerHistory | null> {
   assertSupervisorReader(session);
+  const allowedCustomers = await customerAccessIds(session);
+  if (allowedCustomers !== null && !allowedCustomers.includes(customerId)) return null;
   const scope = await sellerScope(session, "c", 3);
   const result = await queryWithCompanyContext<{
     customer_id: string;
     customer_name: string;
+    service_notes: string | null;
     seller: string;
     sale_id: string | null;
     sale_number: string;
@@ -236,6 +241,7 @@ export async function getSupervisorCustomerHistory(
     `
       SELECT c.id::text AS customer_id,
              c.display_name AS customer_name,
+             c.notes AS service_notes,
              COALESCE(c.seller_name, '') AS seller,
              s.id::text AS sale_id,
              COALESCE(NULLIF(s.sale_number, ''), 'P-' || COALESCE(s.commercial_number::text, '')) AS sale_number,
@@ -292,6 +298,7 @@ export async function getSupervisorCustomerHistory(
   return {
     customerId: first.customer_id,
     customerName: first.customer_name,
+    ...(first.service_notes ? {serviceNotes:first.service_notes} : {}),
     seller: first.seller,
     purchases: [...purchases.values()],
   };

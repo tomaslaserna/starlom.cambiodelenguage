@@ -1,4 +1,5 @@
 import { customerReputations } from "@/lib/customer-reputation";
+import { filterCustomerAccess } from "@/lib/customer-access";
 import { ModulePage } from "@/components/module-page";
 import { createOrderAction } from "@/app/orders/new/actions";
 import { OrderEntryFields } from "@/app/orders/new/order-entry-fields";
@@ -92,7 +93,7 @@ export default async function NewOrderPage({ searchParams }: NewOrderPageProps) 
           className="grid gap-4 rounded-lg border border-[color:var(--border)] bg-[color:var(--panel)] p-5"
         >
           <OrderEntryFields
-            clients={formData.clients}
+            clients={await filterCustomerAccess(session, formData.clients)}
             scores={scores}
             comboOffers={comboOffers}
             offerListNames={offerListNames}
