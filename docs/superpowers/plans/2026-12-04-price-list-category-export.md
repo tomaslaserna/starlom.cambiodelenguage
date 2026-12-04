@@ -85,4 +85,3 @@
 - [ ] Ejecutar lint y build de producción.
 - [ ] Revisar el diff y preservar archivos ajenos sin seguimiento.
 - [ ] Commit, push a `main`, esperar Vercel y CI, y verificar `/api/health`.
-

@@ -25,4 +25,3 @@ Permitir que un vendedor descargue una lista de precios completa o limitada a un
 - No se modifica la clasificación de productos.
 - No se alteran precios, márgenes ni impuestos.
 - No se crean nuevas tablas ni categorías paralelas.
-
