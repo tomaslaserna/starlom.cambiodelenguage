@@ -36,6 +36,7 @@ const aliases = {
     clearReadQueryCache: () => {},
   },
   "@/lib/order-pricing": orderPricing,
+  "@/lib/presentation-pricing": loadTypeScriptModule("../src/lib/presentation-pricing.ts", { "@/lib/order-pricing": orderPricing }),
   "@/lib/product-pricing-sql": { dynamicPriceSqlExpression: () => "0", productMarginCodeExpression: () => "'x'" },
   "@/lib/receipt-types": receiptTypes,
   "@/lib/request-body": requestBody,

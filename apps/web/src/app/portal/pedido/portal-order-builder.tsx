@@ -7,12 +7,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVisibilityAwarePolling } from "@/components/use-visibility-aware-polling";
 import { formatCurrency } from "@/lib/format";
 import { money as roundMoney, priceForList } from "@/lib/order-pricing";
+import { presentationPriceForLine } from "@/lib/presentation-pricing";
 
 const PAYMENT_FAST_POLL_MS = 3_000;
 const PAYMENT_FAST_WINDOW_MS = 60_000;
 const PAYMENT_SLOW_POLL_MS = 10_000;
 
 type Product = {
+  unit?: string;
   id: string;
   code: string;
   name: string;
@@ -63,6 +65,10 @@ function portalLinePricing(
   priceListName: string,
   rapidPayment: boolean,
 ) {
+  if (/^OFI-/i.test(product.code)) {
+    const result = presentationPriceForLine({ productCode: product.code, productUnit: product.unit, prices: product.prices, presentationUnits: product.presentationUnits, quantity, priceListName });
+    return { subtotal: result.subtotal, effectiveUnitPrice: result.effectiveUnitPrice, unitsToNextPresentation: result.unitsToNextPresentation };
+  }
   const presentation = Math.max(1, product.presentationUnits);
   const volumeQuantity =
     presentation > 1 ? Math.floor(quantity / presentation) * presentation : 0;

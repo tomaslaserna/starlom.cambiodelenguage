@@ -1,7 +1,7 @@
 import { stockMovementDeltaSql } from "@/lib/stock-balance-sql";
 import { queryWithCompanyContext } from "@/lib/db";
 import { parsePagination } from "@/lib/pagination";
-import { productMarginCodeExpression } from "@/lib/product-pricing-sql";
+import { dynamicPriceSqlExpression, productMarginCodeExpression } from "@/lib/product-pricing-sql";
 import { publicProductImageUrl } from "@/lib/storage";
 import { calculateProductProfit } from "@/lib/product-profit";
 
@@ -334,7 +334,7 @@ export async function listSalePrices(input: ListInput = {}): Promise<SalePricesR
       LEFT JOIN LATERAL (
         SELECT jsonb_object_agg(
           lp.nombre,
-          COALESCE(NULLIF(ROUND(COALESCE(p.cost, 0) * COALESCE(ml.multiplicador, 0), 2), 0), 0)
+          ${dynamicPriceSqlExpression("1", "ml").trim()}
         ) AS list_prices
         FROM listas_precio lp
         LEFT JOIN margenes_listas ml
@@ -381,17 +381,17 @@ export async function listSalePrices(input: ListInput = {}): Promise<SalePricesR
 export async function listStorefrontProducts(companyId = DEFAULT_COMPANY_ID) {
   const result = await queryWithCompanyContext<{
     id: string; code: string; category: string | null; brand: string | null; name: string;
-    image_path: string | null; available: string; presentation_units: number;
+    image_path: string | null; available: string; presentation_units: number; product_unit: string;
     price_list_1: string; price_list_2: string; price_list_3: string;
   }>(
     companyId,
     `SELECT p.id::text AS id,
             COALESCE(p.sku, p.category_code, '') AS code,
-            p.category, p.brand, p.name, p.image_path, p.presentation_units,
+            p.category, p.brand, p.name, p.image_path, p.presentation_units, p.unit AS product_unit,
             COALESCE(stock.available, 0)::text AS available,
-            COALESCE(NULLIF(ROUND(COALESCE(p.cost, 0) * COALESCE(l1_margin.multiplicador, 0), 2), 0), 0)::text AS price_list_1,
-            COALESCE(NULLIF(ROUND(COALESCE(p.cost, 0) * COALESCE(l2_margin.multiplicador, 0), 2), 0), 0)::text AS price_list_2,
-            COALESCE(NULLIF(ROUND(COALESCE(p.cost, 0) * COALESCE(l3_margin.multiplicador, 0), 2), 0), 0)::text AS price_list_3
+            ${dynamicPriceSqlExpression("1", "l1_margin").trim()}::text AS price_list_1,
+            ${dynamicPriceSqlExpression("1", "l2_margin").trim()}::text AS price_list_2,
+            ${dynamicPriceSqlExpression("1", "l3_margin").trim()}::text AS price_list_3
        FROM products p
        LEFT JOIN listas_precio l1 ON l1.empresa_id=p.empresa_id AND l1.nombre ILIKE 'L1%' AND l1.activa=1
        LEFT JOIN listas_precio l2 ON l2.empresa_id=p.empresa_id AND l2.nombre ILIKE 'L2%' AND l2.activa=1
@@ -417,6 +417,7 @@ export async function listStorefrontProducts(companyId = DEFAULT_COMPANY_ID) {
     name: row.name,
     imageUrl: row.image_path ? publicProductImageUrl(row.image_path) : null,
     presentationUnits: Math.max(1, Number(row.presentation_units ?? 1)),
+    unit: row.product_unit,
     prices: { list1: Number(row.price_list_1 ?? 0), list2: Number(row.price_list_2 ?? 0), list3: Number(row.price_list_3 ?? 0) },
     availability: Number(row.available) <= 0 ? "out" as const : Number(row.available) <= 5 ? "check" as const : "available" as const,
   })).filter((product) => product.prices.list1 > 0 && product.prices.list2 > 0 && product.prices.list3 > 0);
@@ -534,7 +535,7 @@ export async function listProducts(input: ListInput = {}): Promise<ProductsResul
         SELECT jsonb_agg(
           jsonb_build_object(
             'name', lp.nombre,
-            'price', COALESCE(NULLIF(ROUND(COALESCE(p.cost, 0) * COALESCE(ml.multiplicador, 0), 2), 0), 0)
+            'price', ${dynamicPriceSqlExpression("1", "ml").trim()}
           )
           ORDER BY lp.orden ASC, lp.nombre ASC
         ) AS list_prices

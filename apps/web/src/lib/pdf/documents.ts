@@ -6,7 +6,7 @@ import { accountBalanceExpressionSql, activeAccountMovementWhereSql, visibleAcco
 import { queryWithCompanyContext } from "@/lib/db";
 import { collapsePaymentAllocations } from "@/lib/customer-accounts";
 import { normalizedOrderStatusSql } from "@/lib/order-status";
-import { productMarginCodeExpression } from "@/lib/product-pricing-sql";
+import { dynamicPriceSqlExpression, productMarginCodeExpression } from "@/lib/product-pricing-sql";
 import {
   netPriceLegend,
   normalizeGroupBy,
@@ -1392,7 +1392,7 @@ export async function buildPriceListPdf(companyId: number, options: PriceListPdf
              COALESCE(p.unit, '') AS presentacion,
              COALESCE(NULLIF(p.category, ''), 'Sin categoría') AS categoria,
              COALESCE(NULLIF(s.display_name, ''), 'Sin proveedor') AS proveedor,
-             COALESCE(NULLIF(ROUND(COALESCE(p.cost, 0) * COALESCE(ml.multiplicador, 0), 2), 0), 0) AS precio,
+             ${dynamicPriceSqlExpression("1", "ml").trim()} AS precio,
              COALESCE(stock.stock_real, 0)::text AS stock_real
       FROM products p
       LEFT JOIN suppliers s ON s.id = p.supplier_id AND s.empresa_id = p.empresa_id
@@ -1447,6 +1447,9 @@ export async function buildPriceListPdf(companyId: number, options: PriceListPdf
     pdf.section("Lista vigente");
     pdf.title(listName, 13);
     pdf.muted(`Vigencia desde ${pdfDate(vigencia)}. ${netPriceLegend()}`);
+    if (rows.some((row) => row.codigo.startsWith("OFI-"))) {
+      pdf.muted("OFI: mismo precio en todas las listas. 10% de descuento por presentación cerrada. El precio publicado corresponde a la unidad de venta indicada; el descuento se aplica al pedir.");
+    }
     pdf.doc.y += 12;
 
     if (orderedGroups.length === 0) {

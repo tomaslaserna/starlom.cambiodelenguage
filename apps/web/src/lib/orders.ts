@@ -134,6 +134,7 @@ export type OrderFormProduct = {
   name: string;
   available: number;
   presentationUnits: number;
+  unit?: string;
   cost: number;
   prices: ProductPriceMap;
 };
@@ -706,6 +707,7 @@ async function resolveBasicOrderDetail(
 
   const products = await client.query<{
     product_id: string;
+    product_code: string;
     description: string;
     quantity: string;
     discount: string;
@@ -713,6 +715,7 @@ async function resolveBasicOrderDetail(
     improved_unit_price: string;
     unit_cost: string;
     presentation_units: number;
+    product_unit: string;
     sort_order: number;
   }>(
     `
@@ -722,6 +725,7 @@ async function resolveBasicOrderDetail(
           AS request(product_id, quantity, discount, sort_order)
       )
       SELECT p.id::text AS product_id,
+             COALESCE(p.sku, '') AS product_code,
              p.name AS description,
              request.quantity::text,
              request.discount::text,
@@ -729,6 +733,7 @@ async function resolveBasicOrderDetail(
              ${improvedUnitPriceExpression}::text AS improved_unit_price,
              COALESCE(p.cost, 0)::text AS unit_cost,
              p.presentation_units,
+             p.unit AS product_unit,
              request.sort_order
       FROM requested request
       JOIN products p ON p.id = request.product_id AND p.empresa_id = $5 AND p.active = true
@@ -772,9 +777,11 @@ async function resolveBasicOrderDetail(
     const discount = Number(product.discount);
     const regularUnitPrice = money(Number(product.unit_price));
     const pricing = presentationPriceForLine({
+      productCode: product.product_code,
       prices: { [priceListName]: regularUnitPrice, "L1 - suave": Number(product.improved_unit_price) },
       priceListName,
       presentationUnits: product.presentation_units,
+      productUnit: product.product_unit,
       quantity,
       discount,
     });
@@ -944,6 +951,7 @@ export async function getOrderFormData(
     name: string;
     available: string;
     presentation_units: number;
+    product_unit: string;
     list_prices: Record<string, string | number> | null;
     fallback_price: string;
     cost: string;
@@ -954,6 +962,7 @@ export async function getOrderFormData(
              COALESCE(p.sku, p.category_code, '') AS code,
              p.name,
              p.presentation_units,
+             p.unit AS product_unit,
              COALESCE(p.cost, 0)::text AS cost,
              ${availableOrderStock}::text AS available,
              COALESCE(price_map.list_prices, '{}'::jsonb) AS list_prices,
@@ -965,7 +974,7 @@ export async function getOrderFormData(
       LEFT JOIN LATERAL (
         SELECT jsonb_object_agg(
           lp.nombre,
-          COALESCE(NULLIF(ROUND(COALESCE(p.cost, 0) * COALESCE(ml.multiplicador, 0), 2), 0), 0)
+          ${dynamicPriceSqlExpression("1", "ml").trim()}
         ) AS list_prices
         FROM listas_precio lp
         LEFT JOIN margenes_listas ml
@@ -1008,6 +1017,7 @@ export async function getOrderFormData(
       name: row.name,
       available: Number(row.available),
       presentationUnits: Number(row.presentation_units ?? 1),
+      unit: row.product_unit,
       cost: Number(row.cost),
       prices: Object.fromEntries(
         Object.entries(row.list_prices ?? { General: row.fallback_price }).map(([name, value]) => [

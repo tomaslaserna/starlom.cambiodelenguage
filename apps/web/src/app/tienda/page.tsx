@@ -18,7 +18,7 @@ export default async function StorePage({ searchParams }: { searchParams: Promis
     listPriceOffers(1).catch(() => []),
   ]);
   const products = storefrontProducts
-    .map(({ id, name, code, category, brand, imageUrl, availability, presentationUnits, prices }) => ({ id, name, code, category, brand, imageUrl, available: availability, presentationUnits, prices }));
+    .map(({ id, name, code, category, brand, imageUrl, availability, presentationUnits, unit, prices }) => ({ id, name, code, category, brand, imageUrl, available: availability, presentationUnits, unit, prices }));
   const combos = offers.filter((offer) => offer.status === "vigente" && offer.active && offer.items.length > 0)
     .map(({ id, name, businessSegment, items }) => ({ id, name, businessSegment, items }));
   return <main className="min-h-screen bg-[#f4f8fc] text-[#172033]">

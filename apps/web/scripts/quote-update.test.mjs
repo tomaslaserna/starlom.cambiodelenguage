@@ -48,6 +48,7 @@ const aliases = {
     clearReadQueryCache: () => {},
   },
   "@/lib/order-pricing": orderPricing,
+  "@/lib/presentation-pricing": loadTypeScriptModule("../src/lib/presentation-pricing.ts", { "@/lib/order-pricing": orderPricing }),
   "@/lib/product-pricing-sql": {
     dynamicPriceSqlExpression: () => "0",
     productMarginCodeExpression: () => "'x'",
@@ -133,6 +134,19 @@ test("buildQuoteDraft conserva el precio congelado recibido", async () => {
   assert.equal(draft.detail[0].unitPrice, 750);
   assert.equal(draft.netAmount, 1500);
   assert.equal(draft.total, 1815);
+});
+
+test("editar OFI recalcula cajas completas y conserva subtotal exacto sin reutilizar promedio descontado", async () => {
+  for (const quantity of [49, 50, 51]) {
+    const client = draftClient();
+    const query = client.query.bind(client);
+    client.query = async (sql, params) => /WITH requested AS/i.test(sql)
+      ? { rows: [{ product_id: "p1", product_code: "OFI-008", product_unit: "UNIDAD", presentation_units: 50, description: "Bolígrafo", quantity: String(quantity), discount: "0", unit_price: "666.14", sort_order: 0 }], rowCount: 1 }
+      : query(sql, params);
+    const draft = await quotes.buildQuoteDraft(client, { companyId: 1, userId: "u1", username: "user" }, { ...baseInput, products: [{ ...baseInput.products[0], quantity }] }, { frozenPrices: new Map([["p1", 599.53]]) });
+    const expected = quantity === 49 ? 32640.86 : quantity === 50 ? 29976.5 : 30642.64;
+    assert.equal(draft.netAmount, expected);
+  }
 });
 
 // Cliente para updateQuote: agrega SELECT ... FOR UPDATE, UPDATE, DELETE items, INSERT items, y getQuote final.

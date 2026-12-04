@@ -1,6 +1,7 @@
 import { ApiError } from "@/lib/api-response";
+import { presentationPriceForLine } from "@/lib/presentation-pricing";
 import { withCompanyContext } from "@/lib/db";
-import { productMarginCodeExpression } from "@/lib/product-pricing-sql";
+import { dynamicPriceSqlExpression, productMarginCodeExpression } from "@/lib/product-pricing-sql";
 import { verifyChallengeToken } from "@/lib/starlim-challenge-token.server";
 import {
   STARLIM_CHALLENGE_MINIMUM,
@@ -93,13 +94,13 @@ export async function createStorefrontRequest(input: StorefrontRequest, portalCl
     }
     const productIds = input.items.map((item) => item.productId);
     const products = await client.query<{
-      id: string; name: string; presentation_units: number;
+      id: string; name: string; code: string; product_unit: string; presentation_units: number;
       price_list_1: string; price_list_2: string; price_list_3: string;
     }>(
-      `SELECT p.id::text, p.name, p.presentation_units,
-              COALESCE(NULLIF(ROUND(COALESCE(p.cost, 0) * COALESCE(l1_margin.multiplicador, 0), 2), 0), 0)::text AS price_list_1,
-              COALESCE(NULLIF(ROUND(COALESCE(p.cost, 0) * COALESCE(l2_margin.multiplicador, 0), 2), 0), 0)::text AS price_list_2,
-              COALESCE(NULLIF(ROUND(COALESCE(p.cost, 0) * COALESCE(l3_margin.multiplicador, 0), 2), 0), 0)::text AS price_list_3
+      `SELECT p.id::text, p.name, COALESCE(p.sku,'') AS code, p.unit AS product_unit, p.presentation_units,
+              ${dynamicPriceSqlExpression("1", "l1_margin").trim()}::text AS price_list_1,
+              ${dynamicPriceSqlExpression("1", "l2_margin").trim()}::text AS price_list_2,
+              ${dynamicPriceSqlExpression("1", "l3_margin").trim()}::text AS price_list_3
          FROM products p
          LEFT JOIN listas_precio l1 ON l1.empresa_id=p.empresa_id AND l1.nombre ILIKE 'L1%' AND l1.activa=1
          LEFT JOIN listas_precio l2 ON l2.empresa_id=p.empresa_id AND l2.nombre ILIKE 'L2%' AND l2.activa=1
@@ -116,6 +117,10 @@ export async function createStorefrontRequest(input: StorefrontRequest, portalCl
     const qualifiesForList2 = list3Amount >= 50_000;
     const pricedItems = input.items.map((item) => {
       const product = byId.get(item.productId)!;
+      if (/^OFI-/i.test(product.code)) {
+        const pricing = presentationPriceForLine({ productCode: product.code, productUnit: product.product_unit, prices: { OFI: Number(product.price_list_1) }, priceListName: 'OFI', presentationUnits: product.presentation_units, quantity: item.quantity });
+        return { ...item, name: product.name, unitPrice: pricing.effectiveUnitPrice, total: pricing.subtotal };
+      }
       const presentation = Math.max(1, Number(product.presentation_units ?? 1));
       const volumeQuantity = presentation > 1 ? Math.floor(item.quantity / presentation) * presentation : 0;
       const regularQuantity = item.quantity - volumeQuantity;

@@ -18,6 +18,7 @@ import {
 } from "@/components/ui";
 import { formatCurrency, formatNumber } from "@/lib/format";
 import { DEFAULT_PRICE_LIST_NAME, lineSubtotal, priceForList, resolvePriceListName } from "@/lib/order-pricing";
+import { presentationPriceForLine } from "@/lib/presentation-pricing";
 import { desiredDocumentLabel, saleOrderDocument, saleVatRateForDocument } from "@/lib/receipt-types";
 import type { OrderFormClient, OrderFormPriceList, OrderFormProduct } from "@/lib/orders";
 import { vatAmountsFromNet } from "@/lib/vat-calculation";
@@ -147,16 +148,21 @@ export function QuoteEntryFields({
       const quantity = Math.max(0, Math.trunc(numericInput(line.quantity, 0)));
       const discount = Math.min(100, Math.max(0, numericInput(line.discount, 0)));
       const frozenUnitPrice = numericInput(line.unitPrice ?? "", 0);
-      const unitPrice = isEdit && frozenUnitPrice > 0
+      const officeProduct = /^OFI-/i.test(product.code);
+      const regularPrice = isEdit && frozenUnitPrice > 0 && !officeProduct
         ? frozenUnitPrice
         : priceForList(product.prices, activePriceList);
+      const officePricing = officeProduct
+        ? presentationPriceForLine({ productCode: product.code, productUnit: product.unit, prices: product.prices, priceListName: activePriceList, presentationUnits: product.presentationUnits, quantity, discount })
+        : null;
+      const unitPrice = officePricing?.effectiveUnitPrice ?? regularPrice;
       return {
         ...line,
         product,
         quantity,
         discount,
         unitPrice,
-        subtotal: lineSubtotal(unitPrice, quantity, discount),
+        subtotal: officePricing?.subtotal ?? lineSubtotal(unitPrice, quantity, discount),
       };
     })
     .filter((line): line is NonNullable<typeof line> => Boolean(line));

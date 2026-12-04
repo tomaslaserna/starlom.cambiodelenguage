@@ -19,9 +19,13 @@ export function priceSqlExpression(key: PriceListKey) {
 }
 
 export function dynamicPriceSqlExpression(_key: PriceListKey, selectedMarginAlias = "selected_margin") {
+  const factor = `CASE WHEN p.category_code = 'OFI'
+    THEN COALESCE((SELECT office_anchor.precio_2 FROM margenes office_anchor
+      WHERE office_anchor.empresa_id = p.empresa_id AND office_anchor.codigo = 'OFI' LIMIT 1), 0)
+    ELSE COALESCE(${selectedMarginAlias}.multiplicador, 0) END`;
   return `
     COALESCE(
-      NULLIF(ROUND(COALESCE(p.cost, 0) * COALESCE(${selectedMarginAlias}.multiplicador, 0), 2), 0),
+      NULLIF(ROUND(COALESCE(p.cost, 0) * (${factor}), 2), 0),
       0
     )
   `;

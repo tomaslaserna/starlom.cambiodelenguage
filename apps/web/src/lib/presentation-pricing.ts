@@ -7,6 +7,7 @@ import {
 } from "@/lib/order-pricing";
 
 export type PresentationPriceResult = {
+  officeDiscount: boolean;
   presentationUnits: number;
   improvedQuantity: number;
   regularQuantity: number;
@@ -31,6 +32,8 @@ export function normalizePresentationUnits(value: unknown) {
 }
 
 export function presentationPriceForLine(input: {
+  productCode?: string;
+  productUnit?: string;
   prices: ProductPriceMap;
   priceListName: string | null | undefined;
   presentationUnits: number;
@@ -40,8 +43,12 @@ export function presentationPriceForLine(input: {
   const quantity = Math.max(0, Math.trunc(Number(input.quantity) || 0));
   const presentationUnits = normalizePresentationUnits(input.presentationUnits);
   const regularUnitPrice = money(priceForList(input.prices, input.priceListName));
-  const eligible = normalizePriceListKey(input.priceListName) === "2" && presentationUnits > 1;
-  const candidateImprovedPrice = eligible ? money(priceForList(input.prices, "L1 - suave")) : regularUnitPrice;
+  const officeDiscount = /^OFI-/i.test(input.productCode ?? "");
+  const closedRetailPack = officeDiscount && /^(PAQUETE|CAJA)$/i.test(input.productUnit ?? "");
+  const eligible = (officeDiscount || normalizePriceListKey(input.priceListName) === "2") && (presentationUnits > 1 || closedRetailPack);
+  const candidateImprovedPrice = eligible
+    ? officeDiscount ? money(regularUnitPrice * 0.9) : money(priceForList(input.prices, "L1 - suave"))
+    : regularUnitPrice;
   const improvedUnitPrice = candidateImprovedPrice > 0 ? candidateImprovedPrice : regularUnitPrice;
   const improvedQuantity = eligible ? Math.floor(quantity / presentationUnits) * presentationUnits : 0;
   const regularQuantity = quantity - improvedQuantity;
@@ -66,6 +73,7 @@ export function presentationPriceForLine(input: {
     : regularSubtotal;
 
   return {
+    officeDiscount,
     presentationUnits,
     improvedQuantity,
     regularQuantity,
@@ -88,5 +96,5 @@ export function presentationPriceForLine(input: {
 export function presentationSuggestion(productName: string, result: PresentationPriceResult) {
   if (!result.unitsToNextPresentation) return null;
   const units = result.unitsToNextPresentation;
-  return `Agregando ${units} ${units === 1 ? "unidad" : "unidades"} de ${productName}, completa la presentación de ${result.presentationUnits} y accede al precio L1 para ese bloque.`;
+  return `Agregando ${units} ${units === 1 ? "unidad" : "unidades"} de ${productName}, completa la presentación de ${result.presentationUnits} y accede ${result.officeDiscount ? "al 10% de descuento" : "al precio L1"} para ese bloque.`;
 }

@@ -5,6 +5,7 @@ import { reactivateClientIfInactive } from "@/lib/client-reactivation";
 import { clearReadQueryCache, queryWithCompanyContext, withCompanyContext } from "@/lib/db";
 import { lineSubtotal, money, normalizePriceListKey, resolvePriceListName, type PriceListKey } from "@/lib/order-pricing";
 import { dynamicPriceSqlExpression, productMarginCodeExpression } from "@/lib/product-pricing-sql";
+import { presentationPriceForLine } from "@/lib/presentation-pricing";
 import {
   receiptTypeCode,
   saleOrderDocument,
@@ -467,6 +468,9 @@ async function resolveQuoteProductsFromCatalog(
 
   const result = await client.query<{
     product_id: string;
+    product_code: string;
+    presentation_units: number;
+    product_unit: string;
     description: string;
     quantity: string;
     discount: string;
@@ -480,6 +484,9 @@ async function resolveQuoteProductsFromCatalog(
           AS request(product_id, quantity, discount, sort_order)
       )
       SELECT p.id::text AS product_id,
+             COALESCE(p.sku, '') AS product_code,
+             p.presentation_units,
+             p.unit AS product_unit,
              p.name AS description,
              request.quantity::text,
              request.discount::text,
@@ -511,7 +518,14 @@ async function resolveQuoteProductsFromCatalog(
   return result.rows.map((product) => {
     const quantity = Number(product.quantity);
     const discount = Number(product.discount);
-    const unitPrice = money(frozenPrices.get(product.product_id) ?? Number(product.unit_price));
+    // OFI recalcula desde el precio base: el precio efectivo guardado puede
+    // contener un descuento de una caja que ya no está completa al editar.
+    const officeProduct = /^OFI-/i.test(product.product_code);
+    const regularPrice = money(officeProduct ? Number(product.unit_price) : frozenPrices.get(product.product_id) ?? Number(product.unit_price));
+    const officePricing = officeProduct
+      ? presentationPriceForLine({ productCode: product.product_code, productUnit: product.product_unit, prices: { [priceListName]: regularPrice }, priceListName, presentationUnits: product.presentation_units, quantity, discount })
+      : null;
+    const unitPrice = officePricing?.effectiveUnitPrice ?? regularPrice;
     if (unitPrice <= 0) {
       throw new ApiError(400, `El producto ${product.description} no tiene precio para la lista del cliente`);
     }
@@ -521,7 +535,7 @@ async function resolveQuoteProductsFromCatalog(
       quantity,
       discount,
       unitPrice,
-      subtotal: lineSubtotal(unitPrice, quantity, discount),
+      subtotal: officePricing?.subtotal ?? lineSubtotal(unitPrice, quantity, discount),
     };
   });
 }

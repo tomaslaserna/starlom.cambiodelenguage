@@ -25,6 +25,30 @@ const { presentationPriceForLine, presentationSuggestion } = loadTypeScriptModul
 
 const prices = { "L1 - suave": 80, "L2 - ANCLA": 100 };
 
+test("OFI aplica 10% a cajas completas en cualquier lista y no al sobrante", () => {
+  for (const priceListName of ["L1 - suave", "L2 - ANCLA", "L3", "Minorista"]) {
+    const result = presentationPriceForLine({ productCode: "OFI-008", prices: { [priceListName]: 100 }, priceListName, presentationUnits: 50, quantity: 51 });
+    assert.equal(result.subtotal, 4600);
+    assert.equal(result.improvedQuantity, 50);
+    assert.equal(result.regularQuantity, 1);
+    assert.equal(result.savingsApplied, 500);
+  }
+});
+
+test("OFI sin presentación completa conserva precio y sugiere el descuento correcto", () => {
+  const result = presentationPriceForLine({ productCode: "OFI-008", prices, priceListName: "L2 - ANCLA", presentationUnits: 50, quantity: 49 });
+  assert.equal(result.subtotal, 4900);
+  assert.equal(result.completedSubtotal, 4500);
+  assert.match(presentationSuggestion("Bolígrafo", result), /10%/);
+  assert.doesNotMatch(presentationSuggestion("Bolígrafo", result), /L1/);
+});
+
+test("OFI folios por paquete cerrado descuentan 10%, una herramienta suelta no", () => {
+  const input = { productCode: "OFI-021", prices: { L1: 1500 }, priceListName: "L1", presentationUnits: 1, quantity: 1 };
+  assert.equal(presentationPriceForLine({ ...input, productUnit: "PAQUETE" }).subtotal, 1350);
+  assert.equal(presentationPriceForLine({ ...input, productUnit: "UNIDAD" }).subtotal, 1500);
+});
+
 test("12 unidades de un cliente L2 reciben L1 en el bloque completo", () => {
   const result = presentationPriceForLine({ prices, priceListName: "L2 - ANCLA", presentationUnits: 12, quantity: 12 });
   assert.equal(result.improvedQuantity, 12);

@@ -172,7 +172,7 @@ export function OrderEntryFields({
       if (!product) return null;
       const quantity = Math.max(0, Math.trunc(numericInput(line.quantity, 0)));
       const discount = Math.min(100, Math.max(0, numericInput(line.discount, 0)));
-      const pricing = presentationPriceForLine({ prices: product.prices, priceListName: activePriceList, presentationUnits: product.presentationUnits, quantity, discount });
+      const pricing = presentationPriceForLine({ productCode: product.code, productUnit: product.unit, prices: product.prices, priceListName: activePriceList, presentationUnits: product.presentationUnits, quantity, discount });
       return {
         ...line,
         product,
@@ -264,7 +264,7 @@ export function OrderEntryFields({
   const draftProduct = productMap.get(draftLine.productId) ?? null;
   const draftQuantity = Math.max(0, Math.trunc(numericInput(draftLine.quantity, 0)));
   const draftDiscount = Math.min(100, Math.max(0, numericInput(draftLine.discount, 0)));
-  const draftPricing = draftProduct ? presentationPriceForLine({ prices: draftProduct.prices, priceListName: activePriceList, presentationUnits: draftProduct.presentationUnits, quantity: draftQuantity, discount: draftDiscount }) : null;
+  const draftPricing = draftProduct ? presentationPriceForLine({ productCode: draftProduct.code, productUnit: draftProduct.unit, prices: draftProduct.prices, priceListName: activePriceList, presentationUnits: draftProduct.presentationUnits, quantity: draftQuantity, discount: draftDiscount }) : null;
   const draftUnitPrice = draftPricing?.effectiveUnitPrice ?? 0;
   const draftSubtotal = draftPricing?.subtotal ?? 0;
   const draftHasPrice = draftUnitPrice > 0;

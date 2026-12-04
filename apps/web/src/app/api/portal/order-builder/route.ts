@@ -1,3 +1,5 @@
+import { dynamicPriceSqlExpression } from "@/lib/product-pricing-sql";
+import { presentationPriceForLine } from "@/lib/presentation-pricing";
 import QRCode from "qrcode";
 import { randomUUID } from "node:crypto";
 import { ApiError, handleApiError, ok } from "@/lib/api-response";
@@ -24,7 +26,13 @@ function portalLineTotal(
   quantity: number,
   priceListName: string,
   rapidPayment: boolean,
+  productCode = "",
+  productUnit = "",
 ) {
+  if (/^OFI-/i.test(productCode)) {
+    const result = presentationPriceForLine({ productCode, productUnit, prices, presentationUnits, quantity, priceListName });
+    return { total: result.subtotal, effectiveUnitPrice: result.effectiveUnitPrice };
+  }
   const presentation = Math.max(1, Math.trunc(presentationUnits || 1));
   const volumeQuantity =
     presentation > 1 ? Math.floor(quantity / presentation) * presentation : 0;
@@ -83,6 +91,7 @@ export async function GET(request: Request) {
           name: string;
           image_path: string | null;
           presentation_units: number;
+          product_unit: string;
           available: string;
           prices: Record<string, string | number> | null;
           purchase_count: number;
@@ -90,14 +99,14 @@ export async function GET(request: Request) {
         }>(
           `
         SELECT p.id::text, COALESCE(p.sku,p.category_code,'') AS code, p.name, p.image_path,
-               COALESCE(p.presentation_units,1) AS presentation_units,
+               COALESCE(p.presentation_units,1) AS presentation_units, p.unit AS product_unit,
                GREATEST(COALESCE(stock.real,0)-COALESCE(reserved.qty,0),0)::text AS available,
                COALESCE(price_map.prices,'{}'::jsonb) AS prices,
                COALESCE(history.purchase_count,0)::int AS purchase_count,
                COALESCE(history.usual_quantity,0)::text AS usual_quantity
           FROM products p
           LEFT JOIN margenes m ON m.empresa_id=p.empresa_id AND m.codigo=CASE WHEN NULLIF(REGEXP_REPLACE(UPPER(COALESCE(p.category_code,'')),'[^A-Z0-9]','','g'),'') IS NOT NULL THEN LEFT(REGEXP_REPLACE(UPPER(p.category_code),'[^A-Z0-9]','','g'),10) ELSE 'CAT'||UPPER(SUBSTRING(MD5(COALESCE(p.category,'Sin categoria')) FROM 1 FOR 7)) END
-          LEFT JOIN LATERAL (SELECT jsonb_object_agg(lp.nombre,COALESCE(NULLIF(ROUND(COALESCE(p.cost,0)*COALESCE(ml.multiplicador,0),2),0),0)) prices FROM listas_precio lp LEFT JOIN margenes_listas ml ON ml.empresa_id=lp.empresa_id AND ml.lista_id=lp.id AND ml.codigo=CASE WHEN NULLIF(REGEXP_REPLACE(UPPER(COALESCE(p.category_code,'')),'[^A-Z0-9]','','g'),'') IS NOT NULL THEN LEFT(REGEXP_REPLACE(UPPER(p.category_code),'[^A-Z0-9]','','g'),10) ELSE 'CAT'||UPPER(SUBSTRING(MD5(COALESCE(p.category,'Sin categoria')) FROM 1 FOR 7)) END WHERE lp.empresa_id=p.empresa_id AND lp.activa=1 AND (lp.blocked_until IS NULL OR lp.blocked_until<CURRENT_DATE)) price_map ON true
+          LEFT JOIN LATERAL (SELECT jsonb_object_agg(lp.nombre,${dynamicPriceSqlExpression("1", "ml").trim()}) prices FROM listas_precio lp LEFT JOIN margenes_listas ml ON ml.empresa_id=lp.empresa_id AND ml.lista_id=lp.id AND ml.codigo=CASE WHEN NULLIF(REGEXP_REPLACE(UPPER(COALESCE(p.category_code,'')),'[^A-Z0-9]','','g'),'') IS NOT NULL THEN LEFT(REGEXP_REPLACE(UPPER(p.category_code),'[^A-Z0-9]','','g'),10) ELSE 'CAT'||UPPER(SUBSTRING(MD5(COALESCE(p.category,'Sin categoria')) FROM 1 FOR 7)) END WHERE lp.empresa_id=p.empresa_id AND lp.activa=1 AND (lp.blocked_until IS NULL OR lp.blocked_until<CURRENT_DATE)) price_map ON true
           LEFT JOIN LATERAL (SELECT COALESCE(SUM(CASE WHEN movement_type IN ('entrada_compra','ajuste_positivo') THEN quantity ELSE -quantity END),0) real FROM stock_movements WHERE empresa_id=p.empresa_id AND product_id=p.id) stock ON true
           LEFT JOIN LATERAL (SELECT COALESCE(SUM(si.quantity),0) qty FROM sale_items si JOIN sales s ON s.id=si.sale_id AND s.empresa_id=si.empresa_id WHERE si.empresa_id=p.empresa_id AND si.product_id=p.id AND COALESCE(s.order_status,s.status,'') IN ('cargado','confirmado','pendiente')) reserved ON true
           LEFT JOIN LATERAL (SELECT COUNT(DISTINCT si.sale_id)::int purchase_count, ROUND(AVG(si.quantity)) usual_quantity FROM sale_items si JOIN sales s ON s.id=si.sale_id AND s.empresa_id=si.empresa_id WHERE si.empresa_id=p.empresa_id AND si.product_id=p.id AND s.client_id=$2::uuid) history ON true
@@ -181,6 +190,7 @@ export async function GET(request: Request) {
               ? publicProductImageUrl(row.image_path)
               : null,
             presentationUnits: row.presentation_units,
+            unit: row.product_unit,
             available: Number(row.available),
             usualQuantity: Number(row.usual_quantity),
             purchaseCount: row.purchase_count,
@@ -257,11 +267,13 @@ export async function POST(request: Request) {
         const ids = requested.map((item) => item.productId);
         const rows = await client.query<{
           id: string;
+          code: string;
           name: string;
           presentation_units: number;
+          product_unit: string;
           prices: Record<string, string | number>;
         }>(
-          `SELECT p.id::text,p.name,COALESCE(p.presentation_units,1) presentation_units,COALESCE(jsonb_object_agg(lp.nombre,COALESCE(NULLIF(ROUND(COALESCE(p.cost,0)*COALESCE(ml.multiplicador,0),2),0),0)) FILTER (WHERE lp.id IS NOT NULL),'{}'::jsonb) prices FROM products p LEFT JOIN listas_precio lp ON lp.empresa_id=p.empresa_id AND lp.activa=1 LEFT JOIN margenes_listas ml ON ml.empresa_id=lp.empresa_id AND ml.lista_id=lp.id AND ml.codigo=CASE WHEN NULLIF(REGEXP_REPLACE(UPPER(COALESCE(p.category_code,'')),'[^A-Z0-9]','','g'),'') IS NOT NULL THEN LEFT(REGEXP_REPLACE(UPPER(p.category_code),'[^A-Z0-9]','','g'),10) ELSE 'CAT'||UPPER(SUBSTRING(MD5(COALESCE(p.category,'Sin categoria')) FROM 1 FOR 7)) END WHERE p.empresa_id=$1 AND p.active=true AND p.id=ANY($2::uuid[]) GROUP BY p.id`,
+          `SELECT p.id::text,COALESCE(p.sku,'') AS code,p.name,p.unit AS product_unit,COALESCE(p.presentation_units,1) presentation_units,COALESCE(jsonb_object_agg(lp.nombre,${dynamicPriceSqlExpression("1", "ml").trim()}) FILTER (WHERE lp.id IS NOT NULL),'{}'::jsonb) prices FROM products p LEFT JOIN listas_precio lp ON lp.empresa_id=p.empresa_id AND lp.activa=1 LEFT JOIN margenes_listas ml ON ml.empresa_id=lp.empresa_id AND ml.lista_id=lp.id AND ml.codigo=CASE WHEN NULLIF(REGEXP_REPLACE(UPPER(COALESCE(p.category_code,'')),'[^A-Z0-9]','','g'),'') IS NOT NULL THEN LEFT(REGEXP_REPLACE(UPPER(p.category_code),'[^A-Z0-9]','','g'),10) ELSE 'CAT'||UPPER(SUBSTRING(MD5(COALESCE(p.category,'Sin categoria')) FROM 1 FOR 7)) END WHERE p.empresa_id=$1 AND p.active=true AND p.id=ANY($2::uuid[]) GROUP BY p.id`,
           [identity.companyId, ids],
         );
         if (rows.rows.length !== new Set(ids).size)
@@ -314,6 +326,8 @@ export async function POST(request: Request) {
             Number(item.quantity),
             list,
             rapidPayment,
+            product.code,
+            product.product_unit,
           );
           return {
             ...product,
