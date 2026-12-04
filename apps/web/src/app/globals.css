@@ -139,6 +139,17 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+html.tirra-dialog-open,
+html.tirra-dialog-open body {
+  overflow: hidden !important;
+  overscroll-behavior: none;
+}
+
+html.tirra-dialog-open .seller-mobile-shell > main {
+  overflow: hidden !important;
+  overscroll-behavior: none;
+}
+
 body::before {
   background:
     radial-gradient(

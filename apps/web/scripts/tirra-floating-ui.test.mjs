@@ -5,6 +5,37 @@ import postcss from "postcss";
 
 const component = (name) => new URL(`../src/components/tirra/${name}`, import.meta.url);
 
+test("opening the floating assistant locks every document scroll root and restores it on close", async () => {
+  const { lockTirraBackgroundScroll } = await import("../src/components/tirra/tirra-scroll-lock.ts");
+  const classes = new Set(["existing"]);
+  const documentLike = {
+    documentElement: {
+      classList: {
+        add: (name) => classes.add(name),
+        contains: (name) => classes.has(name),
+        remove: (name) => classes.delete(name),
+      },
+      style: { overflow: "auto", overscrollBehavior: "contain" },
+    },
+    body: { style: { overflow: "scroll", overscrollBehavior: "auto" } },
+  };
+
+  const unlock = lockTirraBackgroundScroll(documentLike);
+
+  assert.equal(documentLike.documentElement.style.overflow, "hidden");
+  assert.equal(documentLike.documentElement.style.overscrollBehavior, "none");
+  assert.equal(documentLike.body.style.overflow, "hidden");
+  assert.equal(documentLike.body.style.overscrollBehavior, "none");
+  assert.equal(classes.has("tirra-dialog-open"), true);
+
+  unlock();
+
+  assert.deepEqual(documentLike.documentElement.style, { overflow: "auto", overscrollBehavior: "contain" });
+  assert.deepEqual(documentLike.body.style, { overflow: "scroll", overscrollBehavior: "auto" });
+  assert.equal(classes.has("tirra-dialog-open"), false);
+  assert.equal(classes.has("existing"), true);
+});
+
 test("ModulePage mounts one internal floating Tirra launcher", async () => {
   const shell = await readFile(new URL("../src/components/module-page.tsx", import.meta.url), "utf8");
   assert.equal((shell.match(/<TirraFloatingAssistant/g) ?? []).length, 1);

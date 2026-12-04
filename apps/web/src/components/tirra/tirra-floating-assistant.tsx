@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { AppIcon } from "@/components/ui";
 import { TirraConversation } from "@/components/tirra/tirra-conversation";
 import { useTirraChat } from "@/components/tirra/tirra-chat-controller";
+import { lockTirraBackgroundScroll } from "@/components/tirra/tirra-scroll-lock";
 
 export function TirraFloatingAssistant() {
   const [mounted, setMounted] = useState(false);
@@ -32,8 +33,7 @@ export function TirraFloatingAssistant() {
     if (!open) return;
     const opener = openerRef.current;
     closeRef.current?.focus();
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    const unlockBackgroundScroll = lockTirraBackgroundScroll(document);
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         requestClose();
@@ -54,7 +54,7 @@ export function TirraFloatingAssistant() {
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => {
-      document.body.style.overflow = previousOverflow;
+      unlockBackgroundScroll();
       window.removeEventListener("keydown", closeOnEscape);
       opener?.focus();
     };
@@ -73,12 +73,12 @@ export function TirraFloatingAssistant() {
           <AppIcon className="h-6 w-6" name="microphone" />
       </button>
       {open ? (
-        <div className="fixed inset-0 z-[90] min-w-0 max-w-[100vw] overflow-hidden">
-          <button aria-label="Cerrar LA TIRRA" className="absolute inset-0 bg-[#0f172a]/35 backdrop-blur-[1px]" onClick={requestClose} type="button" />
+        <div className="fixed inset-0 z-[90] min-w-0 max-w-[100vw] overflow-hidden overscroll-none">
+          <button aria-label="Cerrar LA TIRRA" className="absolute inset-0 touch-none bg-[#0f172a]/35 backdrop-blur-[1px]" onClick={requestClose} type="button" />
           <section
             aria-label="Chat con LA TIRRA"
             aria-modal="true"
-            className="absolute inset-x-0 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] top-16 grid w-full min-w-0 max-w-[100vw] overflow-hidden rounded-t-2xl border border-[#d9e2ef] bg-white shadow-[0_24px_80px_rgba(15,23,42,0.3)] transition motion-reduce:transition-none sm:inset-x-auto sm:bottom-20 sm:right-6 sm:top-auto sm:h-[min(720px,78dvh)] sm:w-[min(440px,calc(100vw-3rem))] sm:rounded-2xl lg:bottom-6"
+            className="absolute inset-x-0 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] top-16 grid w-full min-w-0 max-w-[100vw] overflow-hidden overscroll-none rounded-t-2xl border border-[#d9e2ef] bg-white shadow-[0_24px_80px_rgba(15,23,42,0.3)] transition motion-reduce:transition-none sm:inset-x-auto sm:bottom-20 sm:right-6 sm:top-auto sm:h-[min(720px,78dvh)] sm:w-[min(440px,calc(100vw-3rem))] sm:rounded-2xl lg:bottom-6"
             role="dialog"
             ref={panelRef}
           >

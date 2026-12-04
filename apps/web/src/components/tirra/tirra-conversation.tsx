@@ -61,7 +61,7 @@ export function TirraConversation({ controller, variant, onActivityChange }: { c
 
   return (
     <Card aria-label="Área de conversación con LA TIRRA" className={variant === "page" ? pageClass : "grid h-full min-h-0 grid-rows-[minmax(0,1fr)_auto] overflow-hidden border-0 shadow-none"} id={variant === "page" ? "tirra-conversation" : undefined}>
-      <div aria-live="polite" ref={conversationRef} onScroll={(event) => { const node = event.currentTarget; followConversation.current = node.scrollHeight - node.scrollTop - node.clientHeight < 96; }} className="grid min-h-0 min-w-0 content-start gap-5 overflow-x-hidden overflow-y-auto bg-white p-4 sm:p-6">
+      <div aria-live="polite" ref={conversationRef} onScroll={(event) => { const node = event.currentTarget; followConversation.current = node.scrollHeight - node.scrollTop - node.clientHeight < 96; }} className="grid min-h-0 min-w-0 touch-pan-y content-start gap-5 overflow-x-hidden overflow-y-auto overscroll-contain bg-white p-4 [-webkit-overflow-scrolling:touch] sm:p-6">
         {loadingHistory ? <div className="sr-only">Recuperando tu conversación de las últimas 48 horas…</div> : null}
         {messages.map((message) => (
           <div className={message.role === "user" ? "ml-auto min-w-0 max-w-[92%] sm:max-w-[76%]" : "mr-auto w-full min-w-0 max-w-[1100px] overflow-hidden"} key={message.id}>
