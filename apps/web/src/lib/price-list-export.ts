@@ -33,6 +33,13 @@ export function appendSelectedCategories(params: URLSearchParams, values: readon
   for (const category of normalizeCategories(values)) params.append("category", category);
 }
 
+export function nextCategorySelection(current: readonly string[], category: string, selected: boolean): string[] {
+  const normalized = normalizeCategories(current);
+  if (selected) return normalizeCategories([...normalized, category]);
+  const key = category.trim().normalize("NFKC").toLocaleLowerCase("es");
+  return normalized.filter((value) => value.normalize("NFKC").toLocaleLowerCase("es") !== key);
+}
+
 export function netPriceLegend(): string {
   return "Precios netos expresados en pesos argentinos (ARS), sin IVA. Válidos hasta nuevo aviso o modificación de lista. Sujetos a disponibilidad de stock.";
 }

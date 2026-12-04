@@ -3,19 +3,23 @@
 import { useState } from "react";
 import { Button, Field, Input, Select } from "@/components/ui";
 import type { PriceListRecipient } from "@/lib/price-list-followups";
+import { nextCategorySelection } from "@/lib/price-list-export";
 
 export function PriceListExportForm({
   listId,
   listName,
   customers,
+  categories,
   defaultDate,
 }: {
   listId: number;
   listName: string;
   customers: PriceListRecipient[];
+  categories: string[];
   defaultDate: string;
 }) {
   const [recipientType, setRecipientType] = useState<"cliente" | "prospecto">("prospecto");
+  const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
 
   return (
     <form
@@ -91,6 +95,34 @@ export function PriceListExportForm({
       <Field htmlFor="pdf-filter" label="Filtrar (opcional)">
         <Input id="pdf-filter" name="filter" placeholder="Categoría o proveedor" />
       </Field>
+      <fieldset className="grid gap-2">
+        <legend className="text-sm font-bold text-[#334155]">Rubros incluidos</legend>
+        <p className="text-xs font-semibold text-[#64748b]">Elegí uno o varios. Si no marcás ninguno, se descarga el catálogo completo.</p>
+        <div className="grid max-h-44 gap-2 overflow-y-auto rounded-[9px] border border-[#d9e2ef] bg-[#f8fafc] p-3 sm:grid-cols-2">
+          <label className="flex cursor-pointer items-center gap-2 text-sm font-bold text-[#0f172a]">
+            <input
+              checked={selectedCategories.length === 0}
+              className="h-4 w-4 accent-[#2563eb]"
+              onChange={() => setSelectedCategories([])}
+              type="checkbox"
+            />
+            Catálogo completo
+          </label>
+          {categories.map((category) => (
+            <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-[#334155]" key={category}>
+              <input
+                checked={selectedCategories.includes(category)}
+                className="h-4 w-4 accent-[#2563eb]"
+                name="category"
+                onChange={(event) => setSelectedCategories((current) => nextCategorySelection(current, category, event.target.checked))}
+                type="checkbox"
+                value={category}
+              />
+              {category}
+            </label>
+          ))}
+        </div>
+      </fieldset>
       <p className="text-xs font-semibold text-[#64748b]">El PDF muestra precios netos, sin IVA.</p>
       <Button type="submit">Registrar y generar PDF</Button>
     </form>

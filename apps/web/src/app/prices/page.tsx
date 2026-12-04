@@ -18,7 +18,7 @@ import {
   PageHeader,
   Toolbar,
 } from "@/components/ui";
-import { listSalePrices } from "@/lib/catalog";
+import { listProductCategories, listSalePrices } from "@/lib/catalog";
 import { listPriceLists } from "@/lib/pricing";
 import { formatCurrency } from "@/lib/format";
 import { localDateIso } from "@/lib/timezone";
@@ -44,10 +44,11 @@ export default async function PricesPage({ searchParams }: PricesPageProps) {
   if (!(await sessionCanReadProducts(session))) redirect("/");
 
   const params = await searchParams;
-  const [lists, result, exportRecipients] = await Promise.all([
+  const [lists, result, exportRecipients, productCategories] = await Promise.all([
     listPriceLists(session.companyId),
     listSalePrices({ companyId: session.companyId, query: params.q, page: params.page, pageSize: "25" }),
     listPriceListRecipients(session.companyId),
+    listProductCategories(session.companyId),
   ]);
 
   const requestedListId = Number(params.list);
@@ -141,7 +142,7 @@ export default async function PricesPage({ searchParams }: PricesPageProps) {
                   <summary className="inline-flex h-[var(--control-height-md)] cursor-pointer list-none items-center rounded-[9px] border border-[#d9e2ef] bg-white px-4 text-sm font-bold text-[#334155] shadow-[var(--shadow-xs)] hover:border-[#2563eb]">
                     Exportar PDF
                   </summary>
-                  <PriceListExportForm customers={exportRecipients} defaultDate={localDateIso()} listId={activeList.id} listName={activeList.name} />
+                  <PriceListExportForm categories={productCategories} customers={exportRecipients} defaultDate={localDateIso()} listId={activeList.id} listName={activeList.name} />
                 </details>
               ) : null}
               {canCreateProducts ? <ButtonLink href="/prices/new" variant="outline">Nuevo producto</ButtonLink> : null}

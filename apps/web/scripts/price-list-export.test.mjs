@@ -36,3 +36,16 @@ test("la exportación transporta cada rubro como un parámetro repetible", () =>
   priceListExport.appendSelectedCategories(params, ["Papelería", "Librería", "Papelería"]);
   assert.equal(params.toString(), "list=2&category=Papeler%C3%ADa&category=Librer%C3%ADa");
 });
+
+test("el selector combina y quita rubros sin afectar los demás", () => {
+  assert.equal(typeof priceListExport.nextCategorySelection, "function");
+  assert.deepEqual(priceListExport.nextCategorySelection([], "Papelería", true), ["Papelería"]);
+  assert.deepEqual(
+    priceListExport.nextCategorySelection(["Papelería"], "Librería", true),
+    ["Papelería", "Librería"],
+  );
+  assert.deepEqual(
+    priceListExport.nextCategorySelection(["Papelería", "Librería"], "Papelería", false),
+    ["Librería"],
+  );
+});
