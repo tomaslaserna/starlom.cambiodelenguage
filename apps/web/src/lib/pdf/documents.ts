@@ -8,9 +8,13 @@ import { collapsePaymentAllocations } from "@/lib/customer-accounts";
 import { normalizedOrderStatusSql } from "@/lib/order-status";
 import { dynamicPriceSqlExpression, productMarginCodeExpression } from "@/lib/product-pricing-sql";
 import {
+  categoryScopeLabel,
+  matchesSelectedCategory,
   netPriceLegend,
+  normalizeCategories,
   normalizeGroupBy,
   normalizeStock,
+  priceListFilename,
   type PriceListGroupBy,
   type PriceListStock,
 } from "@/lib/price-list-export";
@@ -1358,12 +1362,14 @@ export type PriceListPdfOptions = {
   stock?: PriceListStock;
   groupBy?: PriceListGroupBy;
   filter?: string;
+  categories?: string[];
 };
 
 export async function buildPriceListPdf(companyId: number, options: PriceListPdfOptions) {
   const stock = normalizeStock(options.stock);
   const groupBy = normalizeGroupBy(options.groupBy);
   const filter = (options.filter ?? "").trim().toLocaleLowerCase("es");
+  const categories = normalizeCategories(options.categories ?? []);
   const vigencia = options.vigencia && /^\d{4}-\d{2}-\d{2}$/.test(options.vigencia) ? options.vigencia : localDateIso();
 
   const listRow = await queryWithCompanyContext<{ id: number; nombre: string }>(
@@ -1416,12 +1422,17 @@ export async function buildPriceListPdf(companyId: number, options: PriceListPdf
   const rows = result.rows.filter((row) => {
     if (Number(row.precio) <= 0) return false;
     if (stock === "con" && Number(row.stock_real) <= 0) return false;
+    if (!matchesSelectedCategory(row.categoria, categories)) return false;
     if (filter) {
       const groupValue = (groupBy === "proveedor" ? row.proveedor : row.categoria).toLocaleLowerCase("es");
       if (!groupValue.includes(filter)) return false;
     }
     return true;
   });
+
+  if (categories.length > 0 && rows.length === 0) {
+    throw new ApiError(400, "No hay productos con precio para los rubros y filtros seleccionados");
+  }
 
   // Agrupa preservando el orden alfabetico de los grupos.
   const groups = new Map<string, typeof rows>();
@@ -1433,13 +1444,13 @@ export async function buildPriceListPdf(companyId: number, options: PriceListPdf
   }
   const orderedGroups = Array.from(groups.entries()).sort((a, b) => a[0].localeCompare(b[0], "es"));
 
-  return createPdfFile(`lista_precios_${safeFilename(listName)}.pdf`, ({ pdf }) => {
+  return createPdfFile(priceListFilename(listName, categories), ({ pdf }) => {
     pdf.drawHeader({
       title: "Lista de precios",
       code: "LP",
       number: listName,
       date: pdfDate(vigencia),
-      extra: ["Precios netos · sin IVA", `Productos: ${rows.length}`],
+      extra: ["Precios netos · sin IVA", categoryScopeLabel(categories), `Productos: ${rows.length}`],
       footerLeft: "Lista de precios",
       footerRight: listName,
       continuationSubject: listName,

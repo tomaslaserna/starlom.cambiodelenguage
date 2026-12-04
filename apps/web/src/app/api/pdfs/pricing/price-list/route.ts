@@ -20,6 +20,7 @@ export async function GET(request: NextRequest) {
       stock: params.get("stock") === "con" ? "con" : "todos",
       groupBy: params.get("groupBy") === "proveedor" ? "proveedor" : "categoria",
       filter: params.get("filter") ?? undefined,
+      categories: params.getAll("category"),
     });
     return pdfResponse(file, params.get("download") !== "1");
   } catch (error) {

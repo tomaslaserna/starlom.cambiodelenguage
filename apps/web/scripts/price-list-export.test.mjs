@@ -49,3 +49,24 @@ test("el selector combina y quita rubros sin afectar los demás", () => {
     ["Librería"],
   );
 });
+
+test("el filtro de rubros es exacto, sin distinguir mayúsculas", () => {
+  assert.equal(typeof priceListExport.matchesSelectedCategory, "function");
+  assert.equal(priceListExport.matchesSelectedCategory("Librería", []), true);
+  assert.equal(priceListExport.matchesSelectedCategory("Librería", ["librería"]), true);
+  assert.equal(priceListExport.matchesSelectedCategory("Papelería", ["Librería"]), false);
+  assert.equal(priceListExport.matchesSelectedCategory("Librería escolar", ["Librería"]), false);
+});
+
+test("el archivo identifica un rubro y conserva el nombre histórico para catálogo completo", () => {
+  assert.equal(typeof priceListExport.priceListFilename, "function");
+  assert.equal(priceListExport.priceListFilename("L1 - VOLUMEN", []), "lista_precios_L1_-_VOLUMEN.pdf");
+  assert.equal(priceListExport.priceListFilename("L1 - VOLUMEN", ["Librería"]), "lista_precios_L1_-_VOLUMEN_Libreria.pdf");
+  assert.equal(priceListExport.priceListFilename("L1 - VOLUMEN", ["Librería", "Papelería"]), "lista_precios_L1_-_VOLUMEN_seleccion.pdf");
+});
+
+test("el encabezado resume los rubros elegidos", () => {
+  assert.equal(typeof priceListExport.categoryScopeLabel, "function");
+  assert.equal(priceListExport.categoryScopeLabel([]), "Catálogo completo");
+  assert.equal(priceListExport.categoryScopeLabel(["Librería", "Papelería"]), "Rubros: Librería, Papelería");
+});

@@ -40,6 +40,37 @@ export function nextCategorySelection(current: readonly string[], category: stri
   return normalized.filter((value) => value.normalize("NFKC").toLocaleLowerCase("es") !== key);
 }
 
+function categoryKey(value: string) {
+  return value.trim().normalize("NFKC").toLocaleLowerCase("es");
+}
+
+export function matchesSelectedCategory(category: string, selectedCategories: readonly string[]): boolean {
+  const selected = normalizeCategories(selectedCategories);
+  if (selected.length === 0) return true;
+  const key = categoryKey(category);
+  return selected.some((value) => categoryKey(value) === key);
+}
+
+function safeExportFilename(value: string) {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9._-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 80);
+}
+
+export function priceListFilename(listName: string, selectedCategories: readonly string[]): string {
+  const selected = normalizeCategories(selectedCategories);
+  const scope = selected.length === 1 ? `_${safeExportFilename(selected[0])}` : selected.length > 1 ? "_seleccion" : "";
+  return `lista_precios_${safeExportFilename(listName)}${scope}.pdf`;
+}
+
+export function categoryScopeLabel(selectedCategories: readonly string[]): string {
+  const selected = normalizeCategories(selectedCategories);
+  return selected.length > 0 ? `Rubros: ${selected.join(", ")}` : "Catálogo completo";
+}
+
 export function netPriceLegend(): string {
   return "Precios netos expresados en pesos argentinos (ARS), sin IVA. Válidos hasta nuevo aviso o modificación de lista. Sujetos a disponibilidad de stock.";
 }
