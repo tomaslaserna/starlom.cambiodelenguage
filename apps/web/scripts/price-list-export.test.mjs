@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  netPriceLegend,
-  normalizeGroupBy,
-  normalizeStock,
-} from "../src/lib/price-list-export.ts";
+import * as priceListExport from "../src/lib/price-list-export.ts";
+
+const { netPriceLegend, normalizeGroupBy, normalizeStock } = priceListExport;
 
 test("normalizeStock: con/todos, default todos", () => {
   assert.equal(normalizeStock("con"), "con");
@@ -21,4 +19,20 @@ test("normalizeGroupBy: categoria/proveedor, default categoria", () => {
 test("la leyenda fija precios netos sin IVA", () => {
   assert.match(netPriceLegend(), /precios netos/i);
   assert.match(netPriceLegend(), /sin IVA/i);
+});
+
+test("los rubros se limpian y deduplican sin perder tildes", () => {
+  assert.equal(typeof priceListExport.normalizeCategories, "function");
+  assert.deepEqual(
+    priceListExport.normalizeCategories(["  Papelería ", "Librería", "Papelería", ""]),
+    ["Papelería", "Librería"],
+  );
+  assert.deepEqual(priceListExport.normalizeCategories(["__all__", "Limpieza"]), []);
+});
+
+test("la exportación transporta cada rubro como un parámetro repetible", () => {
+  assert.equal(typeof priceListExport.appendSelectedCategories, "function");
+  const params = new URLSearchParams("list=2");
+  priceListExport.appendSelectedCategories(params, ["Papelería", "Librería", "Papelería"]);
+  assert.equal(params.toString(), "list=2&category=Papeler%C3%ADa&category=Librer%C3%ADa");
 });

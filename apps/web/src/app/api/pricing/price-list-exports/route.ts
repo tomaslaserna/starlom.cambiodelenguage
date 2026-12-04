@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { handleApiError } from "@/lib/api-response";
 import { recordPriceListShare } from "@/lib/price-list-followups";
+import { appendSelectedCategories } from "@/lib/price-list-export";
 import { requireApiSession } from "@/lib/route-auth";
 
 export const runtime = "nodejs";
@@ -34,6 +35,10 @@ export async function POST(request: NextRequest) {
       const field = value(form, key);
       if (field) pdfUrl.searchParams.set(key, field);
     }
+    appendSelectedCategories(
+      pdfUrl.searchParams,
+      form.getAll("category").filter((entry): entry is string => typeof entry === "string"),
+    );
     pdfUrl.searchParams.set("download", "1");
     return NextResponse.redirect(pdfUrl, 303);
   } catch (error) {

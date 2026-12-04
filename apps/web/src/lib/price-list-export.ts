@@ -12,6 +12,27 @@ export function normalizeGroupBy(value: string | null | undefined): PriceListGro
   return value === "proveedor" ? "proveedor" : "categoria";
 }
 
+export function normalizeCategories(values: readonly string[]): string[] {
+  const cleaned = values
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0 && value.length <= 80);
+  if (cleaned.some((value) => value === "__all__")) {
+    return [];
+  }
+  const unique = new Map<string, string>();
+  for (const value of cleaned) {
+    const key = value.normalize("NFKC").toLocaleLowerCase("es");
+    if (!unique.has(key)) unique.set(key, value);
+    if (unique.size >= 20) break;
+  }
+  return Array.from(unique.values());
+}
+
+export function appendSelectedCategories(params: URLSearchParams, values: readonly string[]) {
+  params.delete("category");
+  for (const category of normalizeCategories(values)) params.append("category", category);
+}
+
 export function netPriceLegend(): string {
   return "Precios netos expresados en pesos argentinos (ARS), sin IVA. Válidos hasta nuevo aviso o modificación de lista. Sujetos a disponibilidad de stock.";
 }
