@@ -70,6 +70,7 @@ async function loadReadModel({ role = "admin", rows = [] } = {}) {
   const exports = {};
   const dependencies = {
     "@/lib/auth": { isStaffRole: () => role !== "cliente", normalizeRole: (value) => value },
+    "@/lib/customer-access": { customerAccessIds: async () => null },
     "@/lib/crm": { hasAllCustomerAccess: async () => false, sellerCandidates: () => ["VENDEDOR"] },
     "@/lib/db": { queryWithCompanyContext: async (...args) => { calls.push(args); return { rows }; } },
     "@/lib/order-status": await import("../src/lib/order-status.ts"),
