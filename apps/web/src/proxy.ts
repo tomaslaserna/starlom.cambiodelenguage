@@ -17,6 +17,8 @@ const DOT_PROTOCOL_ENDPOINTS = new Set([
   "/api/supervisor-lab/oauth/register",
   "/api/supervisor-lab/oauth/token",
   "/api/supervisor-lab/oauth/revoke",
+  "/api/tirra/shortcuts/prepare",
+  "/api/tirra/shortcuts/confirm",
 ]);
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 

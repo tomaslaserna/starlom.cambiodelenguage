@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import ts from 'typescript';
 import * as domain from '../src/lib/tirra-capture-domain.ts';
+import * as shortcutCore from '../src/lib/tirra-shortcuts-core.ts';
 const require=createRequire(import.meta.url);
 function load(path,aliases={}){const m={exports:{}};const js=ts.transpileModule(readFileSync(new URL('../src/'+path,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;Function('require','module','exports',js)(s=>aliases[s]??require(s),m,m.exports);return m.exports;}
 class ApiError extends Error{constructor(status,message){super(message);this.status=status;}}
@@ -16,6 +17,7 @@ function routes({identity=session,authenticated=true}={}){
   '@/lib/route-auth':{requireApiSession:async p=>{calls.permissions.push(p);if(!authenticated)throw new ApiError(401,'No autenticado');return identity;}},
   '@/lib/tirra-capture-access':{assertCapturePilot:s=>{if(!domain.isCapturePilot(s))throw new ApiError(403,'Piloto restringido');},searchCaptureCustomers:async()=>{calls.lookups++;return [{id:'one',name:'Cliente 1'},{id:'two',name:'Cliente 2'}];}},
   '@/lib/tirra-capture-domain':domain,
+  '@/lib/tirra-shortcuts-core':shortcutCore,
   '@/lib/supervisor-lab/availability':{assertSupervisorAiConfigured:()=>{}},
   '@/lib/supervisor-lab/agent':{getSupervisorModelSettings:()=>({model:'mock'})},
   '@/lib/customer-access':{assertCustomerAccess:async(s,id)=>{calls.access.push([s.userId,id]);}},
@@ -23,6 +25,7 @@ function routes({identity=session,authenticated=true}={}){
   '@/lib/tirra-capture-core':{appendCapturedNote:async()=>({customerId:'one',customerName:'Cliente 1'})},
   '@/lib/timezone':{localDateIso:()=> '2026-12-04'},
  };
+ aliases['@/lib/tirra-capture-preview']=load('lib/tirra-capture-preview.ts',aliases);
  return {calls,preview:load('app/api/tirra/capture/preview/route.ts',aliases),confirm:load('app/api/tirra/capture/confirm/route.ts',aliases)};
 }
 const jsonRequest=data=>new Request('https://erp.test/api/tirra/capture/confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
