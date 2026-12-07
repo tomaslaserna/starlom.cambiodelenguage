@@ -79,7 +79,7 @@ export function PushNotificationSettings() {
     try {
       const permission = await Notification.requestPermission();
       if (permission !== "granted") {
-        setMessage("El permiso fue rechazado. Podés habilitarlo desde la configuración del celular.");
+        setMessage("El permiso fue rechazado en este dispositivo. Habilitalo desde la configuración del navegador o del teléfono.");
         return;
       }
       const registration = await navigator.serviceWorker.ready;
@@ -146,7 +146,7 @@ export function PushNotificationSettings() {
   }
 
   if (permissionDenied) {
-    return <p className="px-2 py-1 text-xs leading-relaxed text-[#b42318]">Este dispositivo no recibe notificaciones porque el permiso está bloqueado. Habilitalo desde la configuración del celular.</p>;
+    return <p className="px-2 py-1 text-xs leading-relaxed text-[#b42318]">Este dispositivo no recibe notificaciones porque el permiso está bloqueado. Habilitalo desde la configuración del navegador o del teléfono y volvé a abrir Starlim.</p>;
   }
 
   return (
@@ -154,13 +154,18 @@ export function PushNotificationSettings() {
       <p className={cn("px-1 text-[11px] font-bold leading-relaxed", enabled ? "text-[#067647]" : "text-[#64748b]")}>
         {enabled ? "Notificaciones activas en este dispositivo" : "Este dispositivo no recibe notificaciones"}
       </p>
+      {!enabled ? (
+        <p className="px-1 text-[11px] leading-relaxed text-[#64748b]">
+          Cada celular o computadora se activa por separado. Para habilitar otro teléfono, abrí Starlim allí con el usuario correspondiente.
+        </p>
+      ) : null}
       <button
         className="w-full rounded-lg border border-[#bfd2ee] bg-white px-3 py-2 text-xs font-bold text-[#075ac7] hover:bg-[#eef5ff] disabled:cursor-wait disabled:opacity-60"
         disabled={busy || (!enabled && !publicKey)}
         onClick={() => void (enabled ? disable() : enable())}
         type="button"
       >
-        {busy ? "Actualizando…" : enabled ? "Desactivar notificaciones del celular" : "Activar notificaciones del celular"}
+        {busy ? "Actualizando…" : enabled ? "Desactivar en este dispositivo" : "Activar en este dispositivo"}
       </button>
       {enabled ? (
         <div className="flex flex-wrap gap-3 px-1 text-xs font-semibold text-[#475569]">

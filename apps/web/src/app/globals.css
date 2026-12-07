@@ -150,6 +150,17 @@ html.tirra-dialog-open .seller-mobile-shell > main {
   overscroll-behavior: none;
 }
 
+html.notification-panel-open,
+html.notification-panel-open body {
+  overflow: hidden !important;
+  overscroll-behavior: none;
+}
+
+html.notification-panel-open .seller-mobile-shell > main {
+  overflow: hidden !important;
+  overscroll-behavior: none;
+}
+
 body::before {
   background:
     radial-gradient(

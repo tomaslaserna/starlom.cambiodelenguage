@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { lockNotificationBackgroundScroll } from "@/components/notification-scroll-lock";
 import { AppIcon, cn } from "@/components/ui";
 import { PushNotificationSettings } from "@/components/push-notification-settings";
 import { useVisibilityAwarePolling } from "@/components/use-visibility-aware-polling";
@@ -98,6 +99,7 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
   if (!state) throw new Error("NotificationBell requires NotificationBellProvider");
   const { snapshot, employeeKey } = state;
   const detailsRef = useRef<HTMLDetailsElement>(null);
+  const [panelOpen, setPanelOpen] = useState(false);
   const [muted, setMuted] = useState(false);
   const storageKey = "starlim:bell:" + employeeKey;
   useEffect(() => {
@@ -112,6 +114,11 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
       window.removeEventListener("starlim-bell-preference", sync);
     };
   }, [storageKey]);
+
+  useEffect(() => {
+    if (!panelOpen) return;
+    return lockNotificationBackgroundScroll(document);
+  }, [panelOpen]);
 
   useEffect(() => {
     const panel = detailsRef.current;
@@ -177,7 +184,11 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
 
   const badge = snapshot.pendingCount > 99 ? "99+" : String(snapshot.pendingCount);
   return (
-    <details className="group relative" ref={detailsRef}>
+    <details
+      className="group relative"
+      onToggle={(event) => setPanelOpen(event.currentTarget.open)}
+      ref={detailsRef}
+    >
       <summary
         aria-label={`Notificaciones: ${snapshot.pendingCount} pendientes`}
         className={cn(
@@ -195,7 +206,15 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
           </span>
         ) : null}
       </summary>
-      <div className="fixed left-3 right-3 top-[4.5rem] z-50 max-h-[min(72vh,620px)] overflow-hidden rounded-2xl border border-[#d9e2ef] bg-white text-[#0f172a] shadow-[0_24px_70px_rgba(15,23,42,0.22)] sm:absolute sm:left-auto sm:right-0 sm:top-[calc(100%+0.65rem)] sm:w-[430px]">
+      {panelOpen ? (
+        <button
+          aria-label="Cerrar centro de notificaciones"
+          className="fixed inset-0 z-40 bg-slate-950/15 sm:hidden"
+          onClick={() => { if (detailsRef.current) detailsRef.current.open = false; }}
+          type="button"
+        />
+      ) : null}
+      <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-3 right-3 top-[4.5rem] z-50 grid min-h-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-2xl border border-[#d9e2ef] bg-white text-[#0f172a] shadow-[0_24px_70px_rgba(15,23,42,0.22)] sm:absolute sm:bottom-auto sm:left-auto sm:right-0 sm:top-[calc(100%+0.65rem)] sm:max-h-[min(72vh,620px)] sm:w-[430px]">
         <div className="flex items-start justify-between gap-3 border-b border-[#e2e8f0] bg-[linear-gradient(135deg,#f8fbff,#eef5ff)] px-4 py-3.5">
           <div>
             <h2 className="text-sm font-black">Centro de notificaciones</h2>
@@ -205,39 +224,41 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
             {snapshot.urgentCount > 0 ? `${snapshot.urgentCount} urgentes` : "Al dia"}
           </div>
         </div>
-        <div className="max-h-[min(58vh,500px)] overflow-y-auto overscroll-contain p-2">
-          {snapshot.items.length > 0 ? snapshot.items.map((item) => (
-            <Link
-              className={cn("mb-2 block rounded-xl border border-[#e2e8f0] border-l-4 p-3 transition hover:-translate-y-px hover:border-[#93b4e7] hover:shadow-sm", notificationTone(item.priority))}
-              href={item.href}
-              key={item.id}
-              onClick={() => { if (detailsRef.current) detailsRef.current.open = false; }}
-            >
-              <div className="flex items-start justify-between gap-3">
-                <strong className="text-sm leading-snug">{item.title}</strong>
-                <span className="shrink-0 rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-black uppercase tracking-wide text-[#64748b]">{categoryLabel(item.category)}</span>
+        <div className="min-h-0 touch-pan-y overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch]">
+          <div className="p-2">
+            {snapshot.items.length > 0 ? snapshot.items.map((item) => (
+              <Link
+                className={cn("mb-2 block rounded-xl border border-[#e2e8f0] border-l-4 p-3 transition hover:-translate-y-px hover:border-[#93b4e7] hover:shadow-sm", notificationTone(item.priority))}
+                href={item.href}
+                key={item.id}
+                onClick={() => { if (detailsRef.current) detailsRef.current.open = false; }}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <strong className="text-sm leading-snug">{item.title}</strong>
+                  <span className="shrink-0 rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-black uppercase tracking-wide text-[#64748b]">{categoryLabel(item.category)}</span>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-[#64748b]">{item.detail}</p>
+              </Link>
+            )) : (
+              <div className="grid place-items-center px-6 py-10 text-center">
+                <div className="grid h-11 w-11 place-items-center rounded-full bg-[#dcfce7] text-[#15803d]"><AppIcon name="bell" /></div>
+                <strong className="mt-3 text-sm">No hay pendientes importantes</strong>
+                <p className="mt-1 text-xs text-[#64748b]">La campana se actualizara cuando aparezca una accion nueva.</p>
               </div>
-              <p className="mt-1 text-xs leading-relaxed text-[#64748b]">{item.detail}</p>
-            </Link>
-          )) : (
-            <div className="grid place-items-center px-6 py-10 text-center">
-              <div className="grid h-11 w-11 place-items-center rounded-full bg-[#dcfce7] text-[#15803d]"><AppIcon name="bell" /></div>
-              <strong className="mt-3 text-sm">No hay pendientes importantes</strong>
-              <p className="mt-1 text-xs text-[#64748b]">La campana se actualizara cuando aparezca una accion nueva.</p>
-            </div>
-          )}
-        </div>
-        <div className="space-y-2 border-t border-[#e2e8f0] px-4 py-2.5 text-center text-[11px] font-medium text-[#64748b]">
-          <PushNotificationSettings />
-          <button type="button" aria-pressed={!muted} onClick={() => {
-            setMuted(!muted);
-            try {
-              localStorage.setItem(storageKey + ":mute", muted ? "0" : "1");
-              window.dispatchEvent(new Event("starlim-bell-preference"));
-            } catch { /* Keep the preference for this page. */ }
-          }} className="rounded px-2 py-1 hover:bg-slate-100">
-            {muted ? "Sonido silenciado · Activar" : "Sonido activo · Silenciar"}
-          </button>
+            )}
+          </div>
+          <div className="space-y-2 border-t border-[#e2e8f0] px-4 py-2.5 text-center text-[11px] font-medium text-[#64748b]">
+            <PushNotificationSettings />
+            <button type="button" aria-pressed={!muted} onClick={() => {
+              setMuted(!muted);
+              try {
+                localStorage.setItem(storageKey + ":mute", muted ? "0" : "1");
+                window.dispatchEvent(new Event("starlim-bell-preference"));
+              } catch { /* Keep the preference for this page. */ }
+            }} className="rounded px-2 py-1 hover:bg-slate-100">
+              {muted ? "Sonido silenciado · Activar" : "Sonido activo · Silenciar"}
+            </button>
+          </div>
         </div>
       </div>
     </details>

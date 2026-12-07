@@ -24,6 +24,39 @@ test("notification settings make this device's activation status explicit", () =
   assert.match(source, /Notification\.permission === "denied"/);
 });
 
+test("opening mobile notifications locks the page behind the panel and restores it on close", async () => {
+  const { lockNotificationBackgroundScroll } = await import(
+    "../src/components/notification-scroll-lock.ts"
+  );
+  const classes = new Set(["existing"]);
+  const documentLike = {
+    documentElement: {
+      classList: {
+        add: (name) => classes.add(name),
+        contains: (name) => classes.has(name),
+        remove: (name) => classes.delete(name),
+      },
+      style: { overflow: "auto", overscrollBehavior: "contain" },
+    },
+    body: { style: { overflow: "scroll", overscrollBehavior: "auto" } },
+  };
+
+  const unlock = lockNotificationBackgroundScroll(documentLike);
+
+  assert.equal(documentLike.documentElement.style.overflow, "hidden");
+  assert.equal(documentLike.documentElement.style.overscrollBehavior, "none");
+  assert.equal(documentLike.body.style.overflow, "hidden");
+  assert.equal(documentLike.body.style.overscrollBehavior, "none");
+  assert.equal(classes.has("notification-panel-open"), true);
+
+  unlock();
+
+  assert.deepEqual(documentLike.documentElement.style, { overflow: "auto", overscrollBehavior: "contain" });
+  assert.deepEqual(documentLike.body.style, { overflow: "scroll", overscrollBehavior: "auto" });
+  assert.equal(classes.has("notification-panel-open"), false);
+  assert.equal(classes.has("existing"), true);
+});
+
 function loadWorker() {
   const listeners = new Map();
   const shown = [];
