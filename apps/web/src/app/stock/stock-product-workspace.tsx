@@ -25,7 +25,7 @@ export function StockProductWorkspace({ action, canEdit, idempotencyKey }: Stock
       products.map((product) => ({
         value: product.id,
         label: product.name,
-        description: `Físico ${formatNumber(product.stock)} · Reservado ${formatNumber(product.reservedStock)} · Disponible ${formatNumber(product.availableStock)} · Por ingresar ${formatNumber(product.pendingPurchase)}`,
+        description: `${product.active ? "" : "INACTIVO · "}Físico ${formatNumber(product.stock)} · Reservado ${formatNumber(product.reservedStock)} · Disponible ${formatNumber(product.availableStock)} · Por ingresar ${formatNumber(product.pendingPurchase)}`,
         searchText: `${product.code} ${product.categoryCode} ${product.supplier}`,
         availableStock: product.stock,
       })),

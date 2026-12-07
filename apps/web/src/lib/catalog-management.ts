@@ -119,6 +119,7 @@ export type ProductDetail = {
   stock: number;
   description: string;
   presentationUnits: number;
+  active: boolean;
 };
 
 export type ProductUpdateInput = {
@@ -353,6 +354,7 @@ function mapProduct(row: {
   stock: string;
   description: string | null;
   presentation_units: number;
+  active?: boolean;
 }): ProductDetail {
   return {
     id: row.id,
@@ -367,6 +369,7 @@ function mapProduct(row: {
     stock: Number(row.stock),
     description: row.description ?? "",
     presentationUnits: Number(row.presentation_units ?? 1),
+    active: row.active ?? true,
   };
 }
 
@@ -958,14 +961,14 @@ export async function deleteSupplier(companyId: number, id: string) {
   return { id };
 }
 
-export async function getProduct(companyId: number, id: string) {
+export async function getProduct(companyId: number, id: string, includeInactive = false) {
   const result = await queryWithCompanyContext<Parameters<typeof mapProduct>[0]>(
     companyId,
     `
       SELECT p.id::text AS id, p.sku, p.category, p.category_code, p.supplier_id::text, p.brand,
              COALESCE(s.display_name, '') AS supplier_name,
              p.name, p.cost::text, p.presentation_units, '' AS description,
-             COALESCE(stock.current_stock, 0)::text AS stock
+             COALESCE(stock.current_stock, 0)::text AS stock, p.active
       FROM products p
       LEFT JOIN suppliers s ON s.id = p.supplier_id AND s.empresa_id = p.empresa_id
       LEFT JOIN LATERAL (
@@ -975,15 +978,63 @@ export async function getProduct(companyId: number, id: string) {
         FROM stock_movements sm
         WHERE sm.product_id = p.id AND sm.empresa_id = p.empresa_id
       ) stock ON true
-      WHERE p.id = $1::uuid AND p.empresa_id = $2 AND p.active = true
+      WHERE p.id = $1::uuid AND p.empresa_id = $2 AND ($3::boolean OR p.active = true)
       LIMIT 1
     `,
-    [id, companyId],
+    [id, companyId, includeInactive],
   );
 
   const row = result.rows[0];
   if (!row) throw new ApiError(404, "Producto no encontrado");
   return mapProduct(row);
+}
+
+export async function listInactiveProducts(input: ListInput = {}): Promise<ListResult<ProductDetail>> {
+  const companyId = input.companyId ?? DEFAULT_COMPANY_ID;
+  const query = input.query?.trim() ?? "";
+  const pagination = parsePagination(input);
+  const params: unknown[] = [companyId];
+  const filters = ["p.empresa_id = $1", "p.active = false"];
+  if (query) {
+    params.push(searchPattern(query));
+    filters.push(`(p.name ILIKE $${params.length} ESCAPE '\\' OR COALESCE(p.sku, '') ILIKE $${params.length} ESCAPE '\\' OR COALESCE(p.category, '') ILIKE $${params.length} ESCAPE '\\')`);
+  }
+  const where = filters.join(" AND ");
+  const count = await queryWithCompanyContext<{ total: string }>(companyId, `SELECT COUNT(*)::text total FROM products p WHERE ${where}`, params);
+  params.push(pagination.pageSize, pagination.offset);
+  const rows = await queryWithCompanyContext<Parameters<typeof mapProduct>[0]>(companyId, `
+    SELECT p.id::text, p.sku, p.category, p.category_code, p.supplier_id::text, p.brand,
+           COALESCE(s.display_name, '') supplier_name, p.name, p.cost::text, p.presentation_units,
+           '' description, COALESCE(SUM(CASE WHEN sm.movement_type IN ('entrada_compra','ajuste_positivo') THEN sm.quantity WHEN sm.movement_type IN ('salida_venta','ajuste_negativo') THEN -sm.quantity ELSE 0 END),0)::text stock,
+           p.active
+    FROM products p
+    LEFT JOIN suppliers s ON s.id=p.supplier_id AND s.empresa_id=p.empresa_id
+    LEFT JOIN stock_movements sm ON sm.product_id=p.id AND sm.empresa_id=p.empresa_id
+    WHERE ${where}
+    GROUP BY p.id,s.display_name
+    ORDER BY p.name,p.id LIMIT $${params.length - 1} OFFSET $${params.length}`, params);
+  const total = Number(count.rows[0]?.total ?? 0);
+  return { data: rows.rows.map(mapProduct), meta: { companyId, query, page: pagination.page, pageSize: pagination.pageSize, total, totalPages: Math.max(1, Math.ceil(total / pagination.pageSize)) } };
+}
+
+export async function setProductActive(session: AuthSession, id: string, active: boolean, reason: string) {
+  const trimmedReason = reason.trim();
+  if (!trimmedReason) throw new ApiError(400, "Indicá el motivo del cambio");
+  const result = await withCompanyContext(session.companyId, async (client) => {
+    const updated = await client.query<{ id: string; name: string }>(`
+      UPDATE products SET active=$3, updated_at=now()
+      WHERE id = $1::uuid AND empresa_id = $2 AND active IS DISTINCT FROM $3
+      RETURNING id::text,name`, [id, session.companyId, active]);
+    if (!updated.rows[0]) {
+      const existing = await client.query<{ id: string; name: string }>("SELECT id::text,name FROM products WHERE id=$1::uuid AND empresa_id=$2", [id, session.companyId]);
+      if (!existing.rows[0]) throw new ApiError(404, "Producto no encontrado");
+      return { ...existing.rows[0], active, changed: false };
+    }
+    await client.query(`INSERT INTO audit_log(actor_id,action,entity_table,entity_id,new_data,empresa_id) VALUES($1,$2,'products',$3::uuid,$4::jsonb,$5)`, [session.userId, active ? "product.reactivated" : "product.inactivated", id, JSON.stringify({ active, reason: trimmedReason }), session.companyId]);
+    return { ...updated.rows[0], active, changed: true };
+  });
+  clearReadQueryCache();
+  return result;
 }
 
 export async function updateProduct(

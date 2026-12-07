@@ -13,7 +13,7 @@ import {
 } from "@/lib/pricing";
 import { PRODUCTS_CREATE_PERMISSION, requireAdminApiSession, requireApiSession } from "@/lib/route-auth";
 import { stringFieldsFromFormData } from "@/lib/storage";
-import { getProduct, productUpdateInputFromBody, updateProduct } from "@/lib/catalog-management";
+import { getProduct, productUpdateInputFromBody, setProductActive, updateProduct } from "@/lib/catalog-management";
 import { uuidParam } from "@/lib/request-body";
 
 function boolField(formData: FormData, name: string) {
@@ -92,3 +92,15 @@ export async function updatePriceProductAction(formData: FormData) {
   revalidatePath("/products");
   redirect(`/prices?updated=${productId}`);
 }
+
+async function changePriceProductState(formData: FormData, active: boolean) {
+  const session = await requireApiSession([{ resource: "productos", action: "editar" }]);
+  const productId = uuidParam(String(formData.get("productId") ?? ""), "Producto");
+  await setProductActive(session, productId, active, String(formData.get("reason") ?? ""));
+  revalidatePath("/prices");
+  revalidatePath("/prices/inactive");
+  redirect(active ? "/prices/inactive?reactivated=1" : "/prices/inactive?inactivated=1");
+}
+
+export async function inactivatePriceProductAction(formData: FormData) { return changePriceProductState(formData, false); }
+export async function reactivatePriceProductAction(formData: FormData) { return changePriceProductState(formData, true); }

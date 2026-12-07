@@ -6,7 +6,7 @@ import { sessionAllows } from "@/lib/route-auth";
 import { getProduct, listSupplierOptions } from "@/lib/catalog-management";
 import { listMargins } from "@/lib/pricing";
 import { uuidParam } from "@/lib/request-body";
-import { updatePriceProductAction } from "@/app/prices/actions";
+import { inactivatePriceProductAction, updatePriceProductAction } from "@/app/prices/actions";
 
 type EditProductPageProps = { params: Promise<{ id: string }> };
 
@@ -58,6 +58,13 @@ export default async function EditProductPage({ params }: EditProductPageProps) 
               <Button type="submit">Guardar cambios</Button>
               <ButtonLink href="/prices" variant="outline">Cancelar</ButtonLink>
             </div>
+          </form>
+          <form action={inactivatePriceProductAction} className="mt-6 border-t border-[#e2e8f0] pt-5">
+            <input name="productId" type="hidden" value={product.id} />
+            <Field htmlFor="inactivate-product-reason" label="Motivo para dejarlo inactivo" required>
+              <Input id="inactivate-product-reason" maxLength={300} name="reason" placeholder="Ej.: producto discontinuado" required />
+            </Field>
+            <Button className="mt-3" type="submit" variant="danger">Dejar inactivo</Button>
           </form>
         </CardContent>
       </Card>

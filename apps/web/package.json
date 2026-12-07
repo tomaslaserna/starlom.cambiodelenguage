@@ -16,6 +16,7 @@
     "test:principal-seller": "node --test scripts/principal-seller-access.test.mjs scripts/crm-vendor.test.mjs",
     "test:payment-allocation": "node --test scripts/payment-allocation.test.mjs scripts/customer-payment-action-result.test.mjs",
     "test:inventory-search": "node --test scripts/inventory-search.test.mjs",
+    "test:product-activation": "node --test scripts/product-activation-domain.test.mjs scripts/product-activation-ui.test.mjs scripts/product-stock-reactivation.test.mjs",
     "test:currency": "node --test scripts/currency-format.test.mjs scripts/order-confirmation.test.mjs",
     "test:store-intake": "node --test scripts/order-request-intake.test.mjs",
     "test:customer-database": "node --test scripts/customer-database-summary.test.mjs",

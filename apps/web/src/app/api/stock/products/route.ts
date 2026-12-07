@@ -10,7 +10,7 @@ export const runtime = "nodejs";
 export async function GET(request: NextRequest) {
   try {
     const session = await requireApiSession([{ resource: "productos", action: "ver" }]);
-    const data = await listInventoryProducts(session.companyId, request.nextUrl.searchParams.get("q") ?? "");
+    const data = await listInventoryProducts(session.companyId, request.nextUrl.searchParams.get("q") ?? "", 40, true);
     return ok({ data });
   } catch (error) {
     return handleApiError(error);

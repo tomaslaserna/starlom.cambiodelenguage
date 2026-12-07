@@ -24,6 +24,7 @@ export type InventoryProduct = {
   reservedStock: number;
   availableStock: number;
   pendingPurchase: number;
+  active: boolean;
 };
 
 export type StockMovement = {
@@ -87,7 +88,7 @@ function movementTypeForDelta(delta: number) {
   return delta > 0 ? "ajuste_positivo" : "ajuste_negativo";
 }
 
-export async function listInventoryProducts(companyId: number, query = "", limit = 40) {
+export async function listInventoryProducts(companyId: number, query = "", limit = 40, includeInactive = false) {
   const { searchQuery, stockFilter } = parseInventorySearchQuery(query);
   const safeLimit = Math.min(100, Math.max(1, Math.trunc(limit)));
   let rankedProductIds: string[] | null = null;
@@ -120,11 +121,11 @@ export async function listInventoryProducts(companyId: number, query = "", limit
         LEFT JOIN suppliers s ON s.id = p.supplier_id AND s.empresa_id = p.empresa_id
         ${candidateStockJoin}
         WHERE p.empresa_id = $1
-          AND p.active = true
+          AND ($2::boolean OR p.active = true)
           ${stockFilterClause}
         ORDER BY p.name ASC, p.id ASC
       `,
-      [companyId],
+      [companyId, includeInactive],
     );
     rankedProductIds = rankInventoryProductMatches(candidates.rows, searchQuery, safeLimit).map(
       (product) => product.id,
@@ -132,13 +133,13 @@ export async function listInventoryProducts(companyId: number, query = "", limit
     if (!rankedProductIds.length) return [];
   }
 
-  const productFilter = rankedProductIds ? "AND p.id = ANY($2::uuid[])" : "";
+  const productFilter = rankedProductIds ? "AND p.id = ANY($3::uuid[])" : "";
   const params = rankedProductIds
-    ? [companyId, rankedProductIds]
+    ? [companyId, includeInactive, rankedProductIds]
     : stockFilter
-      ? [companyId]
-      : [companyId, safeLimit];
-  const limitClause = rankedProductIds || stockFilter ? "" : "LIMIT $2";
+      ? [companyId, includeInactive]
+      : [companyId, includeInactive, safeLimit];
+  const limitClause = rankedProductIds || stockFilter ? "" : "LIMIT $3";
   const result = await queryWithCompanyContext<{
     id: string;
     sku: string | null;
@@ -148,6 +149,7 @@ export async function listInventoryProducts(companyId: number, query = "", limit
     name: string;
     cost: string | null;
     stock: string; reserved_stock: string; available_stock: string; pending_purchase: string;
+    active: boolean;
   }>(
     companyId,
     `
@@ -161,7 +163,7 @@ export async function listInventoryProducts(companyId: number, query = "", limit
              COALESCE(stock.current_stock, 0)::text AS stock,
              stock_balance.reserved::text AS reserved_stock,
              GREATEST(0, stock_balance.physical - stock_balance.reserved)::text AS available_stock,
-             stock_balance.incoming::text AS pending_purchase
+             stock_balance.incoming::text AS pending_purchase, p.active
       FROM products p
       LEFT JOIN suppliers s ON s.id = p.supplier_id AND s.empresa_id = p.empresa_id
       LEFT JOIN LATERAL (
@@ -173,10 +175,10 @@ export async function listInventoryProducts(companyId: number, query = "", limit
       ) stock ON true
       ${stockBalanceJoinsSql()}
       WHERE p.empresa_id = $1
-        AND p.active = true
+        AND ($2::boolean OR p.active = true)
         ${productFilter}
         ${stockFilterClause}
-      ORDER BY p.name ASC, p.id ASC
+      ORDER BY p.active DESC, p.name ASC, p.id ASC
       ${limitClause}
     `,
     params,
@@ -194,6 +196,7 @@ export async function listInventoryProducts(companyId: number, query = "", limit
     reservedStock: stockNumber(row.reserved_stock),
     availableStock: stockNumber(row.available_stock),
     pendingPurchase: stockNumber(row.pending_purchase),
+    active: row.active,
   }));
   if (!rankedProductIds) return products;
 
@@ -327,11 +330,11 @@ export async function recordManualStockMovement(
   input: ReturnType<typeof manualStockInputFromBody>,
 ) {
   const result = await withCompanyContext(session.companyId, async (client) => {
-    const product = await client.query<{ id: string; name: string }>(
+    const product = await client.query<{ id: string; name: string; active: boolean }>(
       `
-        SELECT id::text AS id, name
+        SELECT id::text AS id, name, active
         FROM products
-        WHERE id = $1::uuid AND empresa_id = $2 AND active = true
+        WHERE id = $1::uuid AND empresa_id = $2
         FOR UPDATE
       `,
       [input.productId, session.companyId],
@@ -355,6 +358,7 @@ export async function recordManualStockMovement(
       };
     }
     const delta = stockDelta(input.mode, input.quantity, currentStock);
+    if (!product.rows[0].active && delta <= 0) throw new ApiError(409, "Un producto inactivo sólo puede recibir una entrada positiva");
     const targetStock = stockNumber(currentStock + delta);
     if (targetStock < -STOCK_EPSILON) {
       throw new ApiError(409, `${product.rows[0].name} tiene ${currentStock} unidades; la salida dejaria stock negativo`);
@@ -410,7 +414,6 @@ async function resolvedProducts(
     SELECT id::text AS id, COALESCE(sku, '') AS code, name
     FROM products
     WHERE empresa_id = $1
-      AND active = true
       AND (id = ANY($2::uuid[]) OR UPPER(COALESCE(sku, '')) = ANY($3::text[]))
     ORDER BY id
     ${lock ? "FOR UPDATE" : ""}

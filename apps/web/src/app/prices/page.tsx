@@ -146,6 +146,7 @@ export default async function PricesPage({ searchParams }: PricesPageProps) {
                 </details>
               ) : null}
               {canCreateProducts ? <ButtonLink href="/prices/new" variant="outline">Nuevo producto</ButtonLink> : null}
+              {canEditProducts ? <ButtonLink href="/prices/inactive" variant="outline">Inactivos</ButtonLink> : null}
             </div>
           </div>
         </Toolbar>
