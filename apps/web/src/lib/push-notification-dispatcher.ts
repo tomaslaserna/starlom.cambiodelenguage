@@ -79,7 +79,7 @@ export async function dispatchDuePushNotifications(now: Date = new Date()): Prom
       try {
         await webPush.sendNotification(
           { endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } },
-          JSON.stringify({ title: event.title, body: event.body, href: event.href, category: event.category }),
+          JSON.stringify({ eventKey: event.eventKey, title: event.title, body: event.body, href: event.href, category: event.category }),
           { TTL: 60 * 60, urgency: event.category === "collections" ? "normal" : "high" },
         );
         await markDelivered(event, deliveryId);

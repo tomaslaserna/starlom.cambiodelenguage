@@ -60,6 +60,21 @@ export function isCollectionDispatchWindow(now: Date) {
   return local.hour === 9 && local.minute >= 0 && local.minute < 5;
 }
 
+function collectionReminderCycle(
+  sale: Awaited<ReturnType<typeof listSalesToCollect>>[number],
+  today: string,
+) {
+  if (sale.dueDate === today) return 0;
+  if (sale.overdue && sale.overdueDays > 0 && sale.overdueDays % 5 === 0) {
+    return sale.overdueDays;
+  }
+  return null;
+}
+
+function remittanceNumber(receiptNumber: number) {
+  return `#${String(receiptNumber).padStart(4, "0")}`;
+}
+
 function recipientSession(company: { id: number; name: string }, recipient: RecipientRow): AuthSession {
   return {
     userId: recipient.user_id,
@@ -130,21 +145,30 @@ export async function listDuePushEvents(now: Date = new Date()): Promise<PushEve
 
     if (isCollectionDispatchWindow(now)) {
       const today = localDateIso(now);
-      const due = (await listSalesToCollect(company.id)).filter((sale) =>
-        sale.dueDate === today || (sale.overdue && sale.overdueDays === 1),
-      );
+      const due = (await listSalesToCollect(company.id))
+        .map((sale) => ({ sale, cycle: collectionReminderCycle(sale, today) }))
+        .filter((item): item is { sale: typeof item.sale; cycle: number } => item.cycle !== null);
       if (due.length) {
+        const authorizedRecipients: RecipientRow[] = [];
         for (const recipient of recipients.filter((row) => row.collections_enabled)) {
           if (!(await sessionCanReadCollections(recipientSession(company, recipient)))) continue;
-          events.push({
-            eventKey: `collections:${today}`,
-            companyId: company.id,
-            userId: recipient.user_id,
-            category: "collections",
-            title: "Cobros pendientes",
-            body: "Tenés cobranzas para revisar hoy en Starlim.",
-            href: "/payments/accounts",
-          });
+          authorizedRecipients.push(recipient);
+        }
+        for (const { sale, cycle } of due) {
+          const remittance = remittanceNumber(sale.receiptNumber);
+          for (const recipient of authorizedRecipients) {
+            events.push({
+              eventKey: `collections:${sale.id}:overdue:${cycle}`,
+              companyId: company.id,
+              userId: recipient.user_id,
+              category: "collections",
+              title: `Cobro vencido · ${sale.customerName}`,
+              body: cycle === 0
+                ? `Venció hoy el remito ${remittance}.`
+                : `El remito ${remittance} lleva ${cycle} días vencido.`,
+              href: "/payments/accounts",
+            });
+          }
         }
       }
     }

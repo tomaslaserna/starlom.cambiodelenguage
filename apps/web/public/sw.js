@@ -77,11 +77,14 @@ self.addEventListener("push", (event) => {
   const body = typeof payload.body === "string" && payload.body
     ? payload.body
     : "Abrí Starlim para revisar tus tareas.";
+  const eventTag = typeof payload.eventKey === "string" && payload.eventKey
+    ? payload.eventKey.replace(/[^a-zA-Z0-9_-]+/g, "-").slice(0, 120)
+    : category;
   event.waitUntil(self.registration.showNotification(title, {
     body,
     icon: "/icons/icon-192.png",
     badge: "/icons/icon-192.png",
-    tag: `starlim-${category}`,
+    tag: `starlim-${eventTag}`,
     renotify: false,
     data: { href },
   }));

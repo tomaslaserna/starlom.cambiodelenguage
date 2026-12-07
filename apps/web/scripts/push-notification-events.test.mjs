@@ -15,7 +15,7 @@ function loadEvents({ sales = [], recipients = [], reminders = [], canCollect = 
   const aliases = {
     "@/lib/collections": { listSalesToCollect: async () => sales },
     "@/lib/db": {
-      getDbPool: () => ({ query: async () => ({ rows: [{ id: 1 }] }) }),
+      getDbPool: () => ({ query: async () => ({ rows: [{ id: 1, name: "Starlim" }] }) }),
       queryWithCompanyContext: async (_companyId, sql) => ({ rows: /FROM push_subscriptions/i.test(sql) ? recipients : reminders }),
     },
     "@/lib/route-auth": { sessionCanReadCollections: async (session) => canCollect(session) },
@@ -30,10 +30,13 @@ const recipients = [
   { user_id: "00000000-0000-4000-8000-000000000002", username: "operador", email: "o@example.com", display_name: "Operador", role: "operador", collections_enabled: true, calendar_enabled: true },
 ];
 
-test("collection summaries dispatch only in the 09:00 Argentina window and only to authorized users", async () => {
+test("each sale generates its own collection notification with customer and remittance", async () => {
   const events = loadEvents({
     recipients,
-    sales: [{ dueDate: "2026-12-02", overdue: false, overdueDays: 0 }],
+    sales: [
+      { id: "sale-346", dueDate: "2026-12-02", overdue: false, overdueDays: 0, customerName: "Café Rauss", receiptNumber: 346 },
+      { id: "sale-351", dueDate: "2026-12-02", overdue: false, overdueDays: 0, customerName: "La Minutería", receiptNumber: 351 },
+    ],
     canCollect: (session) => session.role === "administrador",
   });
 
@@ -41,15 +44,49 @@ test("collection summaries dispatch only in the 09:00 Argentina window and only 
   assert.equal(events.isCollectionDispatchWindow(new Date("2026-12-02T12:06:00Z")), false);
   const due = await events.listDuePushEvents(new Date("2026-12-02T12:03:00Z"));
 
-  assert.deepEqual(due, [{
-    eventKey: "collections:2026-12-02",
+  assert.deepEqual(due, [
+    {
+      eventKey: "collections:sale-346:overdue:0",
+      companyId: 1,
+      userId: recipients[0].user_id,
+      category: "collections",
+      title: "Cobro vencido · Café Rauss",
+      body: "Venció hoy el remito #0346.",
+      href: "/payments/accounts",
+    },
+    {
+      eventKey: "collections:sale-351:overdue:0",
+      companyId: 1,
+      userId: recipients[0].user_id,
+      category: "collections",
+      title: "Cobro vencido · La Minutería",
+      body: "Venció hoy el remito #0351.",
+      href: "/payments/accounts",
+    },
+  ]);
+});
+
+test("an unpaid remittance repeats only every five overdue days", async () => {
+  const baseSale = {
+    id: "sale-346",
+    dueDate: "2026-12-02",
+    overdue: true,
+    customerName: "Café Rauss",
+    receiptNumber: 346,
+  };
+  const fiveDays = loadEvents({ recipients: [recipients[0]], sales: [{ ...baseSale, overdueDays: 5 }] });
+  const sixDays = loadEvents({ recipients: [recipients[0]], sales: [{ ...baseSale, overdueDays: 6 }] });
+
+  assert.deepEqual(await fiveDays.listDuePushEvents(new Date("2026-12-07T12:03:00Z")), [{
+    eventKey: "collections:sale-346:overdue:5",
     companyId: 1,
     userId: recipients[0].user_id,
     category: "collections",
-    title: "Cobros pendientes",
-    body: "Tenés cobranzas para revisar hoy en Starlim.",
+    title: "Cobro vencido · Café Rauss",
+    body: "El remito #0346 lleva 5 días vencido.",
     href: "/payments/accounts",
   }]);
+  assert.deepEqual(await sixDays.listDuePushEvents(new Date("2026-12-08T12:03:00Z")), []);
 });
 
 test("calendar reminders dispatch in the current five-minute window to their assigned user", async () => {
@@ -78,6 +115,6 @@ test("calendar reminders dispatch in the current five-minute window to their ass
 });
 
 test("outside the collection window and without due reminders nothing is sent", async () => {
-  const events = loadEvents({ recipients, sales: [{ dueDate: "2026-12-02", overdue: false, overdueDays: 0 }] });
+  const events = loadEvents({ recipients, sales: [{ id: "sale-346", dueDate: "2026-12-02", overdue: false, overdueDays: 0, customerName: "Café Rauss", receiptNumber: 346 }] });
   assert.deepEqual(await events.listDuePushEvents(new Date("2026-12-02T14:00:00Z")), []);
 });

@@ -90,7 +90,7 @@ test("service worker shows private generic pushes and opens only internal destin
   const worker = loadWorker();
   let pushPromise;
   worker.listeners.get("push")({
-    data: { json: () => ({ title: "Cobros pendientes", body: "Abrí Starlim para revisar tus tareas.", href: "/payments/accounts", category: "collections" }) },
+    data: { json: () => ({ eventKey: "collections:sale-346:overdue:0", title: "Cobro vencido · Café Rauss", body: "Venció hoy el remito #0346.", href: "/payments/accounts", category: "collections" }) },
     waitUntil: (promise) => { pushPromise = promise; },
   });
   await pushPromise;
@@ -98,12 +98,12 @@ test("service worker shows private generic pushes and opens only internal destin
   assert.deepEqual(
     JSON.parse(JSON.stringify(worker.shown[0])),
     {
-      title: "Cobros pendientes",
+      title: "Cobro vencido · Café Rauss",
       options: {
-        body: "Abrí Starlim para revisar tus tareas.",
+        body: "Venció hoy el remito #0346.",
         icon: "/icons/icon-192.png",
         badge: "/icons/icon-192.png",
-        tag: "starlim-collections",
+        tag: "starlim-collections-sale-346-overdue-0",
         renotify: false,
         data: { href: "/payments/accounts" },
       },

@@ -69,6 +69,7 @@ test("dispatcher reserves each event before sending and skips duplicate reservat
   assert.deepEqual(firstResult, { events: 1, subscriptions: 1, sent: 1, expired: 0, failed: 0, skipped: 0 });
   assert.equal(first.sent.length, 1);
   assert.deepEqual(first.sent[0].payload, {
+    eventKey: event.eventKey,
     title: event.title, body: event.body, href: event.href, category: event.category,
   });
   assert.match(first.queries[1].sql, /ON CONFLICT \(subscription_id, event_key\) DO NOTHING/i);
