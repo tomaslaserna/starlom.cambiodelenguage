@@ -67,15 +67,31 @@ export function signShortcutDraft(principal: ShortcutPrincipal, input: { custome
   const payload = Buffer.from(JSON.stringify(value)).toString('base64url');
   return `${payload}.${signature(payload, secret)}`;
 }
+type DraftReason = 'DRAFT_FORMAT_QUOTED' | 'DRAFT_FORMAT_OBJECT' | 'DRAFT_FORMAT_ARRAY' | 'DRAFT_FORMAT_WHITESPACE' | 'DRAFT_FORMAT' | 'DRAFT_SIGNATURE' | 'DRAFT_BINDING' | 'DRAFT_EXPIRED' | 'DRAFT_SCHEMA';
+class ShortcutDraftError extends CaptureError {
+  reason: DraftReason;
+  constructor(reason: DraftReason, message: string) {
+    super(400, `${message} [${reason}]`); this.reason = reason;
+  }
+}
 export function verifyShortcutDraft(token: string, principal: ShortcutPrincipal, secret: string, now = new Date()) {
   try {
-    if (typeof token !== 'string' || token.length > 20000) throw invalid();
-    const [payload, sig, extra] = token.split('.');
-    if (!payload || !sig || extra) throw invalid();
+    if (typeof token !== 'string' || token.length > 20000) throw new ShortcutDraftError('DRAFT_FORMAT', 'No llegó el código de confirmación como texto.');
+    const start = token.trimStart()[0];
+    if (start === '"') throw new ShortcutDraftError('DRAFT_FORMAT_QUOTED', 'El atajo envió el código entre comillas adicionales.');
+    if (start === '{') throw new ShortcutDraftError('DRAFT_FORMAT_OBJECT', 'El atajo envió un diccionario completo en lugar del valor draft.');
+    if (start === '[') throw new ShortcutDraftError('DRAFT_FORMAT_ARRAY', 'El atajo envió una lista en lugar de un único código draft.');
+    if (/\s/u.test(token)) throw new ShortcutDraftError('DRAFT_FORMAT_WHITESPACE', 'El código llegó con espacios o saltos de línea adicionales.');
+    if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(token)) throw new ShortcutDraftError('DRAFT_FORMAT', 'El código de confirmación llegó incompleto o con otro formato.');
+    const [payload, sig] = token.split('.');
     const expected = Buffer.from(signature(payload, secret)), actual = Buffer.from(sig);
-    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw invalid();
+    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw new ShortcutDraftError('DRAFT_SIGNATURE', 'La firma del código no coincide. Prepará un resumen nuevo desde el inicio del atajo.');
     const value = draftSchema.parse(JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')));
-    if (value.userId !== principal.userId || value.companyId !== principal.companyId || value.deviceId !== principal.deviceId || value.expiresAt <= Math.floor(now.getTime()/1000)) throw invalid();
+    if (value.userId !== principal.userId || value.companyId !== principal.companyId || value.deviceId !== principal.deviceId) throw new ShortcutDraftError('DRAFT_BINDING', 'La preparación y la confirmación usan vinculaciones distintas. Actualizá Authorization en las dos llamadas con la misma clave.');
+    if (value.expiresAt <= Math.floor(now.getTime()/1000)) throw new ShortcutDraftError('DRAFT_EXPIRED', 'Pasaron los diez minutos de validez del resumen. Ejecutá todo el atajo nuevamente.');
     return { captureId: value.captureId, customerId: value.customerId, note: value.note, sourceHash: value.sourceHash };
-  } catch { throw new CaptureError(400, 'El resumen cambió, venció o pertenece a otra vinculación. Prepará la nota nuevamente.'); }
+  } catch (error) {
+    if (error instanceof ShortcutDraftError) throw error;
+    throw new ShortcutDraftError('DRAFT_SCHEMA', 'La estructura del resumen no es compatible. Prepará un resumen nuevo.');
+  }
 }

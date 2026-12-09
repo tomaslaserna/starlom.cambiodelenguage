@@ -49,3 +49,18 @@ test('la migración mantiene las claves fuera de anon/authenticated y no permite
  await db.exec('SET ROLE starlim_app');assert.equal((await db.query('select count(*)::int as n from app_private.tirra_shortcut_devices')).rows[0].n,1);await assert.rejects(db.query('delete from app_private.tirra_shortcut_devices'),/permission denied/);await db.exec('RESET ROLE');
  }finally{await db.close();}
 });
+
+test('el rechazo distingue formato, firma, vencimiento y vinculación sin exponer el código recibido',()=>{
+ const principal={...session,deviceId:'650631cb-1945-4e62-ac1e-55e80a293cc0'};
+ const draft=signShortcutDraft(principal,{customerId:customer,note:'No enviar bolsas cristal.',warnings:[],sourceHash:'a'.repeat(64)},key,now);
+ const cases=[
+  [JSON.stringify(draft),principal,key,now,'DRAFT_FORMAT_QUOTED'],
+  [JSON.stringify({draft}),principal,key,now,'DRAFT_FORMAT_OBJECT'],
+  [JSON.stringify([draft]),principal,key,now,'DRAFT_FORMAT_ARRAY'],
+  ['\n'+draft,principal,key,now,'DRAFT_FORMAT_WHITESPACE'],
+  [draft,principal,'wrong-secret-of-sufficient-length',now,'DRAFT_SIGNATURE'],
+  [draft,{...principal,deviceId:customer},key,now,'DRAFT_BINDING'],
+  [draft,principal,key,new Date(now.getTime()+600001),'DRAFT_EXPIRED'],
+ ];
+ for(const [token,owner,secret,date,reason] of cases)assert.throws(()=>verifyShortcutDraft(token,owner,secret,date),e=>e.reason===reason && !e.message.includes(draft) && !e.message.includes('No enviar bolsas cristal.'));
+});
