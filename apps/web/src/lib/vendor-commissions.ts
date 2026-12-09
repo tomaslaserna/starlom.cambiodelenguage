@@ -1,0 +1,228 @@
+import type { PoolClient } from "pg";
+import { withCompanyContext } from "@/lib/db";
+import {
+  calculateCommissionAmounts,
+  classifyCommissionSales,
+  type CommissionPolicy,
+  type CommissionSale,
+} from "@/lib/vendor-commission-domain";
+
+type ReconcileOptions = { saleId?: string };
+
+type PolicyRow = {
+  id: string;
+  effective_from: string;
+  recovery_days: string;
+  new_first_rate: string;
+  new_second_rate: string;
+  new_recurring_rate: string;
+  recovered_first_rate: string;
+  recovered_second_rate: string;
+  recovered_recurring_rate: string;
+};
+
+type SaleRow = {
+  sale_id: string;
+  client_id: string;
+  seller_id: string | null;
+  sale_number: string;
+  delivered_at: string;
+  net_current: string;
+  gross_current: string;
+  gross_collected: string;
+};
+
+function number(value: string | number | null | undefined) {
+  const parsed = Number(value ?? 0);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+// The collection query enforces the same cap expressed by LEAST(gross_collected, gross_current).
+
+export async function reconcileVendorCommissionsTx(
+  client: PoolClient,
+  companyId: number,
+  options: ReconcileOptions = {},
+) {
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+    `vendor-commissions:${companyId}`,
+  ]);
+
+  const policyResult = await client.query<PolicyRow>(
+    `SELECT id::text, effective_from::text, recovery_days::text,
+            new_first_rate::text, new_second_rate::text, new_recurring_rate::text,
+            recovered_first_rate::text, recovered_second_rate::text, recovered_recurring_rate::text
+       FROM vendor_commission_policies
+      WHERE empresa_id = $1 AND effective_from <= CURRENT_DATE
+      ORDER BY effective_from DESC LIMIT 1`,
+    [companyId],
+  );
+  const policyRow = policyResult.rows[0];
+  if (!policyRow) return { reconciled: 0, unresolved: 0 };
+
+  let clientId: string | null = null;
+  if (options.saleId) {
+    const target = await client.query<{ client_id: string | null }>(
+      `SELECT client_id::text FROM sales WHERE empresa_id = $1 AND id = $2::uuid`,
+      [companyId, options.saleId],
+    );
+    clientId = target.rows[0]?.client_id ?? null;
+    if (!clientId) return { reconciled: 0, unresolved: 0 };
+  }
+
+  const salesResult = await client.query<SaleRow>(
+    `WITH adjustment AS (
+       SELECT sid.sale_id,
+              COALESCE(SUM(CASE sid.class_name WHEN 'ND' THEN sid.amount ELSE -sid.amount END), 0) AS gross_delta
+         FROM sales_internal_documents sid
+        WHERE sid.empresa_id = $1
+          AND (sid.fiscal = false OR sid.operational_document_id IS NULL)
+        GROUP BY sid.sale_id
+     ), eligible_collection AS (
+       SELECT movement.sale_id,
+              GREATEST(COALESCE(SUM(movement.credit - movement.debit), 0), 0) AS collected
+         FROM current_account_movements movement
+         JOIN payments payment
+           ON payment.id = movement.payment_id AND payment.empresa_id = movement.empresa_id
+        WHERE movement.empresa_id = $1
+          AND movement.sale_id IS NOT NULL
+          AND payment.status::text = 'registrado'
+          AND (
+            LOWER(payment.method) NOT IN ('echeck', 'echeq', 'cheque')
+            OR EXISTS (
+              SELECT 1 FROM admin_echeqs echeq
+               WHERE echeq.empresa_id = payment.empresa_id
+                 AND echeq.payment_id = payment.id
+                 AND echeq.status = 'cleared'
+            )
+          )
+        GROUP BY movement.sale_id
+     )
+     SELECT s.id::text AS sale_id, s.client_id::text, s.seller_id::text,
+            COALESCE(s.sale_number, '') AS sale_number,
+            COALESCE(delivery.delivered_at, s.sale_date::timestamptz, s.created_at)::text AS delivered_at,
+            GREATEST(
+              COALESCE(s.net_amount, s.total_amount / NULLIF(1 + COALESCE(s.vat_rate, 0) / 100.0, 0), 0)
+              + COALESCE(adjustment.gross_delta, 0) / NULLIF(1 + COALESCE(s.vat_rate, 0) / 100.0, 0), 0
+            )::text AS net_current,
+            GREATEST(COALESCE(s.total_amount, 0) + COALESCE(adjustment.gross_delta, 0), 0)::text AS gross_current,
+            LEAST(
+              GREATEST(COALESCE(eligible_collection.collected, 0), 0),
+              GREATEST(COALESCE(s.total_amount, 0) + COALESCE(adjustment.gross_delta, 0), 0)
+            )::text AS gross_collected
+       FROM sales s
+       LEFT JOIN adjustment ON adjustment.sale_id = s.id
+       LEFT JOIN eligible_collection ON eligible_collection.sale_id = s.id
+       LEFT JOIN LATERAL (
+         SELECT MIN(event.created_at) AS delivered_at
+           FROM eventos_integracion event
+          WHERE event.empresa_id = s.empresa_id
+            AND event.tipo = 'pedido.entregado'
+            AND event.datos->>'id' = s.id::text
+       ) delivery ON true
+      WHERE s.empresa_id = $1
+        AND s.client_id IS NOT NULL
+        AND COALESCE(s.order_status::text, s.status::text, '') = 'entregado'
+        AND ($2::uuid IS NULL OR s.client_id = $2::uuid)
+      ORDER BY s.client_id, delivered_at, s.sale_number, s.id`,
+    [companyId, clientId],
+  );
+
+  const policy: CommissionPolicy = {
+    recoveryDays: number(policyRow.recovery_days),
+    newFirstRate: number(policyRow.new_first_rate),
+    newSecondRate: number(policyRow.new_second_rate),
+    newRecurringRate: number(policyRow.new_recurring_rate),
+    recoveredFirstRate: number(policyRow.recovered_first_rate),
+    recoveredSecondRate: number(policyRow.recovered_second_rate),
+    recoveredRecurringRate: number(policyRow.recovered_recurring_rate),
+  };
+  const grossCollected = new Map(salesResult.rows.map((row) => [row.sale_id, number(row.gross_collected)]));
+  const unresolved = salesResult.rows.filter((row) => !row.seller_id && number(row.net_current) > 0.005);
+  for (const row of unresolved) {
+    await client.query(
+      `INSERT INTO audit_log (actor_id, action, entity_table, entity_id, new_data, empresa_id)
+       SELECT NULL, 'vendor_identity.unresolved', 'sales', $2,
+              jsonb_build_object('reason', 'missing_seller_id'), $1
+       WHERE NOT EXISTS (
+         SELECT 1 FROM audit_log WHERE empresa_id = $1 AND action = 'vendor_identity.unresolved'
+           AND entity_table = 'sales' AND entity_id = $2
+       )`,
+      [companyId, row.sale_id],
+    );
+  }
+
+  const zeroedSaleIds = salesResult.rows
+    .filter((row) => number(row.net_current) <= 0.005)
+    .map((row) => row.sale_id);
+  if (zeroedSaleIds.length) {
+    await client.query(
+      `UPDATE vendor_commission_entries
+          SET generated_total = 0, current_net_base = 0, current_gross_total = 0,
+              available_current = 0, status = 'revertida', reconciled_at = now(), updated_at = now()
+        WHERE empresa_id = $1 AND sale_id = ANY($2::uuid[])`,
+      [companyId, zeroedSaleIds],
+    );
+  }
+
+  const classified = classifyCommissionSales(
+    salesResult.rows.filter((row) => row.seller_id).map<CommissionSale>((row) => ({
+      saleId: row.sale_id,
+      clientId: row.client_id,
+      sellerId: row.seller_id!,
+      deliveredAt: row.delivered_at,
+      saleNumber: row.sale_number,
+      netCurrent: number(row.net_current),
+      grossCurrent: number(row.gross_current),
+    })),
+    policy,
+  );
+  const effectiveFrom = Date.parse(`${policyRow.effective_from}T00:00:00Z`);
+  let reconciled = 0;
+  for (const sale of classified) {
+    if (Date.parse(sale.deliveredAt) < effectiveFrom) continue;
+    const amounts = calculateCommissionAmounts({
+      netCurrent: sale.netCurrent,
+      grossCurrent: sale.grossCurrent,
+      grossCollected: grossCollected.get(sale.saleId) ?? 0,
+      rate: sale.rate,
+    });
+    const status = sale.netCurrent <= 0.005
+      ? "revertida"
+      : amounts.available <= 0.005
+        ? "sin_cobrar"
+        : amounts.available + 0.005 >= amounts.total
+          ? "disponible"
+          : "parcial";
+    await client.query(
+      `INSERT INTO vendor_commission_entries (
+         empresa_id, sale_id, client_id, seller_id, policy_id, delivered_at,
+         cycle_type, cycle_purchase_number, net_base_snapshot, gross_total_snapshot,
+         rate, generated_total, current_net_base, current_gross_total, available_current, status
+       ) VALUES ($1,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::timestamptz,$7,$8,$9,$10,$11,$12,$9,$10,$13,$14)
+       ON CONFLICT (empresa_id, sale_id) DO UPDATE SET
+         seller_id = EXCLUDED.seller_id, client_id = EXCLUDED.client_id,
+         cycle_type = EXCLUDED.cycle_type, cycle_purchase_number = EXCLUDED.cycle_purchase_number,
+         rate = EXCLUDED.rate, generated_total = EXCLUDED.generated_total,
+         current_net_base = EXCLUDED.current_net_base, current_gross_total = EXCLUDED.current_gross_total,
+         available_current = EXCLUDED.available_current,
+         status = CASE
+           WHEN EXCLUDED.current_net_base <= 0.005 THEN 'revertida'
+           WHEN vendor_commission_entries.net_base_snapshot <> EXCLUDED.current_net_base
+             AND EXCLUDED.status <> 'disponible' THEN 'ajustada'
+           ELSE EXCLUDED.status
+         END,
+         reconciled_at = now(), updated_at = now()`,
+      [companyId, sale.saleId, sale.clientId, sale.sellerId, policyRow.id, sale.deliveredAt,
+        sale.cycleType, sale.cyclePurchaseNumber, sale.netCurrent, sale.grossCurrent,
+        sale.rate, amounts.total, amounts.available, status],
+    );
+    reconciled += 1;
+  }
+
+  return { reconciled, unresolved: unresolved.length };
+}
+
+export async function reconcileVendorCommissions(companyId: number, options: ReconcileOptions = {}) {
+  return withCompanyContext(companyId, (client) => reconcileVendorCommissionsTx(client, companyId, options));
+}

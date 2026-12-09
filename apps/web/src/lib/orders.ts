@@ -3,6 +3,7 @@ import { ApiError } from "@/lib/api-response";
 import { hasCompleteFiscalData } from "@/lib/client-fiscal";
 import { reactivateClientIfInactive } from "@/lib/client-reactivation";
 import { clearReadQueryCache, queryWithCompanyContext, withCompanyContext } from "@/lib/db";
+import { reconcileVendorCommissionsTx } from "@/lib/vendor-commissions";
 import { summarizeDurations } from "@/lib/delivery-times";
 import {
   money,
@@ -1521,6 +1522,10 @@ export async function updateOrderStatus(
         session.companyId,
       ],
     );
+
+    if (nextStatus === "entregado") {
+      await reconcileVendorCommissionsTx(client, session.companyId, { saleId: id });
+    }
 
     return { status: nextStatus, stockDiscounted, delivery, desiredDocument };
   });

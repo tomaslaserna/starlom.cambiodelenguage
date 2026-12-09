@@ -8,6 +8,7 @@ import { COLLECTIONS_APPROVE_PERMISSION, sessionAllows } from "@/lib/route-auth"
 import { localDateIso } from "@/lib/timezone";
 import type { AuthSession } from "@/lib/auth";
 import type { PoolClient } from "pg";
+import { reconcileVendorCommissionsTx } from "@/lib/vendor-commissions";
 
 export type AgingDebit = { amount: number; date: string; dueDate: string | null };
 export type AgingBuckets = { current: number; d7: number; d15: number; d30: number; d30Plus: number; overdueTotal: number };
@@ -692,6 +693,32 @@ export async function getCustomerPaymentContext(companyId: number, clientId: str
     money(data.reduce((sum, r) => sum + r.outstanding, 0)), money(credits.reduce((sum, c) => sum + c.amount, 0))) };
 }
 
+type CustomerCreditPaymentSource = { paymentId: string; availableAmount: number };
+
+async function resolveCustomerCreditPaymentSources(
+  client: PoolClient,
+  companyId: number,
+  clientId: string,
+  sourceId: string,
+): Promise<CustomerCreditPaymentSource[]> {
+  const result = await client.query<{ payment_id: string; available_amount: string }>(
+    `SELECT movement.payment_id::text AS payment_id,
+            SUM(movement.credit - movement.debit)::text AS available_amount
+       FROM current_account_movements movement
+       JOIN payments payment
+         ON payment.id = movement.payment_id AND payment.empresa_id = movement.empresa_id
+      WHERE movement.empresa_id = $1 AND movement.client_id = $2::uuid
+        AND payment.status::text = 'registrado'
+        AND (($3 = 'general' AND movement.sale_id IS NULL)
+          OR ($3 <> 'general' AND movement.sale_id = $4::uuid))
+      GROUP BY movement.payment_id
+     HAVING SUM(movement.credit - movement.debit) > 0.005
+      ORDER BY MIN(movement.movement_date), movement.payment_id`,
+    [companyId, clientId, sourceId, sourceId === "general" ? null : sourceId],
+  );
+  return result.rows.map((row) => ({ paymentId: row.payment_id, availableAmount: money(Number(row.available_amount)) }));
+}
+
 export async function applyCustomerCredit(session: AuthSession, input: {
   clientId: string; sourceId: string; allocations: CustomerPaymentAllocation[]; requestId: string;
 }) {
@@ -732,17 +759,57 @@ export async function applyCustomerCredit(session: AuthSession, input: {
     const description = `Ajuste de imputación de crédito | ${source.label} | Ref. ${input.requestId}`;
     const date = localDateIso();
     const name = customer.rows[0].name;
-    await client.query(
-      `INSERT INTO current_account_movements (client_id, sale_id, movement_date, debit, credit, description, entity_type, entity_name, empresa_id)
-       VALUES ($1::uuid, $2::uuid, $3, $4, 0, $5, 'cliente', $6, $7)`,
-      [input.clientId, input.sourceId === "general" ? null : input.sourceId, date, allocation.allocated, description, name, session.companyId],
+    const paymentSources = await resolveCustomerCreditPaymentSources(
+      client, session.companyId, input.clientId, input.sourceId,
     );
+    const availableByPayment = paymentSources.map((source) => ({ ...source }));
+    const targetFragments = new Map<string, Array<{ paymentId: string | null; amount: number }>>();
+    const sourceFragments: Array<{ paymentId: string | null; amount: number }> = [];
+    let nonPaymentRemainder = allocation.allocated;
+    for (const source of availableByPayment) {
+      const amount = money(Math.min(source.availableAmount, nonPaymentRemainder));
+      if (amount <= 0.005) continue;
+      sourceFragments.push({ paymentId: source.paymentId, amount });
+      nonPaymentRemainder = money(nonPaymentRemainder - amount);
+    }
+    if (nonPaymentRemainder > 0.005) sourceFragments.push({ paymentId: null, amount: nonPaymentRemainder });
+
+    let fragmentIndex = 0;
+    let fragmentRemaining = sourceFragments[0]?.amount ?? 0;
     for (const item of allocation.allocations) {
+      let targetRemaining = item.amount;
+      const fragments: Array<{ paymentId: string | null; amount: number }> = [];
+      while (targetRemaining > 0.005) {
+        const fragment = sourceFragments[fragmentIndex];
+        if (!fragment) break;
+        const amount = money(Math.min(targetRemaining, fragmentRemaining));
+        fragments.push({ paymentId: fragment.paymentId, amount });
+        targetRemaining = money(targetRemaining - amount);
+        fragmentRemaining = money(fragmentRemaining - amount);
+        if (fragmentRemaining <= 0.005) {
+          fragmentIndex += 1;
+          fragmentRemaining = sourceFragments[fragmentIndex]?.amount ?? 0;
+        }
+      }
+      targetFragments.set(item.saleId, fragments);
+    }
+
+    for (const source of sourceFragments) {
       await client.query(
-        `INSERT INTO current_account_movements (client_id, sale_id, movement_date, debit, credit, description, entity_type, entity_name, empresa_id)
-         VALUES ($1::uuid, $2::uuid, $3, 0, $4, $5, 'cliente', $6, $7)`,
-        [input.clientId, item.saleId, date, item.amount, `${description} | Aplicado a #${String(item.receiptNumber).padStart(4, "0")}`, name, session.companyId],
+        `INSERT INTO current_account_movements (client_id, sale_id, payment_id, movement_date, debit, credit, description, entity_type, entity_name, empresa_id)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, 0, $6, 'cliente', $7, $8)`,
+        [input.clientId, input.sourceId === "general" ? null : input.sourceId, source.paymentId, date, source.amount, description, name, session.companyId],
       );
+    }
+    for (const item of allocation.allocations) {
+      for (const fragment of targetFragments.get(item.saleId) ?? []) {
+        await client.query(
+          `INSERT INTO current_account_movements (client_id, sale_id, payment_id, movement_date, debit, credit, description, entity_type, entity_name, empresa_id)
+           VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 0, $5, $6, 'cliente', $7, $8)`,
+          [input.clientId, item.saleId, fragment.paymentId, date, fragment.amount,
+            `${description} | Aplicado a #${String(item.receiptNumber).padStart(4, "0")}`, name, session.companyId],
+        );
+      }
       const before = Number(sales.rows.find((sale) => sale.id === item.saleId)!.outstanding);
       await client.query(`UPDATE sales SET collection_status = $1, updated_at = now() WHERE id = $2::uuid AND empresa_id = $3`,
         [before - item.amount <= 0.005 ? "recibido" : "pendiente", item.saleId, session.companyId]);
@@ -752,6 +819,7 @@ export async function applyCustomerCredit(session: AuthSession, input: {
       [session.userId, "customer_credit.applied", "clients", input.clientId,
         JSON.stringify({ ...input, applied: allocation.allocated, cashReceived: 0, treasuryEffect: 0 }), session.companyId],
     );
+    await reconcileVendorCommissionsTx(client, session.companyId);
     return { applied: allocation.allocated };
   });
   clearReadQueryCache();
@@ -1080,6 +1148,7 @@ export async function registerCustomerPayment(session: AuthSession, input: Custo
       [session.userId, "customer_payment.registered", "payments", paymentId, JSON.stringify({ status, amount: input.amount, ...allocation }), session.companyId],
     );
 
+    if (status === "registrado") await reconcileVendorCommissionsTx(client, session.companyId);
     return { id: paymentId, status, ...allocation };
   });
 
@@ -1187,6 +1256,7 @@ export async function approveCustomerPayment(session: AuthSession, paymentId: st
       "INSERT INTO audit_log (actor_id, action, entity_table, entity_id, new_data, empresa_id) VALUES ($1,$2,$3,$4,$5,$6)",
       [session.userId, "customer_payment.approved", "payments", paymentId, JSON.stringify({ amount: Number(payment.amount), ...allocation }), session.companyId],
     );
+    await reconcileVendorCommissionsTx(client, session.companyId);
     return { id: paymentId, status: "registrado" as const, ...allocation };
   });
   clearReadQueryCache();
@@ -1434,6 +1504,7 @@ export async function voidCustomerPayment(session: AuthSession, paymentId: strin
       [session.userId, "customer_payment.voided", "payments", paymentId, JSON.stringify({ amount: Number(payment.amount) }), session.companyId],
     );
 
+    await reconcileVendorCommissionsTx(client, session.companyId);
     return { id: paymentId, status: "anulado" as const };
   });
 

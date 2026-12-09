@@ -37,6 +37,7 @@ function loadCustomerAccounts(overrides = {}) {
       queryWithCompanyContext: overrides.queryWithCompanyContext ?? (async () => ({ rows: [] })),
       withCompanyContext: overrides.withCompanyContext ?? (async () => undefined),
     },
+    "@/lib/vendor-commissions": { reconcileVendorCommissionsTx: async () => ({ reconciled: 0, unresolved: 0 }) },
     "@/lib/accounts": { activeAccountMovementWhereSql: () => "TRUE", visibleAccountMovementWhereSql: () => "TRUE" },
     "@/lib/collection-methods": {
       COLLECTION_METHODS: ["efectivo", "transferencia", "echeck"],
@@ -403,6 +404,7 @@ function creditHarness({ available = 100, outstanding = 80, allowed = true, prio
       if (/SELECT new_data FROM audit_log/.test(sql)) return { rows: prior ? [{ new_data: prior }] : [] };
       if (/FROM clients/.test(sql)) return { rows: [{ name: "Cliente" }] };
       if (/HAVING SUM\(m.credit - m.debit\)/.test(sql)) return { rows: available > 0 ? [{ source_id: "general", label: "Saldo a favor", amount: String(available) }] : [] };
+      if (/payment_id::text AS payment_id/.test(sql)) return { rows: available > 0 ? [{ payment_id: "44444444-4444-4444-8444-444444444444", available_amount: String(available) }] : [] };
       if (/FROM sales s/.test(sql)) return { rows: missingTarget ? [] : [{ id: creditTarget, outstanding: String(outstanding), receipt_number: 116 }] };
       return { rows: [] };
     } }),
@@ -416,9 +418,11 @@ test("aplicar crédito conserva deuda, no crea cobro ni Tesorería y sólo afect
   const moves = queries.filter((q) => /INSERT INTO current_account_movements/.test(q.sql));
   assert.equal(moves.length, 2);
   assert.equal(moves[0].params[1], null);
-  assert.equal(moves[0].params[3], 40);
+  assert.equal(moves[0].params[2], "44444444-4444-4444-8444-444444444444");
+  assert.equal(moves[0].params[4], 40);
   assert.equal(moves[1].params[1], creditTarget);
-  assert.equal(moves[1].params[3], 40);
+  assert.equal(moves[1].params[2], "44444444-4444-4444-8444-444444444444");
+  assert.equal(moves[1].params[4], 40);
   assert.equal(queries.some((q) => /INSERT INTO payments|INSERT INTO admin_|UPDATE fiscal|UPDATE stock/.test(q.sql)), false);
   const audit = JSON.parse(queries.find((q) => /INSERT INTO audit_log/.test(q.sql)).params[4]);
   assert.equal(audit.cashReceived, 0); assert.equal(audit.treasuryEffect, 0);

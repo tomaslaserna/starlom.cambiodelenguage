@@ -18,6 +18,7 @@ import {
 import { parsePagination } from "@/lib/pagination";
 import { periodBounds, type Period } from "@/lib/period-range";
 import { localDateIso } from "@/lib/timezone";
+import { reconcileVendorCommissionsTx } from "@/lib/vendor-commissions";
 
 export type { CashMovementInput, PartnerInput, SalaryPlanInput };
 
@@ -865,6 +866,7 @@ export async function settleEcheq(session: AuthSession, input: {
       [input.accountId, input.settlementDate, input.echeqId, session.companyId],
     );
 
+    await reconcileVendorCommissionsTx(client, session.companyId);
     return { id: cheque.rows[0].id };
   });
 }

@@ -6,6 +6,7 @@ import { textField, uuidParam, type RequestBody } from "@/lib/request-body";
 import { normalizeStoredVatRate, vatAmountsFromNet } from "@/lib/vat-calculation";
 import type { AuthSession } from "@/lib/auth";
 import { localDateIso } from "@/lib/timezone";
+import { reconcileVendorCommissionsTx } from "@/lib/vendor-commissions";
 
 export type SalesDocumentItem = {
   id: string;
@@ -653,6 +654,9 @@ export async function createSalesNote(session: AuthSession, input: SalesNoteInpu
 
     clearReadQueryCache();
     invalidateAdminMetricsCache(session.companyId);
+    if (input.saleId) {
+      await reconcileVendorCommissionsTx(client, session.companyId, { saleId: input.saleId });
+    }
     return {
       id: documentId,
       className: input.className,
