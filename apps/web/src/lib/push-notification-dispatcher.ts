@@ -23,7 +23,9 @@ async function subscriptionsForEvent(event: PushEvent) {
   const result = await withCompanyContext(event.companyId, (client) => client.query<SubscriptionRow>(
     `SELECT id::text, endpoint, p256dh, auth FROM push_subscriptions
      WHERE empresa_id = $1 AND user_id = $2::uuid
-       AND (($3 = 'collections' AND collections_enabled = TRUE) OR ($3 = 'calendar' AND calendar_enabled = TRUE))
+       AND (($3 = 'collections' AND collections_enabled = TRUE)
+         OR ($3 = 'sales' AND sales_enabled = TRUE)
+         OR ($3 = 'calendar' AND calendar_enabled = TRUE))
      ORDER BY created_at ASC`,
     [event.companyId, event.userId, event.category],
   ));

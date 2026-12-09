@@ -22,6 +22,7 @@ test("notification settings make this device's activation status explicit", () =
   assert.match(source, /Notificaciones activas en este dispositivo/);
   assert.match(source, /Este dispositivo no recibe notificaciones/);
   assert.match(source, /Notification\.permission === "denied"/);
+  assert.match(source, /Seguimientos/);
 });
 
 test("opening mobile notifications locks the page behind the panel and restores it on close", async () => {
@@ -140,4 +141,15 @@ test("service worker opens a validated calendar activity and rejects malformed d
   });
   await clickPromise;
   assert.deepEqual(worker.opened, ["https://starlim.vercel.app/calendar"]);
+});
+
+test("service worker preserves internal sales destinations", async () => {
+  const worker = loadWorker();
+  let pushPromise;
+  worker.listeners.get("push")({
+    data: { json: () => ({ eventKey: "sales:lead:1:2026-12-09", title: "Recontactar", body: "Hoy", href: "/sales-engine", category: "sales" }) },
+    waitUntil: (promise) => { pushPromise = promise; },
+  });
+  await pushPromise;
+  assert.equal(worker.shown[0].options.data.href, "/sales-engine");
 });

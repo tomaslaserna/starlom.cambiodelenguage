@@ -5,14 +5,14 @@ import { usePwaLifecycle } from "@/components/pwa-lifecycle";
 import { cn } from "@/components/ui";
 import { pushAvailability, urlBase64ToUint8Array, type PushAvailability } from "@/lib/push-browser";
 
-type Preferences = { collections: boolean; calendar: boolean };
+type Preferences = { collections: boolean; sales: boolean; calendar: boolean };
 type StatusPayload = {
   ok: boolean;
   publicKey: string;
-  subscriptions: Array<{ endpoint: string; collections: boolean; calendar: boolean }>;
+  subscriptions: Array<{ endpoint: string; collections: boolean; sales: boolean; calendar: boolean }>;
 };
 
-const DEFAULT_PREFERENCES: Preferences = { collections: true, calendar: true };
+const DEFAULT_PREFERENCES: Preferences = { collections: true, sales: true, calendar: true };
 
 function browserAvailability(platform: ReturnType<typeof usePwaLifecycle>["platform"]): PushAvailability {
   return pushAvailability({
@@ -62,7 +62,7 @@ export function PushNotificationSettings() {
       setPublicKey(payload.publicKey);
       const current = subscription ? payload.subscriptions.find((item) => item.endpoint === subscription.endpoint) : undefined;
       setEnabled(Boolean(current));
-      if (current) setPreferences({ collections: current.collections, calendar: current.calendar });
+      if (current) setPreferences({ collections: current.collections, sales: current.sales, calendar: current.calendar });
     } catch {
       setMessage("No pudimos consultar las notificaciones en este dispositivo.");
     }
@@ -122,7 +122,7 @@ export function PushNotificationSettings() {
 
   async function changePreference(key: keyof Preferences, checked: boolean) {
     const next = { ...preferences, [key]: checked };
-    if (!next.collections && !next.calendar) {
+    if (!next.collections && !next.sales && !next.calendar) {
       setMessage("Dejá activa al menos una categoría o desactivá las notificaciones.");
       return;
     }
@@ -171,6 +171,9 @@ export function PushNotificationSettings() {
         <div className="flex flex-wrap gap-3 px-1 text-xs font-semibold text-[#475569]">
           <label className="flex items-center gap-1.5">
             <input checked={preferences.collections} onChange={(event) => void changePreference("collections", event.target.checked)} type="checkbox" /> Cobros
+          </label>
+          <label className="flex items-center gap-1.5">
+            <input checked={preferences.sales} onChange={(event) => void changePreference("sales", event.target.checked)} type="checkbox" /> Seguimientos
           </label>
           <label className="flex items-center gap-1.5">
             <input checked={preferences.calendar} onChange={(event) => void changePreference("calendar", event.target.checked)} type="checkbox" /> Calendario

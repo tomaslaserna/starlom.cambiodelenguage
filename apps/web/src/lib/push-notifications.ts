@@ -5,6 +5,7 @@ import { withCompanyContext } from "@/lib/db";
 
 export type PushPreferences = {
   collections: boolean;
+  sales: boolean;
   calendar: boolean;
 };
 
@@ -42,9 +43,10 @@ function preferences(value: unknown): PushPreferences {
   const input = value && typeof value === "object" ? value as Record<string, unknown> : {};
   const normalized = {
     collections: input.collections === true,
+    sales: input.sales === true,
     calendar: input.calendar === true,
   };
-  if (!normalized.collections && !normalized.calendar) {
+  if (!normalized.collections && !normalized.sales && !normalized.calendar) {
     throw new ApiError(400, "Elegí al menos una preferencia de notificación");
   }
   return normalized;
@@ -73,11 +75,12 @@ export async function listPushSubscriptions(session: Pick<AuthSession, "companyI
   const result = await withCompanyContext(session.companyId, (client) => client.query<{
     endpoint: string;
     collections_enabled: boolean;
+    sales_enabled: boolean;
     calendar_enabled: boolean;
     updated_at: string;
   }>(
     `
-      SELECT endpoint, collections_enabled, calendar_enabled, updated_at::text
+      SELECT endpoint, collections_enabled, sales_enabled, calendar_enabled, updated_at::text
       FROM push_subscriptions
       WHERE empresa_id = $1 AND user_id = $2::uuid
       ORDER BY updated_at DESC
@@ -87,6 +90,7 @@ export async function listPushSubscriptions(session: Pick<AuthSession, "companyI
   return result.rows.map((row) => ({
     endpoint: row.endpoint,
     collections: row.collections_enabled,
+    sales: row.sales_enabled,
     calendar: row.calendar_enabled,
     updatedAt: row.updated_at,
   }));
@@ -102,14 +106,15 @@ export async function savePushSubscription(
     `
       INSERT INTO push_subscriptions (
         empresa_id, user_id, endpoint, p256dh, auth,
-        collections_enabled, calendar_enabled, user_agent
-      ) VALUES ($1, $2::uuid, $3, $4, $5, $6, $7, $8)
+        collections_enabled, sales_enabled, calendar_enabled, user_agent
+      ) VALUES ($1, $2::uuid, $3, $4, $5, $6, $7, $8, $9)
       ON CONFLICT (endpoint) DO UPDATE SET
         empresa_id = EXCLUDED.empresa_id,
         user_id = EXCLUDED.user_id,
         p256dh = EXCLUDED.p256dh,
         auth = EXCLUDED.auth,
         collections_enabled = EXCLUDED.collections_enabled,
+        sales_enabled = EXCLUDED.sales_enabled,
         calendar_enabled = EXCLUDED.calendar_enabled,
         user_agent = EXCLUDED.user_agent,
         updated_at = now(),
@@ -123,6 +128,7 @@ export async function savePushSubscription(
       input.keys.p256dh,
       input.keys.auth,
       input.preferences.collections,
+      input.preferences.sales,
       input.preferences.calendar,
       userAgent.slice(0, 500),
     ],
@@ -140,11 +146,11 @@ export async function updatePushPreferences(
   const result = await withCompanyContext(session.companyId, (client) => client.query<{ id: string }>(
     `
       UPDATE push_subscriptions
-      SET collections_enabled = $4, calendar_enabled = $5, updated_at = now(), last_seen_at = now()
+      SET collections_enabled = $4, sales_enabled = $5, calendar_enabled = $6, updated_at = now(), last_seen_at = now()
       WHERE empresa_id = $1 AND user_id = $2::uuid AND endpoint = $3
       RETURNING id::text
     `,
-    [session.companyId, session.userId, endpoint, selected.collections, selected.calendar],
+    [session.companyId, session.userId, endpoint, selected.collections, selected.sales, selected.calendar],
   ));
   if (!result.rows[0]) throw new ApiError(404, "El dispositivo no está registrado");
   return result.rows[0];

@@ -47,7 +47,7 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
-const PUSH_DESTINATIONS = new Set(["/payments/accounts", "/calendar"]);
+const PUSH_DESTINATIONS = new Set(["/payments/accounts", "/calendar", "/sales-engine", "/crm/presupuestos"]);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function safePushHref(rawHref) {
@@ -71,7 +71,7 @@ self.addEventListener("push", (event) => {
   } catch {
     payload = {};
   }
-  const category = payload.category === "collections" ? "collections" : "calendar";
+  const category = payload.category === "collections" || payload.category === "sales" ? payload.category : "calendar";
   const href = safePushHref(payload.href);
   const title = typeof payload.title === "string" && payload.title ? payload.title : "Starlim";
   const body = typeof payload.body === "string" && payload.body

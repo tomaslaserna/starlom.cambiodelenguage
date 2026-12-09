@@ -25,7 +25,7 @@ function compile(path, aliases) {
   return compiledModule.exports;
 }
 
-function loadDispatcher({ reservations = [true], send = async () => undefined } = {}) {
+function loadDispatcher({ reservations = [true], send = async () => undefined, notificationEvent = event } = {}) {
   const queries = [];
   const sent = [];
   let reservationIndex = 0;
@@ -45,7 +45,7 @@ function loadDispatcher({ reservations = [true], send = async () => undefined } 
   const dispatcher = compile("../src/lib/push-notification-dispatcher.ts", {
     "web-push": webPush,
     "@/lib/env": { envValue: (key) => ({ NEXT_PUBLIC_VAPID_PUBLIC_KEY: "public", VAPID_PRIVATE_KEY: "private", VAPID_SUBJECT: "mailto:admin@starlim.com.ar" })[key] },
-    "@/lib/push-notification-events": { listDuePushEvents: async () => [event] },
+    "@/lib/push-notification-events": { listDuePushEvents: async () => [notificationEvent] },
     "@/lib/db": {
       withCompanyContext: async (_companyId, callback) => callback({
         query: async (sql, params) => {
@@ -79,6 +79,14 @@ test("dispatcher reserves each event before sending and skips duplicate reservat
   const duplicateResult = await duplicate.dispatcher.dispatchDuePushNotifications(new Date("2026-12-02T12:03:00Z"));
   assert.equal(duplicate.sent.length, 0);
   assert.equal(duplicateResult.skipped, 1);
+});
+
+test("dispatcher filters commercial followups through the sales preference", async () => {
+  const salesEvent = { ...event, eventKey: "sales:lead:1:2026-12-09", category: "sales", href: "/sales-engine" };
+  const result = loadDispatcher({ notificationEvent: salesEvent });
+  await result.dispatcher.dispatchDuePushNotifications(new Date("2026-12-09T12:03:00Z"));
+  assert.match(result.queries[0].sql, /sales_enabled = TRUE/i);
+  assert.equal(result.queries[0].params[2], "sales");
 });
 
 test("expired subscriptions are deleted while transient failures release the reservation", async () => {

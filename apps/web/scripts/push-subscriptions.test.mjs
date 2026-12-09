@@ -31,7 +31,7 @@ function subscription(endpoint = "https://push.example/device-1") {
   return {
     endpoint,
     keys: { p256dh: "p".repeat(65), auth: "a".repeat(16) },
-    preferences: { collections: true, calendar: true },
+    preferences: { collections: true, sales: true, calendar: true },
   };
 }
 
@@ -72,7 +72,7 @@ test("subscription validation rejects insecure endpoints, malformed keys and emp
 
   await assert.rejects(domain.savePushSubscription(session, { ...subscription(), endpoint: "http://push.example" }, ""), /seguro/i);
   await assert.rejects(domain.savePushSubscription(session, { ...subscription(), keys: { p256dh: "x", auth: "y" } }, ""), /claves/i);
-  await assert.rejects(domain.savePushSubscription(session, { ...subscription(), preferences: { collections: false, calendar: false } }, ""), /preferencia/i);
+  await assert.rejects(domain.savePushSubscription(session, { ...subscription(), preferences: { collections: false, sales: false, calendar: false } }, ""), /preferencia/i);
 });
 
 test("preference updates and deletion can only target the signed-in user's endpoint", async () => {
@@ -92,7 +92,7 @@ test("preference updates and deletion can only target the signed-in user's endpo
   const session = { companyId: 4, userId: "00000000-0000-4000-8000-000000000004" };
   const endpoint = "https://push.example/device";
 
-  await domain.updatePushPreferences(session, { endpoint, collections: false, calendar: true });
+  await domain.updatePushPreferences(session, { endpoint, collections: false, sales: true, calendar: true });
   await domain.deletePushSubscription(session, endpoint);
 
   for (const call of calls) {
@@ -100,6 +100,7 @@ test("preference updates and deletion can only target the signed-in user's endpo
     assert.match(call.sql, /user_id = \$2/i);
     assert.deepEqual(call.params.slice(0, 3), [4, session.userId, endpoint]);
   }
+  assert.match(calls[0].sql, /sales_enabled/i);
 });
 
 test("the subscription route authenticates writes and never returns the private VAPID key", async () => {
