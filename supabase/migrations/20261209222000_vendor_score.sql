@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS public.vendor_score_contributions (
 
 CREATE INDEX IF NOT EXISTS vendor_portfolio_events_seller_idx ON public.vendor_portfolio_events (empresa_id, seller_id, occurred_at DESC);
 CREATE INDEX IF NOT EXISTS vendor_score_snapshots_seller_idx ON public.vendor_score_snapshots (empresa_id, seller_id, period_end DESC) WHERE superseded_at IS NULL;
+CREATE INDEX IF NOT EXISTS vendor_score_snapshots_policy_idx ON public.vendor_score_snapshots (policy_id);
 CREATE INDEX IF NOT EXISTS vendor_score_contributions_snapshot_idx ON public.vendor_score_contributions (snapshot_id, component);
 
 ALTER TABLE public.vendor_score_policies ENABLE ROW LEVEL SECURITY;

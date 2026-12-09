@@ -8,11 +8,12 @@ import {
   combineVendorScore,
 } from "../src/lib/vendor-score-domain.ts";
 
-test("reactivation boundaries separate score-only from commission-eligible recovery", () => {
-  assert.deepEqual([59, 60, 89, 90].map(classifyReactivationGap), [
+test("reactivation boundaries separate score-only from the existing greater-than-90 commission rule", () => {
+  assert.deepEqual([59, 60, 89, 90, 91].map(classifyReactivationGap), [
     { units: 0, kind: "none", commissionEligible: false },
     { units: 0.5, kind: "score_only", commissionEligible: false },
     { units: 0.5, kind: "score_only", commissionEligible: false },
+    { units: 1, kind: "recovered", commissionEligible: false },
     { units: 1, kind: "recovered", commissionEligible: true },
   ]);
 });
@@ -52,6 +53,10 @@ test("nominal development below 70 percent coverage is estimated and capped", ()
   ] });
   assert.equal(high.score, 75);
   assert.equal(high.estimated, true);
+  const mixed = calculatePortfolioDevelopment({ comparableCoverage: 0.5, clients: [
+    { baseline: 100, current: 300 }, { baseline: 100, current: 300 }, { baseline: 100, current: 0 },
+  ] });
+  assert.equal(mixed.score, 58.33);
 });
 
 test("collections use amount-weighted delay and require three due documents across two clients", () => {

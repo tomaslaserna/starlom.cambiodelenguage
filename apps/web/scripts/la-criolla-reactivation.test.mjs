@@ -16,4 +16,7 @@ test("La Criolla correction is guarded, score-only and transfers ownership forwa
   assert.match(sql, /origin_seller_assigned_at = now\(\)/i);
   assert.doesNotMatch(sql, /INSERT INTO public\.vendor_commission_entries/i);
   assert.match(sql, /CASA CRIOLLA URCA/i);
+  assert.match(sql, /augusto_id/i);
+  assert.match(sql, /origin_seller_id = augusto_id/i);
+  assert.match(sql, /FOR UPDATE/i);
 });

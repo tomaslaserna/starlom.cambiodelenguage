@@ -13,10 +13,16 @@ test("score reconciliation is tenant-scoped, idempotent and supersedes changed s
   assert.match(source, /vendor_score_contributions/);
   assert.match(source, /calculatePortfolioDevelopment/);
   assert.match(source, /calculateCollectionScore/);
-  assert.match(source, /payment\.status::text = 'registrado'/);
-  assert.match(source, /echeq\.status = 'cleared'/);
+  assert.match(source, /payment\.status::text\s*=\s*'registrado'/);
+  assert.match(source, /echeq\.status\s*=\s*'cleared'/);
   assert.doesNotMatch(source, /client\.query\("BEGIN"\)/);
   assert.doesNotMatch(source, /client\.query\("COMMIT"\)/);
+  assert.match(source, /localDateIso/);
+  assert.doesNotMatch(source, /effective_from <= \$3::date/);
+  assert.match(source, /sale_items/);
+  assert.doesNotMatch(source, /comparableCoverage: 0/);
+  assert.match(source, /open_amount/);
+  assert.match(source, /policyId/);
 });
 
 test("vendor profile exposes score components, drivers and twelve month history", async () => {
@@ -26,4 +32,5 @@ test("vendor profile exposes score components, drivers and twelve month history"
   assert.match(source, /vendor_portfolio_events/);
   assert.match(source, /scoreHistory/);
   assert.match(source, /scoreDrivers/);
+  assert.ok(source.indexOf("if (!seller)") < source.indexOf("await ensureVendorScoreSnapshot"), "membership must be validated before reconciliation");
 });

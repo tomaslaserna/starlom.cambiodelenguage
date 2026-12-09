@@ -95,7 +95,6 @@ export async function getVendorProfileDashboard(
   }
 
   await ensureVendorCommissionBackfill(session.companyId);
-  await ensureVendorScoreSnapshot(session.companyId, sellerId);
 
   const sellerResult = await queryWithCompanyContext<{ id: string; name: string }>(
     session.companyId,
@@ -107,6 +106,7 @@ export async function getVendorProfileDashboard(
   );
   const seller = sellerResult.rows[0];
   if (!seller) throw new ApiError(404, "Vendedor no encontrado");
+  await ensureVendorScoreSnapshot(session.companyId, sellerId);
 
   const [metricsResult, commissionResult, clientsResult, unresolvedResult, releasesResult, scoreResult, scoreHistoryResult, scoreDriversResult] = await Promise.all([
     queryWithCompanyContext<{
@@ -171,7 +171,7 @@ export async function getVendorProfileDashboard(
          AND event.occurred_at >= date_trunc('month', CURRENT_DATE)
     `, [session.companyId, sellerId]),
     queryWithCompanyContext<{ score: string | null; status: "consolidated" | "provisional" | "insufficient"; acquisition_score: string | null; reactivation_score: string | null; development_score: string | null; collections_score: string | null; development_estimated: boolean; evidence: Record<string, number> }>(session.companyId, `SELECT score::text,status,acquisition_score::text,reactivation_score::text,development_score::text,collections_score::text,development_estimated,evidence FROM vendor_score_snapshots WHERE empresa_id=$1 AND seller_id=$2::uuid AND superseded_at IS NULL ORDER BY period_end DESC LIMIT 1`, [session.companyId, sellerId]),
-    queryWithCompanyContext<{ period_end: string; score: string | null; status: string }>(session.companyId, `SELECT period_end::text,score::text,status FROM vendor_score_snapshots WHERE empresa_id=$1 AND seller_id=$2::uuid AND superseded_at IS NULL AND period_end >= CURRENT_DATE - INTERVAL '12 months' ORDER BY period_end`, [session.companyId, sellerId]),
+    queryWithCompanyContext<{ period_end: string; score: string | null; status: string }>(session.companyId, `SELECT DISTINCT ON (date_trunc('month', period_end)) period_end::text,score::text,status FROM vendor_score_snapshots WHERE empresa_id=$1 AND seller_id=$2::uuid AND superseded_at IS NULL AND period_end >= CURRENT_DATE - INTERVAL '12 months' ORDER BY date_trunc('month', period_end), period_end DESC`, [session.companyId, sellerId]),
     queryWithCompanyContext<{ client_name: string; event_type: string; occurred_at: string; inactivity_days: string | null; score_units: string }>(session.companyId, `SELECT COALESCE(c.display_name,c.legal_name,'Cliente') AS client_name,event.event_type,event.occurred_at::text,event.inactivity_days::text,event.score_units::text FROM vendor_portfolio_events event JOIN clients c ON c.id=event.client_id AND c.empresa_id=event.empresa_id WHERE event.empresa_id=$1 AND event.seller_id=$2::uuid ORDER BY event.occurred_at DESC LIMIT 8`, [session.companyId, sellerId]),
   ]);
 

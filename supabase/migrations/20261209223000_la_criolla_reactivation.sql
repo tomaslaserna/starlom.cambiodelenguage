@@ -4,6 +4,7 @@ DO $correction$
 DECLARE
   target_client_id uuid := '8078ca1b-bc5f-4cfd-bc94-937e126e8fa8';
   francisco_id uuid := '75217fea-8995-49ad-baeb-7e9a75cf8e07';
+  augusto_id uuid := 'a486fbfe-243c-4954-8ae9-6dcd9df89278';
   target_company_id bigint;
   previous_sale_id uuid;
   reactivation_sale_id uuid;
@@ -14,7 +15,8 @@ BEGIN
   SELECT c.empresa_id INTO STRICT target_company_id
     FROM public.clients c
    WHERE c.id = target_client_id AND UPPER(BTRIM(COALESCE(c.display_name, c.legal_name, ''))) = 'LA CRIOLLA'
-     AND UPPER(BTRIM(COALESCE(c.display_name, c.legal_name, ''))) <> 'CASA CRIOLLA URCA';
+     AND UPPER(BTRIM(COALESCE(c.display_name, c.legal_name, ''))) <> 'CASA CRIOLLA URCA'
+   FOR UPDATE;
 
   IF NOT EXISTS (SELECT 1 FROM public.profiles WHERE id = francisco_id AND UPPER(BTRIM(COALESCE(full_name, username, ''))) = 'FRANCISCO VALDES') THEN
     RAISE EXCEPTION 'Francisco Valdes no coincide con la identidad auditada';
@@ -43,7 +45,7 @@ BEGIN
          seller_name = 'Francisco Valdes',
          assigned_seller = 'Francisco Valdes',
          origin_seller_assigned_at = now()
-   WHERE id = target_client_id AND empresa_id = target_company_id;
+   WHERE id = target_client_id AND empresa_id = target_company_id AND origin_seller_id = augusto_id;
 
   INSERT INTO public.vendor_portfolio_events (
     empresa_id, seller_id, client_id, event_type, occurred_at, evidence_sale_id,

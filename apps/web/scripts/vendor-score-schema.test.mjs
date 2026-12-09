@@ -17,4 +17,5 @@ test("vendor score migration creates versioned tenant-safe audit tables", () => 
   assert.match(sql, /development_weight[\s\S]{0,60}DEFAULT 30/i);
   assert.match(sql, /collections_weight[\s\S]{0,60}DEFAULT 25/i);
   assert.match(sql, /DATE '2026-12-01'/i);
+  assert.match(sql, /vendor_score_snapshots_policy_idx/i);
 });

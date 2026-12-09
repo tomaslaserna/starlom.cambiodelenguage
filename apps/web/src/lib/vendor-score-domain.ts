@@ -10,7 +10,8 @@ const round = (value: number, digits = 2) => Number(value.toFixed(digits));
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
 export function classifyReactivationGap(days: number) {
-  if (days >= 90) return { units: 1, kind: "recovered" as const, commissionEligible: true };
+  if (days > 90) return { units: 1, kind: "recovered" as const, commissionEligible: true };
+  if (days === 90) return { units: 1, kind: "recovered" as const, commissionEligible: false };
   if (days >= 60) return { units: 0.5, kind: "score_only" as const, commissionEligible: false };
   return { units: 0, kind: "none" as const, commissionEligible: false };
 }
@@ -31,14 +32,15 @@ export function calculatePortfolioDevelopment(input: {
   const rawWeights = eligible.map((row) => row.baseline / eligible.reduce((sum, item) => sum + item.baseline, 0));
   const cappedWeights = rawWeights.map((weight) => Math.min(weight, 0.2));
   const weightTotal = cappedWeights.reduce((sum, weight) => sum + weight, 0) || 1;
+  const estimated = input.comparableCoverage < 0.7;
   const score = eligible.reduce((sum, row, index) => {
     const growth = clamp((row.current - row.baseline) / row.baseline, -0.5, 0.5);
-    return sum + (50 + 100 * growth) * (cappedWeights[index] / weightTotal);
+    const clientScore = 50 + 100 * growth;
+    return sum + (estimated ? clamp(clientScore, 25, 75) : clientScore) * (cappedWeights[index] / weightTotal);
   }, 0);
-  const estimated = input.comparableCoverage < 0.7;
   return {
     measurable: true,
-    score: round(estimated ? clamp(score, 25, 75) : score),
+    score: round(score),
     evidenceCount: eligible.length,
     estimated,
   };
