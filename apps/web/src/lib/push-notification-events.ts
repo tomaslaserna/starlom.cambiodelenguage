@@ -32,6 +32,7 @@ type QuotePushRow = { id: string; client_name: string; seller_id: string | null 
 type MissionPushRow = { mission_key: string; mission_kind: string; entity_id: string; seller_id: string | null; recipient_name: string };
 type LeadPushRow = { id: string; recipient_name: string; assigned_seller: string };
 type PriceListPushRow = { id: string; recipient_name: string; seller_id: string | null };
+type RepurchaseCandidate = { customerId: string; customerName: string; expectedNextPurchase: string };
 
 const localClock = new Intl.DateTimeFormat("en-CA", {
   timeZone: BUSINESS_TIME_ZONE,
@@ -247,7 +248,14 @@ export async function listDuePushEvents(now: Date = new Date()): Promise<PushEve
       }
 
       const followUp = await getCustomerFollowUp(company.id);
-      const repurchases = (followUp.groups.contactar ?? []).filter((customer) => customer.expectedNextPurchase === today);
+      const repurchases = (followUp.groups.contactar ?? [])
+        .filter((customer): customer is RepurchaseCandidate => {
+          if (!customer || typeof customer !== "object") return false;
+          const candidate = customer as Partial<RepurchaseCandidate>;
+          return typeof candidate.customerId === "string"
+            && typeof candidate.customerName === "string"
+            && candidate.expectedNextPurchase === today;
+        });
       const owners = await listCustomerOwners(company.id, repurchases.map((customer) => customer.customerId));
       const ownersByClient = new Map(owners.map((owner) => [owner.client_id, owner]));
       for (const customer of repurchases) {
