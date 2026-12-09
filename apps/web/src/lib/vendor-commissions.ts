@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { withCompanyContext } from "@/lib/db";
+import { netSalesAmountSql } from "@/lib/sales-vat";
 import {
   calculateCommissionAmounts,
   classifyCommissionSalesWithPolicy,
@@ -110,8 +111,8 @@ export async function reconcileVendorCommissionsTx(
             COALESCE(existing_entry.ownership_cycle_started_at, c.origin_seller_assigned_at,
                      TIMESTAMPTZ '2026-12-01 00:00:00+00')::text AS ownership_cycle_started_at,
             GREATEST(
-              COALESCE(s.net_amount, s.total_amount / NULLIF(1 + COALESCE(s.vat_rate, 0) / 100.0, 0), 0)
-              + COALESCE(adjustment.gross_delta, 0) / NULLIF(1 + COALESCE(s.vat_rate, 0) / 100.0, 0), 0
+              COALESCE(s.source_net_amount, ${netSalesAmountSql("COALESCE(s.total_amount, 0)", "s")})
+              + ${netSalesAmountSql("COALESCE(adjustment.gross_delta, 0)", "s")}, 0
             )::text AS net_current,
             GREATEST(COALESCE(s.total_amount, 0) + COALESCE(adjustment.gross_delta, 0), 0)::text AS gross_current,
             LEAST(
@@ -125,8 +126,8 @@ export async function reconcileVendorCommissionsTx(
                  AND prior.client_id = s.client_id
                  AND COALESCE(prior.order_status::text, prior.status::text, '') = 'entregado'
                  AND GREATEST(
-                   COALESCE(prior.net_amount, prior.total_amount / NULLIF(1 + COALESCE(prior.vat_rate, 0) / 100.0, 0), 0)
-                   + COALESCE(prior_adjustment.gross_delta, 0) / NULLIF(1 + COALESCE(prior.vat_rate, 0) / 100.0, 0), 0
+                   COALESCE(prior.source_net_amount, ${netSalesAmountSql("COALESCE(prior.total_amount, 0)", "prior")})
+                   + ${netSalesAmountSql("COALESCE(prior_adjustment.gross_delta, 0)", "prior")}, 0
                  ) > 0.005
                  AND COALESCE((
                    SELECT MIN(prior_event.created_at)
