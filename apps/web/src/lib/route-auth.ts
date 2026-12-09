@@ -121,6 +121,16 @@ export const CRM_READ_PERMISSION = {
   action: "ver",
 } satisfies Permission;
 
+export const COMMISSIONS_OWN_READ_PERMISSION = {
+  resource: "comisiones",
+  action: "ver_propia",
+} satisfies Permission;
+
+export const COMMISSIONS_ALL_READ_PERMISSION = {
+  resource: "comisiones",
+  action: "ver_todas",
+} satisfies Permission;
+
 export const PURCHASES_READ_PERMISSION = {
   resource: "compras",
   action: "ver",
