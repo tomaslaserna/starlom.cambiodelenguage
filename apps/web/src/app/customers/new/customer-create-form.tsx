@@ -17,7 +17,7 @@ async function loadOptions<T>(url: string): Promise<T[]> {
   return Array.isArray(payload.data) ? payload.data : [];
 }
 
-export function CustomerCreateForm() {
+export function CustomerCreateForm({ selfAssignment }: { selfAssignment: string | null }) {
   const router = useRouter();
   const [priceLists, setPriceLists] = useState<PriceList[]>([]);
   const [vendors, setVendors] = useState<Vendor[]>([]);
@@ -85,6 +85,13 @@ export function CustomerCreateForm() {
             <label className={label}>Teléfono *<input className={input} name="phone" required /></label>
             <label className={label}>Lista de precios *<select className={input} defaultValue="" disabled={loadingOptions} name="priceList" required><option disabled value="">{loadingOptions ? "Cargando listas…" : "Seleccionar lista"}</option>{priceLists.map((v) => <option key={v.id} value={v.name}>{v.name}</option>)}</select></label>
             <label className={label}>Vendedor *<select className={input} defaultValue="" disabled={loadingOptions} name="seller" required><option disabled value="">{loadingOptions ? "Cargando vendedores…" : "Seleccionar vendedor"}</option>{vendors.map((v) => <option key={v.id} value={v.name}>{v.name}</option>)}</select></label>
+            <label className={label}>Vendedor asignado
+              {selfAssignment ? <input className={input} readOnly value={selfAssignment} /> :
+                <select className={input} defaultValue="" disabled={loadingOptions} name="assignedSeller">
+                  <option value="">Sin asignar</option>
+                  {vendors.map((vendor) => <option key={vendor.id} value={vendor.name}>{vendor.name}</option>)}
+                </select>}
+            </label>
             <label className={label}>Ciudad *<input className={input} name="city" required /></label>
             <label className={label}>Provincia *<input className={input} name="province" required /></label>
             <label className={label}>Dirección *<input className={input} name="address" required /></label>

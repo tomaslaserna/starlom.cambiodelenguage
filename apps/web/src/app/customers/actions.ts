@@ -1,5 +1,5 @@
 "use server";
-import { assertCustomerAccess } from "@/lib/customer-access";
+import { assignNewCustomer, assertCustomerAccess } from "@/lib/customer-access";
 
 
 import { revalidatePath } from "next/cache";
@@ -87,7 +87,7 @@ export async function setCustomerPortalPasswordAction(formData: FormData) {
 
 export async function createCustomerAction(formData: FormData) {
   const session = await requireApiSession([{ resource: "clientes", action: "crear" }]);
-  await createCustomer(session.companyId, customerInputFromBody(stringFieldsFromFormData(formData)));
+  await createCustomer(session.companyId, await assignNewCustomer(session, customerInputFromBody(stringFieldsFromFormData(formData))));
   revalidatePath("/customers");
   revalidatePath("/crm/clientes");
   const returnTo = String(formData.get("returnTo") ?? "");

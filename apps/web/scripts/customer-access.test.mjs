@@ -100,3 +100,10 @@ test('sales engine SQL returns assigned-client quotes regardless of author and e
     assert.deepEqual(principal.buckets.vigentes.map(q=>q.quoteNumber).sort(),['P-OTHER','P-OWN']);
   } finally {all=false;await db.close();}
 });
+
+test('new clients created by a scoped seller are assigned to their own portfolio', async () => {
+  const { assignNewCustomer } = load();
+  const input = { name: 'Cliente nuevo', assignedSeller: 'Otro vendedor' };
+  assert.deepEqual(await assignNewCustomer(session, input), { ...input, assignedSeller: session.displayName });
+  assert.deepEqual(await assignNewCustomer({ ...session, role: 'administrador' }, input), input);
+});

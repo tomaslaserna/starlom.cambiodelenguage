@@ -7,7 +7,7 @@ import { OrderEntryForm } from "@/app/orders/order-entry-form";
 import { createSalesAdjustmentAction } from "@/app/orders/new/adjustment-actions";
 import { SalesAdjustmentFields } from "@/app/orders/new/sales-adjustment-fields";
 import { ButtonLink } from "@/components/ui";
-import { requireStaffSession } from "@/lib/auth";
+import { normalizeRole, requireStaffSession } from "@/lib/auth";
 import { currentMonth } from "@/lib/month-range";
 import { listActiveOffers } from "@/lib/offers";
 import { getOrderFormData } from "@/lib/orders";
@@ -93,7 +93,7 @@ export default async function NewOrderPage({ searchParams }: NewOrderPageProps) 
           className="grid gap-4 rounded-lg border border-[color:var(--border)] bg-[color:var(--panel)] p-5"
         >
           <OrderEntryFields
-            clients={await filterCustomerAccess(session, formData.clients)}
+            clients={["vendedor", "operador"].includes(normalizeRole(session.role)) ? formData.clients : await filterCustomerAccess(session, formData.clients)}
             scores={scores}
             comboOffers={comboOffers}
             offerListNames={offerListNames}

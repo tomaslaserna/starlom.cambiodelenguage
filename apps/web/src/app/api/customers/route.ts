@@ -1,4 +1,4 @@
-import { customerAccessIds } from "@/lib/customer-access";
+import { assignNewCustomer, customerAccessIds } from "@/lib/customer-access";
 import { NextResponse, type NextRequest } from "next/server";
 import { handleApiError, ok } from "@/lib/api-response";
 import { listCustomers } from "@/lib/catalog";
@@ -34,7 +34,7 @@ export async function POST(request: NextRequest) {
   try {
     const session = await requireApiSession([{ resource: "clientes", action: "crear" }]);
     const body = await readRequestBody(request);
-    const data = await createCustomer(session.companyId, customerInputFromBody(body));
+    const data = await createCustomer(session.companyId, await assignNewCustomer(session, customerInputFromBody(body)));
     return ok({ data }, 201);
   } catch (error) {
     return handleApiError(error);

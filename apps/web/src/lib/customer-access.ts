@@ -44,3 +44,14 @@ export async function assertQuoteAccess(session: AuthSession, id: string) {
   const quote = result.rows[0];
   if (!quote || !quoteIsAccessible(quote, ids, session.userId)) throw new ApiError(403, "Presupuesto fuera de tu cartera asignada");
 }
+
+export async function customerSelfAssignment(session: AuthSession): Promise<string | null> {
+  if (!["vendedor", "operador"].includes(normalizeRole(session.role))) return null;
+  if (await sessionAllows(session, [CUSTOMERS_ALL_READ_PERMISSION])) return null;
+  return session.displayName.trim() || session.username.trim();
+}
+
+export async function assignNewCustomer<T extends { assignedSeller: string }>(session: AuthSession, input: T): Promise<T> {
+  const assignedSeller = await customerSelfAssignment(session);
+  return assignedSeller ? { ...input, assignedSeller } : input;
+}

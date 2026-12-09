@@ -10,6 +10,6 @@ test("prices exposes inactive management and product state actions", () => {
   const inactive = readFileSync(inactiveUrl, "utf8");
   assert.match(prices, /href="\/prices\/inactive"/);
   assert.match(edit, /Dejar inactivo/);
-  assert.match(inactive, /Reactivar/);
+  assert.match(inactive, /<Button[^>]*type="submit"[^>]*>Reactivar<\/Button>/);
   assert.match(inactive, /listInactiveProducts/);
 });
