@@ -11,6 +11,8 @@ test("commission reconciliation is tenant-scoped, idempotent and based on operat
   assert.match(source, /export async function reconcileVendorCommissions/);
   assert.match(source, /classifyCommissionSales/);
   assert.match(source, /calculateCommissionAmounts/);
+  assert.match(source, /vendor_commission_events/);
+  assert.match(source, /policy_id = EXCLUDED\.policy_id/);
   assert.match(source, /pedido\.entregado/);
   assert.match(source, /sid\.fiscal = false OR sid\.operational_document_id IS NULL/);
   assert.match(source, /ON CONFLICT \(empresa_id, sale_id\) DO UPDATE/i);
@@ -41,15 +43,17 @@ test("credit reallocations preserve real payment provenance instead of inventing
 });
 
 test("delivery, collections, echeck settlement and sales notes reconcile the ledger", async () => {
-  const [orders, accounts, finance, notes] = await Promise.all([
+  const [orders, accounts, finance, notes, salesAdmin] = await Promise.all([
     read("lib/orders.ts"),
     read("lib/customer-accounts.ts"),
     read("lib/finance.ts"),
     read("lib/sales-documents.ts"),
+    read("lib/sales-admin.ts"),
   ]);
 
   assert.match(orders, /reconcileVendorCommissionsTx\(client, session\.companyId, \{ saleId: id \}\)/);
   assert.ok((accounts.match(/reconcileVendorCommissionsTx/g) ?? []).length >= 4);
   assert.match(finance, /reconcileVendorCommissionsTx\(client, session\.companyId/);
   assert.match(notes, /reconcileVendorCommissionsTx\(client, session\.companyId, \{ saleId: input\.saleId \}\)/);
+  assert.match(salesAdmin, /reconcileVendorCommissionsTx\(client, session\.companyId, \{ saleId: input\.id \}\)/);
 });

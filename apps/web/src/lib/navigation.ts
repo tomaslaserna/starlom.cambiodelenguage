@@ -10,6 +10,7 @@ import {
   ADMIN_MOVEMENTS_READ_PERMISSION,
   ADMIN_TREASURY_READ_PERMISSION,
   COLLECTIONS_READ_PERMISSION,
+  COMMISSIONS_OWN_READ_PERMISSION,
   CRM_READ_PERMISSION,
   CUSTOMERS_READ_PERMISSION,
   EMPLOYEES_READ_PERMISSION,
@@ -220,10 +221,9 @@ export const navigationGroups: NavigationGroup[] = [
   {
     label: "Motor de ventas",
     active: "sales-engine",
-    permission: CRM_READ_PERMISSION,
     items: [
       { href: "/sales-engine", label: "Misiones", active: "sales-engine", permission: CRM_READ_PERMISSION },
-      { href: "/sales-engine/profile", label: "Perfil de vendedor", active: "sales-engine", permission: CRM_READ_PERMISSION },
+      { href: "/sales-engine/profile", label: "Perfil de vendedor", active: "sales-engine", permission: COMMISSIONS_OWN_READ_PERMISSION },
     ],
   },
 ];

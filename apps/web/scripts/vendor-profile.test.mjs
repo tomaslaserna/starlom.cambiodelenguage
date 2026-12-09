@@ -4,14 +4,15 @@ import test from "node:test";
 
 const read = (path) => readFile(new URL(`../src/${path}`, import.meta.url), "utf8");
 
-test("seller profile uses UUID identity, reconciled commissions and permission gates", async () => {
+test("seller profile uses UUID identity, persisted commissions and permission gates", async () => {
   const source = await read("lib/vendor-profile.ts");
   assert.match(source, /export async function listCommissionSellers/);
   assert.match(source, /export async function getVendorProfileDashboard/);
   assert.match(source, /COMMISSIONS_ALL_READ_PERMISSION/);
   assert.match(source, /sellerId !== session\.userId/);
-  assert.match(source, /reconcileVendorCommissions/);
+  assert.doesNotMatch(source, /reconcileVendorCommissions\(/);
   assert.match(source, /vendor_commission_entries/);
+  assert.match(source, /vendor_commission_events/);
   assert.match(source, /seller_id = \$2::uuid/);
 });
 

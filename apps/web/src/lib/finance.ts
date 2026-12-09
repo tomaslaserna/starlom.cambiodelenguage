@@ -822,11 +822,12 @@ export async function settleEcheq(session: AuthSession, input: {
   }
 
   return withCompanyContext(session.companyId, async (client) => {
-    const cheque = await client.query<{ id: string; amount: string; cheque_number: string }>(
-      `SELECT id::text, amount::text, cheque_number
-         FROM admin_echeqs
-        WHERE id = $1::bigint AND empresa_id = $2 AND status IN ('accepted', 'deposited')
-        FOR UPDATE`,
+    const cheque = await client.query<{ id: string; amount: string; cheque_number: string; client_id: string | null }>(
+      `SELECT e.id::text, e.amount::text, e.cheque_number, p.client_id::text AS client_id
+         FROM admin_echeqs e
+         LEFT JOIN payments p ON p.id = e.payment_id AND p.empresa_id = e.empresa_id
+        WHERE e.id = $1::bigint AND e.empresa_id = $2 AND e.status IN ('accepted', 'deposited')
+        FOR UPDATE OF e`,
       [input.echeqId, session.companyId],
     );
     if (!cheque.rows[0]) throw new ApiError(409, "El E-cheq ya fue procesado o no existe");
@@ -866,7 +867,7 @@ export async function settleEcheq(session: AuthSession, input: {
       [input.accountId, input.settlementDate, input.echeqId, session.companyId],
     );
 
-    await reconcileVendorCommissionsTx(client, session.companyId);
+    await reconcileVendorCommissionsTx(client, session.companyId, { clientId: cheque.rows[0].client_id ?? undefined });
     return { id: cheque.rows[0].id };
   });
 }

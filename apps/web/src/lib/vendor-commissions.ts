@@ -2,12 +2,12 @@ import type { PoolClient } from "pg";
 import { withCompanyContext } from "@/lib/db";
 import {
   calculateCommissionAmounts,
-  classifyCommissionSales,
+  classifyCommissionSalesWithPolicy,
   type CommissionPolicy,
   type CommissionSale,
 } from "@/lib/vendor-commission-domain";
 
-type ReconcileOptions = { saleId?: string };
+type ReconcileOptions = { saleId?: string; clientId?: string };
 
 type PolicyRow = {
   id: string;
@@ -44,23 +44,19 @@ export async function reconcileVendorCommissionsTx(
   companyId: number,
   options: ReconcileOptions = {},
 ) {
-  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
-    `vendor-commissions:${companyId}`,
-  ]);
-
   const policyResult = await client.query<PolicyRow>(
     `SELECT id::text, effective_from::text, recovery_days::text,
             new_first_rate::text, new_second_rate::text, new_recurring_rate::text,
             recovered_first_rate::text, recovered_second_rate::text, recovered_recurring_rate::text
        FROM vendor_commission_policies
       WHERE empresa_id = $1 AND effective_from <= CURRENT_DATE
-      ORDER BY effective_from DESC LIMIT 1`,
+      ORDER BY effective_from ASC`,
     [companyId],
   );
-  const policyRow = policyResult.rows[0];
-  if (!policyRow) return { reconciled: 0, unresolved: 0 };
+  const policyRows = policyResult.rows;
+  if (!policyRows.length) return { reconciled: 0, unresolved: 0 };
 
-  let clientId: string | null = null;
+  let clientId: string | null = options.clientId?.trim() || null;
   if (options.saleId) {
     const target = await client.query<{ client_id: string | null }>(
       `SELECT client_id::text FROM sales WHERE empresa_id = $1 AND id = $2::uuid`,
@@ -69,6 +65,9 @@ export async function reconcileVendorCommissionsTx(
     clientId = target.rows[0]?.client_id ?? null;
     if (!clientId) return { reconciled: 0, unresolved: 0 };
   }
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+    `vendor-commissions:${companyId}:${clientId ?? "all"}`,
+  ]);
 
   const salesResult = await client.query<SaleRow>(
     `WITH adjustment AS (
@@ -128,14 +127,22 @@ export async function reconcileVendorCommissionsTx(
     [companyId, clientId],
   );
 
-  const policy: CommissionPolicy = {
-    recoveryDays: number(policyRow.recovery_days),
-    newFirstRate: number(policyRow.new_first_rate),
-    newSecondRate: number(policyRow.new_second_rate),
-    newRecurringRate: number(policyRow.new_recurring_rate),
-    recoveredFirstRate: number(policyRow.recovered_first_rate),
-    recoveredSecondRate: number(policyRow.recovered_second_rate),
-    recoveredRecurringRate: number(policyRow.recovered_recurring_rate),
+  const versions = policyRows.map((row) => ({
+    row,
+    effectiveAt: Date.parse(`${row.effective_from}T00:00:00Z`),
+    policy: {
+      recoveryDays: number(row.recovery_days),
+      newFirstRate: number(row.new_first_rate),
+      newSecondRate: number(row.new_second_rate),
+      newRecurringRate: number(row.new_recurring_rate),
+      recoveredFirstRate: number(row.recovered_first_rate),
+      recoveredSecondRate: number(row.recovered_second_rate),
+      recoveredRecurringRate: number(row.recovered_recurring_rate),
+    } satisfies CommissionPolicy,
+  }));
+  const versionForSale = (sale: CommissionSale) => {
+    const delivered = Date.parse(sale.deliveredAt);
+    return [...versions].reverse().find((version) => version.effectiveAt <= delivered) ?? versions[0];
   };
   const grossCollected = new Map(salesResult.rows.map((row) => [row.sale_id, number(row.gross_collected)]));
   const unresolved = salesResult.rows.filter((row) => !row.seller_id && number(row.net_current) > 0.005);
@@ -156,6 +163,12 @@ export async function reconcileVendorCommissionsTx(
     .filter((row) => number(row.net_current) <= 0.005)
     .map((row) => row.sale_id);
   if (zeroedSaleIds.length) {
+    const reversed = await client.query<{ id: string; sale_id: string; seller_id: string; available_current: string }>(
+      `SELECT id::text, sale_id::text, seller_id::text, available_current::text
+         FROM vendor_commission_entries
+        WHERE empresa_id = $1 AND sale_id = ANY($2::uuid[]) FOR UPDATE`,
+      [companyId, zeroedSaleIds],
+    );
     await client.query(
       `UPDATE vendor_commission_entries
           SET generated_total = 0, current_net_base = 0, current_gross_total = 0,
@@ -163,9 +176,21 @@ export async function reconcileVendorCommissionsTx(
         WHERE empresa_id = $1 AND sale_id = ANY($2::uuid[])`,
       [companyId, zeroedSaleIds],
     );
+    for (const entry of reversed.rows) {
+      const oldAvailable = number(entry.available_current);
+      if (oldAvailable > 0.005) {
+        await client.query(
+          `INSERT INTO vendor_commission_events (
+             empresa_id, entry_id, sale_id, seller_id, event_type,
+             previous_available, new_available, available_delta, occurred_at
+           ) VALUES ($1,$2::uuid,$3::uuid,$4::uuid,'venta_revertida',$5,0,$6,now())`,
+          [companyId, entry.id, entry.sale_id, entry.seller_id, oldAvailable, -oldAvailable],
+        );
+      }
+    }
   }
 
-  const classified = classifyCommissionSales(
+  const classified = classifyCommissionSalesWithPolicy(
     salesResult.rows.filter((row) => row.seller_id).map<CommissionSale>((row) => ({
       saleId: row.sale_id,
       clientId: row.client_id,
@@ -175,12 +200,13 @@ export async function reconcileVendorCommissionsTx(
       netCurrent: number(row.net_current),
       grossCurrent: number(row.gross_current),
     })),
-    policy,
+    (sale) => versionForSale(sale).policy,
   );
-  const effectiveFrom = Date.parse(`${policyRow.effective_from}T00:00:00Z`);
+  const firstEffectiveFrom = versions[0].effectiveAt;
   let reconciled = 0;
   for (const sale of classified) {
-    if (Date.parse(sale.deliveredAt) < effectiveFrom) continue;
+    if (Date.parse(sale.deliveredAt) < firstEffectiveFrom) continue;
+    const policyVersion = versionForSale(sale);
     const amounts = calculateCommissionAmounts({
       netCurrent: sale.netCurrent,
       grossCurrent: sale.grossCurrent,
@@ -194,7 +220,12 @@ export async function reconcileVendorCommissionsTx(
         : amounts.available + 0.005 >= amounts.total
           ? "disponible"
           : "parcial";
-    await client.query(
+    const previous = await client.query<{ id: string; available_current: string }>(
+      `SELECT id::text, available_current::text FROM vendor_commission_entries
+        WHERE empresa_id = $1 AND sale_id = $2::uuid FOR UPDATE`,
+      [companyId, sale.saleId],
+    );
+    const upserted = await client.query<{ id: string }>(
       `INSERT INTO vendor_commission_entries (
          empresa_id, sale_id, client_id, seller_id, policy_id, delivered_at,
          cycle_type, cycle_purchase_number, net_base_snapshot, gross_total_snapshot,
@@ -202,6 +233,7 @@ export async function reconcileVendorCommissionsTx(
        ) VALUES ($1,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::timestamptz,$7,$8,$9,$10,$11,$12,$9,$10,$13,$14)
        ON CONFLICT (empresa_id, sale_id) DO UPDATE SET
          seller_id = EXCLUDED.seller_id, client_id = EXCLUDED.client_id,
+         policy_id = EXCLUDED.policy_id,
          cycle_type = EXCLUDED.cycle_type, cycle_purchase_number = EXCLUDED.cycle_purchase_number,
          rate = EXCLUDED.rate, generated_total = EXCLUDED.generated_total,
          current_net_base = EXCLUDED.current_net_base, current_gross_total = EXCLUDED.current_gross_total,
@@ -212,11 +244,24 @@ export async function reconcileVendorCommissionsTx(
              AND EXCLUDED.status <> 'disponible' THEN 'ajustada'
            ELSE EXCLUDED.status
          END,
-         reconciled_at = now(), updated_at = now()`,
-      [companyId, sale.saleId, sale.clientId, sale.sellerId, policyRow.id, sale.deliveredAt,
+         reconciled_at = now(), updated_at = now()
+       RETURNING id::text`,
+      [companyId, sale.saleId, sale.clientId, sale.sellerId, policyVersion.row.id, sale.deliveredAt,
         sale.cycleType, sale.cyclePurchaseNumber, sale.netCurrent, sale.grossCurrent,
         sale.rate, amounts.total, amounts.available, status],
     );
+    const oldAvailable = number(previous.rows[0]?.available_current);
+    const availableDelta = Math.round((amounts.available - oldAvailable) * 100) / 100;
+    if (Math.abs(availableDelta) >= 0.005) {
+      await client.query(
+        `INSERT INTO vendor_commission_events (
+           empresa_id, entry_id, sale_id, seller_id, event_type,
+           previous_available, new_available, available_delta, occurred_at
+         ) VALUES ($1,$2::uuid,$3::uuid,$4::uuid,'disponibilidad_recalculada',$5,$6,$7,now())`,
+        [companyId, upserted.rows[0].id, sale.saleId, sale.sellerId,
+          oldAvailable, amounts.available, availableDelta],
+      );
+    }
     reconciled += 1;
   }
 

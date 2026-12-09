@@ -51,8 +51,24 @@ CREATE TABLE IF NOT EXISTS public.vendor_commission_entries (
 CREATE INDEX IF NOT EXISTS vendor_commission_entries_seller_idx ON public.vendor_commission_entries (empresa_id, seller_id, delivered_at DESC);
 CREATE INDEX IF NOT EXISTS vendor_commission_entries_client_idx ON public.vendor_commission_entries (empresa_id, client_id, delivered_at, sale_id);
 
+CREATE TABLE IF NOT EXISTS public.vendor_commission_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  empresa_id bigint NOT NULL REFERENCES public.empresas(id) ON DELETE CASCADE,
+  entry_id uuid NOT NULL REFERENCES public.vendor_commission_entries(id) ON DELETE CASCADE,
+  sale_id uuid NOT NULL REFERENCES public.sales(id) ON DELETE RESTRICT,
+  seller_id uuid NOT NULL,
+  event_type text NOT NULL,
+  previous_available numeric(14,2) NOT NULL DEFAULT 0,
+  new_available numeric(14,2) NOT NULL DEFAULT 0,
+  available_delta numeric(14,2) NOT NULL DEFAULT 0,
+  occurred_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS vendor_commission_events_seller_month_idx
+  ON public.vendor_commission_events (empresa_id, seller_id, occurred_at DESC);
+
 ALTER TABLE public.vendor_commission_policies ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.vendor_commission_entries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.vendor_commission_events ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS vendor_commission_policies_starlim_app_tenant ON public.vendor_commission_policies;
 CREATE POLICY vendor_commission_policies_starlim_app_tenant ON public.vendor_commission_policies
@@ -66,10 +82,18 @@ CREATE POLICY vendor_commission_entries_starlim_app_tenant ON public.vendor_comm
   USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::bigint)
   WITH CHECK (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::bigint);
 
+DROP POLICY IF EXISTS vendor_commission_events_starlim_app_tenant ON public.vendor_commission_events;
+CREATE POLICY vendor_commission_events_starlim_app_tenant ON public.vendor_commission_events
+  FOR ALL TO starlim_app
+  USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::bigint)
+  WITH CHECK (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::bigint);
+
 REVOKE ALL ON TABLE public.vendor_commission_policies FROM anon, authenticated, service_role;
 REVOKE ALL ON TABLE public.vendor_commission_entries FROM anon, authenticated, service_role;
+REVOKE ALL ON TABLE public.vendor_commission_events FROM anon, authenticated, service_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.vendor_commission_policies TO starlim_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.vendor_commission_entries TO starlim_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.vendor_commission_events TO starlim_app;
 
 INSERT INTO public.vendor_commission_policies (
   empresa_id, effective_from, recovery_days,
@@ -94,7 +118,9 @@ ON CONFLICT (key) DO UPDATE
 SET module = EXCLUDED.module, action = EXCLUDED.action, label = EXCLUDED.label, sensitive = EXCLUDED.sensitive;
 
 INSERT INTO public.role_permissions (role, permission_key)
-VALUES ('vendedor'::public.user_role, 'comisiones.ver_propia')
+VALUES
+  ('vendedor'::public.user_role, 'comisiones.ver_propia'),
+  ('operador'::public.user_role, 'comisiones.ver_propia')
 ON CONFLICT DO NOTHING;
 
 WITH canonical(alias, canonical_name) AS (
@@ -226,5 +252,41 @@ WHERE COALESCE(BTRIM(s.seller_name), '') <> '' AND s.seller_id IS NULL
     SELECT 1 FROM public.audit_log a WHERE a.empresa_id = s.empresa_id
       AND a.action = 'vendor_identity.unresolved' AND a.entity_table = 'sales' AND a.entity_id = s.id::text
   );
+
+CREATE OR REPLACE FUNCTION public.sync_client_seller_ids()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF TG_OP = 'INSERT' OR NEW.seller_name IS DISTINCT FROM OLD.seller_name OR NEW.origin_seller_id IS NULL THEN
+    SELECT candidate.id INTO NEW.origin_seller_id
+    FROM (
+      SELECT p.id
+      FROM public.usuario_empresa ue
+      JOIN public.profiles p ON p.id = ue.id_usuario
+      WHERE ue.empresa_id = NEW.empresa_id AND ue.activo = TRUE
+        AND UPPER(BTRIM(COALESCE(NULLIF(p.full_name, ''), p.username, ''))) = UPPER(BTRIM(COALESCE(NEW.seller_name, '')))
+      ORDER BY p.id LIMIT 1
+    ) candidate;
+  END IF;
+  IF TG_OP = 'INSERT' OR NEW.assigned_seller IS DISTINCT FROM OLD.assigned_seller OR NEW.assigned_seller_id IS NULL THEN
+    SELECT candidate.id INTO NEW.assigned_seller_id
+    FROM (
+      SELECT p.id
+      FROM public.usuario_empresa ue
+      JOIN public.profiles p ON p.id = ue.id_usuario
+      WHERE ue.empresa_id = NEW.empresa_id AND ue.activo = TRUE
+        AND UPPER(BTRIM(COALESCE(NULLIF(p.full_name, ''), p.username, ''))) = UPPER(BTRIM(COALESCE(NEW.assigned_seller, '')))
+      ORDER BY p.id LIMIT 1
+    ) candidate;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS clients_sync_seller_ids ON public.clients;
+CREATE TRIGGER clients_sync_seller_ids
+BEFORE INSERT OR UPDATE OF seller_name, assigned_seller, origin_seller_id, assigned_seller_id
+ON public.clients FOR EACH ROW EXECUTE FUNCTION public.sync_client_seller_ids();
 
 COMMIT;

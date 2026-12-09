@@ -7,7 +7,6 @@ import {
   COMMISSIONS_OWN_READ_PERMISSION,
   sessionAllows,
 } from "@/lib/route-auth";
-import { reconcileVendorCommissions } from "@/lib/vendor-commissions";
 
 export type CommissionSellerOption = { id: string; name: string };
 export type VendorCommissionRow = {
@@ -86,7 +85,6 @@ export async function getVendorProfileDashboard(
     throw new ApiError(403, "No tenés permiso para ver comisiones");
   }
 
-  await reconcileVendorCommissions(session.companyId);
   const sellerResult = await queryWithCompanyContext<{ id: string; name: string }>(
     session.companyId,
     `SELECT p.id::text AS id,
@@ -98,7 +96,7 @@ export async function getVendorProfileDashboard(
   const seller = sellerResult.rows[0];
   if (!seller) throw new ApiError(404, "Vendedor no encontrado");
 
-  const [metricsResult, commissionResult, clientsResult, unresolvedResult] = await Promise.all([
+  const [metricsResult, commissionResult, clientsResult, unresolvedResult, releasesResult] = await Promise.all([
     queryWithCompanyContext<{
       closed_clients: string; month_sales: string; month_sales_count: string;
       own_clients: string; assigned_clients: string; active_quotes: string; assigned_to_close: string;
@@ -108,14 +106,12 @@ export async function getVendorProfileDashboard(
           WHERE vce.empresa_id = $1 AND vce.seller_id = $2::uuid
             AND vce.cycle_type IN ('nuevo','recuperado') AND vce.cycle_purchase_number = 1
             AND vce.delivered_at >= date_trunc('month', CURRENT_DATE))::text AS closed_clients,
-        (SELECT COALESCE(SUM(s.total_amount), 0) FROM sales s
-          WHERE s.empresa_id = $1 AND s.seller_id = $2::uuid
-            AND COALESCE(s.order_status::text, s.status::text, '') = 'entregado'
-            AND s.sale_date >= date_trunc('month', CURRENT_DATE))::text AS month_sales,
-        (SELECT COUNT(*) FROM sales s
-          WHERE s.empresa_id = $1 AND s.seller_id = $2::uuid
-            AND COALESCE(s.order_status::text, s.status::text, '') = 'entregado'
-            AND s.sale_date >= date_trunc('month', CURRENT_DATE))::text AS month_sales_count,
+        (SELECT COALESCE(SUM(vce.current_net_base), 0) FROM vendor_commission_entries vce
+          WHERE vce.empresa_id = $1 AND vce.seller_id = $2::uuid
+            AND vce.delivered_at >= date_trunc('month', CURRENT_DATE))::text AS month_sales,
+        (SELECT COUNT(*) FROM vendor_commission_entries vce
+          WHERE vce.empresa_id = $1 AND vce.seller_id = $2::uuid
+            AND vce.delivered_at >= date_trunc('month', CURRENT_DATE))::text AS month_sales_count,
         (SELECT COUNT(DISTINCT c.id) FROM clients c
           WHERE c.empresa_id = $1 AND c.origin_seller_id = $2::uuid)::text AS own_clients,
         (SELECT COUNT(DISTINCT c.id) FROM clients c
@@ -156,6 +152,12 @@ export async function getVendorProfileDashboard(
          AND COALESCE(s.order_status::text, s.status::text, '') = 'entregado'
          AND COALESCE(s.sale_date, s.created_at::date) >= DATE '2026-12-01'
     `, [session.companyId]),
+    queryWithCompanyContext<{ released: string }>(session.companyId, `
+      SELECT COALESCE(SUM(GREATEST(event.available_delta, 0)), 0)::text AS released
+        FROM vendor_commission_events event
+       WHERE event.empresa_id = $1 AND event.seller_id = $2::uuid
+         AND event.occurred_at >= date_trunc('month', CURRENT_DATE)
+    `, [session.companyId, sellerId]),
   ]);
 
   const commissionEntries: VendorCommissionRow[] = commissionResult.rows.map((row) => ({
@@ -200,7 +202,7 @@ export async function getVendorProfileDashboard(
       available,
       total,
       generatedThisMonth: monthEntries.reduce((sum, row) => sum + row.commissionTotal, 0),
-      releasedThisMonth: monthEntries.reduce((sum, row) => sum + row.commissionAvailable, 0),
+      releasedThisMonth: Number(releasesResult.rows[0]?.released ?? 0),
     },
     commissionEntries,
     unresolvedSales: Number(unresolvedResult.rows[0]?.count ?? 0),

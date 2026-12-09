@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { calculateCommissionAmounts, classifyCommissionSales } from "../src/lib/vendor-commission-domain.ts";
+import { calculateCommissionAmounts, classifyCommissionSales, classifyCommissionSalesWithPolicy } from "../src/lib/vendor-commission-domain.ts";
 
 const policy = {
   recoveryDays: 90,
@@ -102,4 +102,14 @@ test("commission money is rounded to cents and availability is capped between ze
     pending: 33.33,
     collectedRatio: 0,
   });
+});
+
+test("versioned policies apply according to each sale delivery date", () => {
+  const older = { ...policy, newFirstRate: 10, newSecondRate: 50 };
+  const newer = { ...policy, newFirstRate: 12, newSecondRate: 35 };
+  const rows = classifyCommissionSalesWithPolicy([
+    sale("a", "2026-12-10T10:00:00Z"),
+    sale("b", "2027-01-10T10:00:00Z"),
+  ], (item) => Date.parse(item.deliveredAt) >= Date.parse("2027-01-01T00:00:00Z") ? newer : older);
+  assert.deepEqual(rows.map((row) => row.rate), [10, 35]);
 });

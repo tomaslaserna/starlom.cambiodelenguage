@@ -1,9 +1,7 @@
-import { redirect } from "next/navigation";
 import { ModulePage } from "@/components/module-page";
 import { ButtonLink, Card, CardContent, PageHeader, Select, StatCard } from "@/components/ui";
 import { requireStaffSession } from "@/lib/auth";
 import { formatCurrency } from "@/lib/format";
-import { sessionCanUseCrm } from "@/lib/route-auth";
 import { getVendorProfileDashboard, listCommissionSellers } from "@/lib/vendor-profile";
 import { VendorCommissionTable } from "./vendor-commission-table";
 
@@ -11,7 +9,6 @@ type PageProps = { searchParams: Promise<{ seller?: string }> };
 
 export default async function VendorProfilePage({ searchParams }: PageProps) {
   const session = await requireStaffSession();
-  if (!(await sessionCanUseCrm(session))) redirect("/");
   const params = await searchParams;
   const [dashboard, sellers] = await Promise.all([
     getVendorProfileDashboard(session, params.seller),

@@ -12,7 +12,7 @@ test("hybrid commissions use a tenant-safe UUID ledger and a versioned policy", 
   assert.match(sql, /ALTER TABLE public\.clients[\s\S]*ADD COLUMN IF NOT EXISTS origin_seller_id uuid/i);
   assert.match(sql, /ALTER TABLE public\.clients[\s\S]*ADD COLUMN IF NOT EXISTS assigned_seller_id uuid/i);
 
-  for (const table of ["vendor_commission_policies", "vendor_commission_entries"]) {
+  for (const table of ["vendor_commission_policies", "vendor_commission_entries", "vendor_commission_events"]) {
     assert.match(sql, new RegExp(`CREATE TABLE IF NOT EXISTS public\\.${table}`, "i"));
     assert.match(sql, new RegExp(`ALTER TABLE public\\.${table} ENABLE ROW LEVEL SECURITY`, "i"));
     assert.match(sql, new RegExp(`CREATE POLICY ${table}_starlim_app_tenant`, "i"));
@@ -36,6 +36,7 @@ test("commission permissions separate own profile from sensitive team visibility
   assert.match(sql, /'comisiones\.ver_propia'[\s\S]*FALSE/i);
   assert.match(sql, /'comisiones\.ver_todas'[\s\S]*TRUE/i);
   assert.match(sql, /'vendedor'::public\.user_role,\s*'comisiones\.ver_propia'/i);
+  assert.match(sql, /'operador'::public\.user_role,\s*'comisiones\.ver_propia'/i);
   assert.match(routeAuth, /export const COMMISSIONS_OWN_READ_PERMISSION[\s\S]*resource:\s*"comisiones"[\s\S]*action:\s*"ver_propia"/i);
   assert.match(routeAuth, /export const COMMISSIONS_ALL_READ_PERMISSION[\s\S]*resource:\s*"comisiones"[\s\S]*action:\s*"ver_todas"/i);
 });
@@ -50,4 +51,5 @@ test("seller aliases are canonicalized and UUID backfill is ambiguity-safe", () 
   assert.match(sql, /UPDATE public\.sales[\s\S]*seller_id/i);
   assert.match(sql, /UPDATE public\.clients[\s\S]*origin_seller_id/i);
   assert.match(sql, /UPDATE public\.clients[\s\S]*assigned_seller_id/i);
+  assert.match(sql, /CREATE TRIGGER clients_sync_seller_ids/i);
 });

@@ -72,6 +72,13 @@ export function classifyCommissionSales(
   sales: CommissionSale[],
   policy: CommissionPolicy,
 ): ClassifiedCommissionSale[] {
+  return classifyCommissionSalesWithPolicy(sales, () => policy);
+}
+
+export function classifyCommissionSalesWithPolicy(
+  sales: CommissionSale[],
+  policyForSale: (sale: CommissionSale) => CommissionPolicy,
+): ClassifiedCommissionSale[] {
   const eligible = sales
     .filter((sale) => Number.isFinite(sale.netCurrent) && sale.netCurrent > 0.005)
     .sort(saleOrder);
@@ -88,6 +95,7 @@ export function classifyCommissionSales(
     let cycle: "nuevo" | "recuperado" = "nuevo";
     let purchaseNumber = 0;
     for (const sale of clientSales) {
+      const policy = policyForSale(sale);
       if (!previous) {
         cycle = "nuevo";
         purchaseNumber = 1;

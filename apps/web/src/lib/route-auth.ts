@@ -260,7 +260,7 @@ const LEGACY_ROLE_PERMISSIONS: Record<string, string[]> = {
   ],
   deposito: ["pedidos.ver", "pedidos.editar", "pedidos.administrar", "stock.ver", "stock.editar", "productos.ver"],
   logistica: ["pedidos.ver", "pedidos.editar", "pedidos.administrar"],
-  operador: ["pedidos.ver", "pedidos.crear", "stock.ver", "productos.ver"],
+  operador: ["pedidos.ver", "pedidos.crear", "stock.ver", "productos.ver", "comisiones.ver_propia"],
   vendedor: [
     "clientes.ver",
     "clientes.crear",
@@ -269,6 +269,7 @@ const LEGACY_ROLE_PERMISSIONS: Record<string, string[]> = {
     "pedidos.crear",
     "presupuestos.ver",
     "presupuestos.crear",
+    "comisiones.ver_propia",
   ],
 };
 

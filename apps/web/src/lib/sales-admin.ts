@@ -16,6 +16,7 @@ import { canonicalSalesSourceSql } from "@/lib/sales-source-sql";
 import { assertSaleStockAvailableForConfirmation, discountSaleStockOnDelivery } from "@/lib/stock";
 import type { PoolClient } from "pg";
 import { requireOperationalRecordDeletePermission } from "@/lib/route-auth";
+import { reconcileVendorCommissionsTx } from "@/lib/vendor-commissions";
 
 const ORDER_STATES = new Set<string>(ORDER_STATUSES);
 const TRACKING_STATES = new Set(["facturada", "no_facturada"]);
@@ -329,6 +330,9 @@ export async function updateSalesField(
         input.id,
         input.value as OrderStatus,
       );
+      if (input.value === "entregado") {
+        await reconcileVendorCommissionsTx(client, session.companyId, { saleId: input.id });
+      }
       clearReadQueryCache();
       return { id: input.id, affected: 1, stockDiscounted };
     }

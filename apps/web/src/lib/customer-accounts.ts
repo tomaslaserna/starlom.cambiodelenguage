@@ -819,7 +819,7 @@ export async function applyCustomerCredit(session: AuthSession, input: {
       [session.userId, "customer_credit.applied", "clients", input.clientId,
         JSON.stringify({ ...input, applied: allocation.allocated, cashReceived: 0, treasuryEffect: 0 }), session.companyId],
     );
-    await reconcileVendorCommissionsTx(client, session.companyId);
+    await reconcileVendorCommissionsTx(client, session.companyId, { clientId: input.clientId });
     return { applied: allocation.allocated };
   });
   clearReadQueryCache();
@@ -1148,7 +1148,7 @@ export async function registerCustomerPayment(session: AuthSession, input: Custo
       [session.userId, "customer_payment.registered", "payments", paymentId, JSON.stringify({ status, amount: input.amount, ...allocation }), session.companyId],
     );
 
-    if (status === "registrado") await reconcileVendorCommissionsTx(client, session.companyId);
+    if (status === "registrado") await reconcileVendorCommissionsTx(client, session.companyId, { clientId: input.clientId });
     return { id: paymentId, status, ...allocation };
   });
 
@@ -1256,7 +1256,7 @@ export async function approveCustomerPayment(session: AuthSession, paymentId: st
       "INSERT INTO audit_log (actor_id, action, entity_table, entity_id, new_data, empresa_id) VALUES ($1,$2,$3,$4,$5,$6)",
       [session.userId, "customer_payment.approved", "payments", paymentId, JSON.stringify({ amount: Number(payment.amount), ...allocation }), session.companyId],
     );
-    await reconcileVendorCommissionsTx(client, session.companyId);
+    await reconcileVendorCommissionsTx(client, session.companyId, { clientId: payment.client_id });
     return { id: paymentId, status: "registrado" as const, ...allocation };
   });
   clearReadQueryCache();
@@ -1504,7 +1504,7 @@ export async function voidCustomerPayment(session: AuthSession, paymentId: strin
       [session.userId, "customer_payment.voided", "payments", paymentId, JSON.stringify({ amount: Number(payment.amount) }), session.companyId],
     );
 
-    await reconcileVendorCommissionsTx(client, session.companyId);
+    await reconcileVendorCommissionsTx(client, session.companyId, { clientId: payment.client_id });
     return { id: paymentId, status: "anulado" as const };
   });
 
