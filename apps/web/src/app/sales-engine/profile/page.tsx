@@ -4,6 +4,7 @@ import { requireStaffSession } from "@/lib/auth";
 import { formatCurrency } from "@/lib/format";
 import { getVendorProfileDashboard, listCommissionSellers } from "@/lib/vendor-profile";
 import { VendorCommissionTable } from "./vendor-commission-table";
+import { VendorScoreCard } from "./vendor-score-card";
 
 type PageProps = { searchParams: Promise<{ seller?: string }> };
 
@@ -40,6 +41,8 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
             <div className="grid grid-cols-2 gap-3 text-right text-sm"><div><span className="block text-blue-200">Generada este mes</span><strong>{formatCurrency(commission.generatedThisMonth)}</strong></div><div><span className="block text-blue-200">Cobrable este mes</span><strong>{formatCurrency(commission.releasedThisMonth)}</strong></div></div>
           </CardContent>
         </Card>
+
+        <VendorScoreCard score={dashboard.score} scoreHistory={dashboard.scoreHistory} scoreDrivers={dashboard.scoreDrivers} />
 
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard label="Clientes cerrados" value={kpis.closedClientsThisMonth} detail="Altas y recuperados del mes" tone="success" />
