@@ -66,7 +66,7 @@ export async function reconcileVendorCommissionsTx(
     if (!clientId) return { reconciled: 0, unresolved: 0 };
   }
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
-    `vendor-commissions:${companyId}:${clientId ?? "all"}`,
+    `vendor-commissions:${companyId}`,
   ]);
 
   const salesResult = await client.query<SaleRow>(
@@ -270,4 +270,38 @@ export async function reconcileVendorCommissionsTx(
 
 export async function reconcileVendorCommissions(companyId: number, options: ReconcileOptions = {}) {
   return withCompanyContext(companyId, (client) => reconcileVendorCommissionsTx(client, companyId, options));
+}
+
+export async function ensureVendorCommissionBackfill(companyId: number) {
+  const missing = await withCompanyContext(companyId, async (client) => {
+    const result = await client.query<{ missing: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1
+           FROM sales s
+          WHERE s.empresa_id = $1
+            AND s.client_id IS NOT NULL
+            AND s.seller_id IS NOT NULL
+            AND COALESCE(s.order_status::text, s.status::text, '') = 'entregado'
+            AND COALESCE((
+              SELECT MIN(event.created_at)
+                FROM eventos_integracion event
+               WHERE event.empresa_id = s.empresa_id
+                 AND event.tipo = 'pedido.entregado'
+                 AND event.datos->>'id' = s.id::text
+            ), s.sale_date::timestamptz, s.created_at) >= (
+              SELECT MIN(policy.effective_from)::timestamptz
+                FROM vendor_commission_policies policy
+               WHERE policy.empresa_id = $1
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM vendor_commission_entries entry
+               WHERE entry.empresa_id = s.empresa_id AND entry.sale_id = s.id
+            )
+       ) AS missing`,
+      [companyId],
+    );
+    return Boolean(result.rows[0]?.missing);
+  });
+  if (missing) return reconcileVendorCommissions(companyId);
+  return { reconciled: 0, unresolved: 0 };
 }

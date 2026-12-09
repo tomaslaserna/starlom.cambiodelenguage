@@ -10,7 +10,7 @@ test("seller profile uses UUID identity, persisted commissions and permission ga
   assert.match(source, /export async function getVendorProfileDashboard/);
   assert.match(source, /COMMISSIONS_ALL_READ_PERMISSION/);
   assert.match(source, /sellerId !== session\.userId/);
-  assert.doesNotMatch(source, /reconcileVendorCommissions\(/);
+  assert.match(source, /ensureVendorCommissionBackfill/);
   assert.match(source, /vendor_commission_entries/);
   assert.match(source, /vendor_commission_events/);
   assert.match(source, /seller_id = \$2::uuid/);

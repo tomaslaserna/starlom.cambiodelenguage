@@ -9,6 +9,7 @@ test("commission reconciliation is tenant-scoped, idempotent and based on operat
 
   assert.match(source, /export async function reconcileVendorCommissionsTx/);
   assert.match(source, /export async function reconcileVendorCommissions/);
+  assert.match(source, /export async function ensureVendorCommissionBackfill/);
   assert.match(source, /classifyCommissionSales/);
   assert.match(source, /calculateCommissionAmounts/);
   assert.match(source, /vendor_commission_events/);
@@ -17,6 +18,7 @@ test("commission reconciliation is tenant-scoped, idempotent and based on operat
   assert.match(source, /sid\.fiscal = false OR sid\.operational_document_id IS NULL/);
   assert.match(source, /ON CONFLICT \(empresa_id, sale_id\) DO UPDATE/i);
   assert.match(source, /pg_advisory_xact_lock/i);
+  assert.match(source, /vendor-commissions:\$\{companyId\}`/);
   assert.match(source, /vendor_identity\.unresolved/);
 });
 
@@ -56,4 +58,5 @@ test("delivery, collections, echeck settlement and sales notes reconcile the led
   assert.match(finance, /reconcileVendorCommissionsTx\(client, session\.companyId/);
   assert.match(notes, /reconcileVendorCommissionsTx\(client, session\.companyId, \{ saleId: input\.saleId \}\)/);
   assert.match(salesAdmin, /reconcileVendorCommissionsTx\(client, session\.companyId, \{ saleId: input\.id \}\)/);
+  assert.match(salesAdmin, /reconcileVendorCommissionsTx\(client, session\.companyId, \{ saleId: id \}\)/);
 });

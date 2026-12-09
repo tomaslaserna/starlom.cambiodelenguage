@@ -442,6 +442,9 @@ export async function updateSalesAdminRecord(session: AuthSession, id: string, b
 
     if (nextOrderStatus) {
       await applySaleOrderStatusTransition(client, session, id, nextOrderStatus);
+      if (nextOrderStatus === "entregado") {
+        await reconcileVendorCommissionsTx(client, session.companyId, { saleId: id });
+      }
     }
 
     if (sets.length) {

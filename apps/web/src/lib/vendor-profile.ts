@@ -7,6 +7,7 @@ import {
   COMMISSIONS_OWN_READ_PERMISSION,
   sessionAllows,
 } from "@/lib/route-auth";
+import { ensureVendorCommissionBackfill } from "@/lib/vendor-commissions";
 
 export type CommissionSellerOption = { id: string; name: string };
 export type VendorCommissionRow = {
@@ -84,6 +85,8 @@ export async function getVendorProfileDashboard(
   if (!all && !(await sessionAllows(session, [COMMISSIONS_OWN_READ_PERMISSION]))) {
     throw new ApiError(403, "No tenés permiso para ver comisiones");
   }
+
+  await ensureVendorCommissionBackfill(session.companyId);
 
   const sellerResult = await queryWithCompanyContext<{ id: string; name: string }>(
     session.companyId,
