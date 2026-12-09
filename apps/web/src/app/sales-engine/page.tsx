@@ -13,6 +13,7 @@ import { getSharedProspectBase } from "@/lib/prospect-base";
 import { getSalesMissionStates } from "@/lib/sales-missions";
 import { localDateIso } from "@/lib/timezone";
 import { DailyMissions } from "./daily-missions";
+import { CreateProspectButton } from "./create-prospect-button";
 
 function daysFromToday(days: number) {
   const date = new Date(`${localDateIso()}T12:00:00-03:00`);
@@ -50,9 +51,7 @@ export default async function SalesEnginePage({ searchParams }: SalesEnginePageP
         <PageHeader
           actions={
             <div className="flex flex-wrap gap-2">
-              <ButtonLink href="/crm/leads?nuevo=1" leadingIcon={<AppIcon className="h-4 w-4" name="user" />} variant="secondary">
-                Nuevo prospecto
-              </ButtonLink>
+              <CreateProspectButton defaultFollowupOn={daysFromToday(3)} minFollowupOn={daysFromToday(1)} />
               <ButtonLink href="/quotes/new" leadingIcon={<AppIcon className="h-4 w-4" name="quote" />}>
                 Nuevo presupuesto
               </ButtonLink>

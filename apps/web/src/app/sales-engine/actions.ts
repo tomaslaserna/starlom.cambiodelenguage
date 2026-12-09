@@ -4,6 +4,9 @@ import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { ApiError } from "@/lib/api-response";
 import { requireApiSession } from "@/lib/route-auth";
+import { createLead } from "@/lib/leads";
+import { leadInputFromBody } from "@/lib/leads-domain";
+import { localDateIso } from "@/lib/timezone";
 import {
   excludeProspect,
   markProspectContacted,
@@ -20,6 +23,25 @@ import {
 const MISSION_KINDS = new Set<SalesMissionKind>(["lead", "cliente", "presupuesto", "lista"]);
 const DISMISSAL_REASONS = new Set<CustomerRecontactDismissalReason>(["already_customer", "service_rejected"]);
 const PROSPECT_EXCLUSION_REASONS = new Set<ProspectExclusionReason>(["already_customer", "service_rejected"]);
+
+export async function createSalesEngineProspectAction(formData: FormData): Promise<{ error?: string; id?: string }> {
+  try {
+    const session = await requireApiSession([{ resource: "crm", action: "ver" }]);
+    const input = leadInputFromBody(Object.fromEntries(formData.entries()));
+    if (input.nextFollowup && input.nextFollowup <= localDateIso()) {
+      throw new ApiError(400, "El próximo contacto debe ser una fecha futura");
+    }
+    const lead = await createLead(session, input);
+    revalidatePath("/sales-engine");
+    revalidatePath("/crm/leads");
+    revalidatePath("/supervisor-lab");
+    return { id: lead.id };
+  } catch (error) {
+    if (error instanceof ApiError) return { error: error.message };
+    console.error("No se pudo crear el prospecto desde Motor de ventas", error);
+    return { error: "No se pudo guardar el prospecto. Revisá la conexión e intentá nuevamente." };
+  }
+}
 
 export async function completeSalesMissionAction(formData: FormData) {
   const session = await requireApiSession([{ resource: "crm", action: "ver" }]);
