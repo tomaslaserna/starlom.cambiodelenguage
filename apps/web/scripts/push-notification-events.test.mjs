@@ -33,9 +33,9 @@ function loadEvents({ sales = [], recipients = [], reminders = [], customerFollo
   return compiledModule.exports;
 }
 
-const augusto = { user_id: "00000000-0000-4000-8000-000000000001", username: "augusto", email: "a@example.com", display_name: "Augusto Finocchietti", role: "administrador", collections_enabled: true, sales_enabled: true, calendar_enabled: true };
-const matias = { user_id: "00000000-0000-4000-8000-000000000002", username: "matias", email: "m@example.com", display_name: "Matias Ferrer", role: "operador", collections_enabled: true, sales_enabled: true, calendar_enabled: true };
-const francisco = { user_id: "00000000-0000-4000-8000-000000000003", username: "fran", email: "f@example.com", display_name: "Francisco Valdes", role: "operador", collections_enabled: true, sales_enabled: true, calendar_enabled: true };
+const augusto = { user_id: "00000000-0000-4000-8000-000000000001", username: "augusto", email: "a@example.com", display_name: "Augusto Finocchietti", role: "administrador", can_read_collections: true, collections_enabled: true, sales_enabled: true, calendar_enabled: true };
+const matias = { user_id: "00000000-0000-4000-8000-000000000002", username: "matias", email: "m@example.com", display_name: "Matias Ferrer", role: "operador", can_read_collections: true, collections_enabled: true, sales_enabled: true, calendar_enabled: true };
+const francisco = { user_id: "00000000-0000-4000-8000-000000000003", username: "fran", email: "f@example.com", display_name: "Francisco Valdes", role: "operador", can_read_collections: true, collections_enabled: true, sales_enabled: true, calendar_enabled: true };
 const recipients = [augusto, matias, francisco];
 
 test("collection push is sent only on the due date and only to the commercial seller", async () => {
@@ -57,6 +57,35 @@ test("collection ownership falls back to assigned seller and then administrators
   ] });
   const due = await events.listDuePushEvents(new Date("2026-12-09T12:03:00Z"));
   assert.deepEqual(due.map((event) => [event.eventKey, event.userId]), [["collections:sale-assigned:due:2026-12-09", matias.user_id], ["collections:sale-unassigned:due:2026-12-09", augusto.user_id]]);
+});
+
+test("collection push falls back to an authorized administrator when the seller cannot read collections", async () => {
+  const restrictedMatias = { ...matias, can_read_collections: false };
+  const events = loadEvents({ recipients: [augusto, restrictedMatias], sales: [
+    { id: "sale-restricted", dueDate: "2026-12-09", customerName: "Cliente privado", sellerName: "Matias Ferrer", assignedSellerId: matias.user_id },
+  ] });
+  const due = await events.listDuePushEvents(new Date("2026-12-09T12:03:00Z"));
+  assert.deepEqual(due.map((event) => event.userId), [augusto.user_id]);
+});
+
+test("inactive or out-of-portfolio customers do not create repurchase pushes", async () => {
+  const events = loadEvents({
+    recipients,
+    customerFollowUp: { groups: { contactar: [{ customerId: "inactive-client", customerName: "Cliente inactivo", expectedNextPurchase: "2026-12-09" }] } },
+    customerOwners: [],
+  });
+  const due = await events.listDuePushEvents(new Date("2026-12-09T12:03:00Z"));
+  assert.equal(due.some((event) => event.eventKey.includes("inactive-client")), false);
+});
+
+test("a reassigned lead notifies only its current owner", async () => {
+  const events = loadEvents({
+    recipients,
+    missionFollowups: [{ mission_key: "lead-lead-1", mission_kind: "lead", entity_id: "lead-1", seller_id: francisco.user_id, recipient_name: "Nuevo Hotel" }],
+    leads: [{ id: "lead-1", recipient_name: "Nuevo Hotel", assigned_seller: "Matias Ferrer" }],
+  });
+  const due = await events.listDuePushEvents(new Date("2026-12-09T12:03:00Z"));
+  assert.deepEqual(due.filter((event) => event.eventKey === "sales:lead:lead-1:2026-12-09").map((event) => event.userId), [matias.user_id]);
 });
 
 test("daily sales signals cover repurchase, quote expiry and dated followups for their owner", async () => {

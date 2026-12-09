@@ -21,6 +21,7 @@ type RecipientRow = {
   email: string;
   display_name: string;
   role: string;
+  can_read_collections: boolean;
   collections_enabled: boolean;
   sales_enabled: boolean;
   calendar_enabled: boolean;
@@ -119,6 +120,20 @@ async function listRecipients(companyId: number) {
       COALESCE(p.email, '') AS email,
       COALESCE(p.full_name, p.username, p.email, '') AS display_name,
       COALESCE(ue.role::text, p.role::text, '') AS role,
+      (
+        COALESCE(ue.role::text, p.role::text, '') IN ('administrador', 'jefe')
+        OR EXISTS (
+          SELECT 1 FROM profile_permissions pp
+           WHERE pp.profile_id = p.id AND pp.empresa_id = ue.empresa_id
+             AND pp.permission_key IN ('cobranzas.ver', 'cobranzas.ver_solo_lectura')
+        )
+        OR EXISTS (
+          SELECT 1 FROM role_permissions rp
+          JOIN app_permissions ap ON ap.key = rp.permission_key AND ap.sensitive = FALSE
+           WHERE rp.role::text = COALESCE(ue.role::text, p.role::text, '')
+             AND rp.permission_key IN ('cobranzas.ver', 'cobranzas.ver_solo_lectura')
+        )
+      ) AS can_read_collections,
       COALESCE(BOOL_OR(ps.collections_enabled), FALSE) AS collections_enabled,
       COALESCE(BOOL_OR(ps.sales_enabled), FALSE) AS sales_enabled,
       COALESCE(BOOL_OR(ps.calendar_enabled), FALSE) AS calendar_enabled
@@ -136,7 +151,7 @@ async function listCustomerOwners(companyId: number, clientIds: string[]) {
   const result = await queryWithCompanyContext<CustomerOwnerRow>(companyId, `
     SELECT c.id::text AS client_id, c.assigned_seller_id::text, COALESCE(c.assigned_seller, '') AS assigned_seller
       FROM clients c
-     WHERE c.empresa_id = $1 AND c.id = ANY($2::uuid[])
+     WHERE c.empresa_id = $1 AND c.active = TRUE AND c.id = ANY($2::uuid[])
   `, [companyId, clientIds], { cache: false });
   return result.rows;
 }
@@ -171,6 +186,7 @@ async function listMissionFollowups(companyId: number, today: string) {
            END AS recipient_name
       FROM latest
      WHERE latest.next_followup_on = $2::date
+       AND latest.mission_kind <> 'lead'
        AND latest.resolution <> 'service_rejected'
        AND NOT (latest.customer_id IS NOT NULL AND EXISTS (
          SELECT 1 FROM sales s WHERE s.empresa_id = latest.empresa_id AND s.client_id = latest.customer_id
@@ -236,8 +252,9 @@ export async function listDuePushEvents(now: Date = new Date()): Promise<PushEve
 
     if (isDailyCommercialDispatchWindow(now)) {
       const sales = (await listSalesToCollect(company.id)).filter((sale) => sale.dueDate === today);
+      const collectionRecipients = recipients.filter((recipient) => recipient.can_read_collections);
       for (const sale of sales) {
-        appendTargetedEvent(events, recipients, { sellerName: sale.sellerName, sellerId: sale.assignedSellerId }, {
+        appendTargetedEvent(events, collectionRecipients, { sellerName: sale.sellerName, sellerId: sale.assignedSellerId }, {
           eventKey: `collections:${sale.id}:due:${today}`,
           companyId: company.id,
           category: "collections",
@@ -260,6 +277,7 @@ export async function listDuePushEvents(now: Date = new Date()): Promise<PushEve
       const ownersByClient = new Map(owners.map((owner) => [owner.client_id, owner]));
       for (const customer of repurchases) {
         const owner = ownersByClient.get(customer.customerId);
+        if (!owner) continue;
         appendTargetedEvent(events, recipients, { sellerName: owner?.assigned_seller, sellerId: owner?.assigned_seller_id }, {
           eventKey: `sales:repurchase:${customer.customerId}:${today}`,
           companyId: company.id,
@@ -282,6 +300,7 @@ export async function listDuePushEvents(now: Date = new Date()): Promise<PushEve
       }
 
       for (const mission of await listMissionFollowups(company.id, today)) {
+        if (mission.mission_kind === "lead") continue;
         const kind = missionKind(mission.mission_kind);
         appendTargetedEvent(events, recipients, { sellerId: mission.seller_id }, {
           eventKey: `sales:${kind}:${mission.entity_id}:${today}`,
