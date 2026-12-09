@@ -16,10 +16,11 @@ function loadEvents({ recipients = [], activities = [] } = {}) {
   const compiledModule = { exports: {} };
   const aliases = {
     "@/lib/collections": { listSalesToCollect: async () => [] },
+    "@/lib/customer-follow-up": { getCustomerFollowUp: async () => ({ groups: {} }) },
     "@/lib/db": {
       getDbPool: () => ({ query: async () => ({ rows: [{ id: 1, name: "Starlim" }] }) }),
       queryWithCompanyContext: async (_companyId, sql) => {
-        if (/FROM push_subscriptions/i.test(sql)) return { rows: recipients };
+        if (/push_subscriptions/i.test(sql)) return { rows: recipients };
         const selectsPersonalOwner = /COALESCE\(a\.assignee_profile_id,\s*a\.owner_profile_id\)/i.test(sql);
         return { rows: activities.filter((activity) => !activity.personal || selectsPersonalOwner) };
       },

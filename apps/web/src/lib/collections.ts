@@ -606,6 +606,8 @@ export async function listSalesToCollectWhere(
     cobro_monto_registrado: string;
     tiene_pdf_fiscal: boolean;
     remito_id: string | null;
+    vendedor_nombre: string;
+    vendedor_asignado_id: string | null;
   }>(
     companyId,
     `
@@ -628,6 +630,8 @@ export async function listSalesToCollectWhere(
                AND v.fiscal_receipt_type IS NOT NULL
                AND v.fiscal_receipt_number IS NOT NULL) AS tiene_pdf_fiscal,
              remito.id AS remito_id
+             ,COALESCE(NULLIF(BTRIM(v.seller_name), ''), NULLIF(BTRIM(cli.seller_name), ''), '') AS vendedor_nombre
+             ,cli.assigned_seller_id::text AS vendedor_asignado_id
       FROM sales v
       LEFT JOIN clients cli ON cli.id = v.client_id AND cli.empresa_id = v.empresa_id
       LEFT JOIN LATERAL (
@@ -672,6 +676,8 @@ export async function listSalesToCollectWhere(
     registeredAmount: Number(row.cobro_monto_registrado),
     hasFiscalPdf: row.tiene_pdf_fiscal,
     deliveryDocumentId: row.remito_id,
+    sellerName: row.vendedor_nombre,
+    assignedSellerId: row.vendedor_asignado_id,
   }));
 }
 
