@@ -77,12 +77,16 @@ class ShortcutDraftError extends CaptureError {
 export function verifyShortcutDraft(token: string, principal: ShortcutPrincipal, secret: string, now = new Date()) {
   try {
     if (typeof token !== 'string' || token.length > 20000) throw new ShortcutDraftError('DRAFT_FORMAT', 'No llegó el código de confirmación como texto.');
+    if (!token.length) throw new ShortcutDraftError('DRAFT_FORMAT', 'El campo draft llegó vacío. Revisá la variable de Obtener valor de draft en la llamada final.');
     const start = token.trimStart()[0];
     if (start === '"') throw new ShortcutDraftError('DRAFT_FORMAT_QUOTED', 'El atajo envió el código entre comillas adicionales.');
     if (start === '{') throw new ShortcutDraftError('DRAFT_FORMAT_OBJECT', 'El atajo envió un diccionario completo en lugar del valor draft.');
     if (start === '[') throw new ShortcutDraftError('DRAFT_FORMAT_ARRAY', 'El atajo envió una lista en lugar de un único código draft.');
     if (/\s/u.test(token)) throw new ShortcutDraftError('DRAFT_FORMAT_WHITESPACE', 'El código llegó con espacios o saltos de línea adicionales.');
-    if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(token)) throw new ShortcutDraftError('DRAFT_FORMAT', 'El código de confirmación llegó incompleto o con otro formato.');
+    if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(token)) {
+      const blocks = token.split('.');
+      throw new ShortcutDraftError('DRAFT_FORMAT', `El código llegó incompleto o con otro formato (caracteres: ${token.length}; bloques: ${blocks.length}; firma: ${blocks.length === 2 ? blocks[1].length : 0}). Revisá la variable draft.`);
+    }
     const [payload, sig] = token.split('.');
     const expected = Buffer.from(signature(payload, secret)), actual = Buffer.from(sig);
     if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw new ShortcutDraftError('DRAFT_SIGNATURE', 'La firma del código no coincide. Prepará un resumen nuevo desde el inicio del atajo.');

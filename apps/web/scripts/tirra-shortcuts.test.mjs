@@ -64,3 +64,8 @@ test('el rechazo distingue formato, firma, vencimiento y vinculación sin expone
  ];
  for(const [token,owner,secret,date,reason] of cases)assert.throws(()=>verifyShortcutDraft(token,owner,secret,date),e=>e.reason===reason && !e.message.includes(draft) && !e.message.includes('No enviar bolsas cristal.'));
 });
+
+test('el diagnóstico de formato informa vacío, longitud y cantidad de bloques sin devolver el contenido',()=>{
+ const p={...session,deviceId:'650631cb-1945-4e62-ac1e-55e80a293cc0'};
+ for(const [token,expected] of [['',/vacío/],['eyJabc.def',/caracteres: 10; bloques: 2; firma: 3/],['valor que no es un codigo',/espacios/]])assert.throws(()=>verifyShortcutDraft(token,p,key,now),e=>expected.test(e.message) && !e.message.includes('eyJabc.def'));
+});
