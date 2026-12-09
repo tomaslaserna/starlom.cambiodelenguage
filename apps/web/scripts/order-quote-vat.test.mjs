@@ -52,6 +52,7 @@ const commonAliases = {
   "@/lib/request-body": requestBody,
   "@/lib/deliveries": {},
   "@/lib/vat-calculation": vatCalculation,
+  "@/lib/vendor-commissions": { reconcileVendorCommissionsTx: async () => ({ reconciled: 0, unresolved: 0 }) },
 };
 const orders = loadTypeScriptModule("../src/lib/orders.ts", {
   ...commonAliases,

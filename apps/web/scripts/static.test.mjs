@@ -728,7 +728,8 @@ test("sales reporting uses the canonical imported sales source", () => {
 
   const vendorsManagement = read("apps/web/src/lib/vendors-management.ts");
   assert.doesNotMatch(vendorsManagement, /LEFT JOIN clients c ON c\.id = s\.client_id/);
-  assert.match(vendorsManagement, /BTRIM\(s\.seller_name\) AS vendor/);
+  assert.match(vendorsManagement, /s\.seller_id IS NOT NULL/);
+  assert.match(vendorsManagement, /GROUP BY s\.seller_id/);
 });
 
 test("sales receivables do not offset one client's debt with another client's credit", () => {

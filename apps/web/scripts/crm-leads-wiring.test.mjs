@@ -28,7 +28,8 @@ test("leads.ts scopea por vendedor y la conversión reutiliza createCustomer", (
 const navSource = readFileSync(new URL("../src/lib/navigation.ts", import.meta.url), "utf8");
 
 test("navigation evita un segundo mundo CRM y expone Motor de ventas", () => {
-  assert.match(navSource, /href: "\/sales-engine", label: "Motor de ventas"/);
+  assert.match(navSource, /label: "Motor de ventas"/);
+  assert.match(navSource, /href: "\/sales-engine", label: "Misiones"/);
   assert.doesNotMatch(navSource, /href: "\/crm\/leads", label: "Leads"/);
 });
 

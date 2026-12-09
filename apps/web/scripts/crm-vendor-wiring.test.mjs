@@ -6,7 +6,9 @@ const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
 
 test("la navegación concentra el seguimiento en Motor de ventas", () => {
   const nav = read("../src/lib/navigation.ts");
-  assert.match(nav, /href: "\/sales-engine", label: "Motor de ventas"/);
+  assert.match(nav, /label: "Motor de ventas"/);
+  assert.match(nav, /href: "\/sales-engine", label: "Misiones"/);
+  assert.match(nav, /href: "\/sales-engine\/profile", label: "Perfil de vendedor"/);
   const line = nav.split("\n").find((l) => l.includes('"/sales-engine"'));
   assert.match(line, /active: "sales-engine"/);
   assert.match(line, /CRM_READ_PERMISSION/);

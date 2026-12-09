@@ -1,9 +1,10 @@
 import { redirect } from "next/navigation";
-import { saveVendorCommissionAction, saveVendorGoalAction } from "@/app/employees/vendors/actions";
+import { saveVendorGoalAction } from "@/app/employees/vendors/actions";
 import { HrNavigation } from "@/components/hr-navigation";
 import { ModulePage } from "@/components/module-page";
 import {
   Button,
+  ButtonLink,
   Card,
   CardContent,
   CardDescription,
@@ -65,7 +66,6 @@ export default async function VendorsManagementPage() {
   const totalQuotes = data.vendors.reduce((sum, item) => sum + item.quotes, 0);
   const acceptedQuotes = data.vendors.reduce((sum, item) => sum + item.acceptedQuotes, 0);
   const closeRate = totalQuotes > 0 ? (acceptedQuotes / totalQuotes) * 100 : 0;
-  const commissions = data.vendors.reduce((sum, item) => sum + item.salesTotal * item.commissionRate / 100, 0);
 
   return (
     <ModulePage active="employees" description="Rendimiento comercial, metas y comisiones del equipo de ventas." session={session} title="Vendedores">
@@ -81,7 +81,7 @@ export default async function VendorsManagementPage() {
           <StatCard detail="Perfiles con actividad comercial" label="Vendedores" tone="accent" value={data.meta.count} />
           <StatCard detail={`${formatNumber(data.meta.clients)} clientes asignados`} label="Ventas del mes" tone="success" value={formatCurrency(data.meta.salesTotal)} />
           <StatCard detail={`${acceptedQuotes} de ${totalQuotes} presupuestos`} label="Tasa de cierre" tone={closeRate >= 40 ? "success" : "warning"} value={`${closeRate.toFixed(1)}%`} />
-          <StatCard detail="Estimación sobre ventas entregadas" label="Comisiones acumuladas" tone="warning" value={formatCurrency(commissions)} />
+          <StatCard detail={`${formatCurrency(data.meta.commissionAvailable)} ya cobrables`} label="Comisiones generadas" tone="warning" value={formatCurrency(data.meta.commissionTotal)} />
         </div>
 
         {data.vendors.length === 0 ? (
@@ -90,7 +90,6 @@ export default async function VendorsManagementPage() {
           <div className="grid gap-4 xl:grid-cols-2">
             {data.vendors.map((vendor, index) => {
               const salesProgress = progress(vendor.salesTotal, vendor.goalSales);
-              const commission = vendor.salesTotal * vendor.commissionRate / 100;
               const fieldId = `vendor-${index}`;
               return (
                 <Card className="overflow-hidden" key={vendor.vendor}>
@@ -111,7 +110,7 @@ export default async function VendorsManagementPage() {
                       <div><span className="block text-xs font-semibold uppercase text-[#64748b]">Venta</span><strong className="mt-1 block font-mono text-sm">{formatCurrency(vendor.salesTotal)}</strong></div>
                       <div><span className="block text-xs font-semibold uppercase text-[#64748b]">Presupuestos</span><strong className="mt-1 block text-sm">{vendor.acceptedQuotes}/{vendor.quotes}</strong></div>
                       <div><span className="block text-xs font-semibold uppercase text-[#64748b]">Cierre</span><strong className="mt-1 block text-sm">{vendor.closeRate.toFixed(1)}%</strong></div>
-                      <div><span className="block text-xs font-semibold uppercase text-[#64748b]">Comisión</span><strong className="mt-1 block font-mono text-sm">{formatCurrency(commission)}</strong></div>
+                      <div><span className="block text-xs font-semibold uppercase text-[#64748b]">Comisión</span><strong className="mt-1 block font-mono text-sm">{formatCurrency(vendor.commissionAvailable)} / {formatCurrency(vendor.commissionTotal)}</strong></div>
                     </div>
                     <div className="grid gap-4">
                       <ProgressLine current={vendor.salesTotal} goal={vendor.goalSales} label="Meta de ventas" money />
@@ -130,13 +129,11 @@ export default async function VendorsManagementPage() {
                           <Field htmlFor={`${fieldId}-clients-goal`} label="Meta de clientes"><Input defaultValue={vendor.goalClients} id={`${fieldId}-clients-goal`} min="0" name="goalClients" type="number" /></Field>
                           <Button size="sm" type="submit" variant="secondary">Guardar metas</Button>
                         </form>
-                        <form action={saveVendorCommissionAction} className="grid content-start gap-3 rounded-lg bg-[#f8fafc] p-3">
-                          <input name="vendor" type="hidden" value={vendor.vendor} />
-                          <strong className="text-sm">Esquema comercial</strong>
-                          <Field htmlFor={`${fieldId}-commission`} label="Comisión sobre ventas (%)"><Input defaultValue={vendor.commissionRate} id={`${fieldId}-commission`} max="100" min="0" name="commissionRate" step="0.1" type="number" /></Field>
-                          <p className="text-xs leading-5 text-[#64748b]">Con el acumulado actual, corresponde una comisión estimada de {formatCurrency(commission)}.</p>
-                          <Button size="sm" type="submit" variant="secondary">Guardar comisión</Button>
-                        </form>
+                        <div className="grid content-start gap-3 rounded-lg bg-[#f8fafc] p-3">
+                          <strong className="text-sm">Esquema comercial híbrido</strong>
+                          <p className="text-xs leading-5 text-[#64748b]">La comisión se calcula por ciclo de cliente y se libera proporcionalmente con los cobros reales.</p>
+                          <ButtonLink href={`/sales-engine/profile?seller=${vendor.sellerId}`} size="sm" variant="secondary">Ver detalle de comisión</ButtonLink>
+                        </div>
                       </div>
                     </details>
                   </CardContent>

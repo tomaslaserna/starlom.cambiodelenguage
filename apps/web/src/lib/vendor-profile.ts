@@ -67,9 +67,6 @@ export async function listCommissionSellers(session: AuthSession): Promise<Commi
        FROM usuario_empresa ue
        JOIN profiles p ON p.id = ue.id_usuario
       WHERE ue.empresa_id = $1 AND ue.activo = TRUE
-        AND (ue.rol_empresa::text = 'vendedor' OR EXISTS (
-          SELECT 1 FROM sales s WHERE s.empresa_id = ue.empresa_id AND s.seller_id = p.id
-        ))
       ORDER BY name, id`,
     [session.companyId],
   );

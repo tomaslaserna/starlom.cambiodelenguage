@@ -36,6 +36,7 @@ const accounts = loadTypeScriptModule("../src/lib/customer-accounts.ts", {
     queryWithCompanyContext: async () => ({ rows: [] }),
     withCompanyContext: async () => undefined,
   },
+  "@/lib/vendor-commissions": { reconcileVendorCommissionsTx: async () => ({ reconciled: 0, unresolved: 0 }) },
   "@/lib/accounts": {
     accountBalanceExpressionSql: (a) => `${a}.debit - ${a}.credit`,
     activeAccountMovementWhereSql: () => "TRUE",

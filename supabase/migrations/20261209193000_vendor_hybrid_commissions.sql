@@ -134,6 +134,17 @@ WITH canonical(alias, canonical_name) AS (
     ('MATIAS', 'Matias Ferrer'), ('MATIAS FERRER', 'Matias Ferrer'),
     ('FRAN', 'Francisco Valdes'), ('FRANCISCO', 'Francisco Valdes'), ('FRANCISCO VALDES', 'Francisco Valdes')
 )
+UPDATE public.profiles p SET full_name = canonical.canonical_name
+FROM canonical
+WHERE UPPER(BTRIM(COALESCE(NULLIF(p.full_name, ''), p.username, ''))) = canonical.alias;
+
+WITH canonical(alias, canonical_name) AS (
+  VALUES
+    ('LUCAS', 'Lucas La Serna'), ('LUCAS LA SERNA', 'Lucas La Serna'), ('LUCASLASERNA', 'Lucas La Serna'),
+    ('AUGUSTO', 'Augusto Finocchietti'), ('AUGUSTO FINOCCHIETTI', 'Augusto Finocchietti'),
+    ('MATIAS', 'Matias Ferrer'), ('MATIAS FERRER', 'Matias Ferrer'),
+    ('FRAN', 'Francisco Valdes'), ('FRANCISCO', 'Francisco Valdes'), ('FRANCISCO VALDES', 'Francisco Valdes')
+)
 UPDATE public.vendor_goals goal SET vendor = canonical.canonical_name
 FROM canonical
 WHERE UPPER(BTRIM(goal.vendor)) = canonical.alias
