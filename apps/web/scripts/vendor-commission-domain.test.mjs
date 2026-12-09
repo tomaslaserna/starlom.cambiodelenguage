@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { calculateCommissionAmounts, classifyCommissionSales } from "../src/lib/vendor-commission-domain.ts";
+
+const policy = {
+  recoveryDays: 90,
+  newFirstRate: 10,
+  newSecondRate: 50,
+  newRecurringRate: 10,
+  recoveredFirstRate: 10,
+  recoveredSecondRate: 30,
+  recoveredRecurringRate: 10,
+};
+
+const sale = (saleId, deliveredAt, extra = {}) => ({
+  saleId,
+  clientId: "client-1",
+  sellerId: "seller-1",
+  deliveredAt,
+  saleNumber: saleId,
+  netCurrent: 100,
+  grossCurrent: 121,
+  ...extra,
+});
+
+test("a new customer receives 10, 50 and then the recurring 10 percent rate", () => {
+  const rows = classifyCommissionSales([
+    sale("P-1", "2026-01-01T10:00:00-03:00"),
+    sale("P-2", "2026-01-15T10:00:00-03:00"),
+    sale("P-3", "2026-02-01T10:00:00-03:00"),
+  ], policy);
+
+  assert.deepEqual(rows.map(({ cycleType, cyclePurchaseNumber, rate }) => ({ cycleType, cyclePurchaseNumber, rate })), [
+    { cycleType: "nuevo", cyclePurchaseNumber: 1, rate: 10 },
+    { cycleType: "nuevo", cyclePurchaseNumber: 2, rate: 50 },
+    { cycleType: "continuidad", cyclePurchaseNumber: 3, rate: 10 },
+  ]);
+});
+
+test("a recovered customer receives 10, 30 and then 10 percent after more than 90 complete days", () => {
+  const rows = classifyCommissionSales([
+    sale("old", "2026-01-01T10:00:00-03:00"),
+    sale("return", "2026-04-02T10:00:00-03:00"),
+    sale("second", "2026-04-10T10:00:00-03:00"),
+    sale("third", "2026-04-20T10:00:00-03:00"),
+  ], policy);
+
+  assert.deepEqual(rows.slice(1).map(({ cycleType, cyclePurchaseNumber, rate }) => ({ cycleType, cyclePurchaseNumber, rate })), [
+    { cycleType: "recuperado", cyclePurchaseNumber: 1, rate: 10 },
+    { cycleType: "recuperado", cyclePurchaseNumber: 2, rate: 30 },
+    { cycleType: "continuidad", cyclePurchaseNumber: 3, rate: 10 },
+  ]);
+});
+
+test("exactly 90 days is continuity and a zero-net sale does not consume sequence position", () => {
+  const rows = classifyCommissionSales([
+    sale("first", "2026-01-01T10:00:00-03:00"),
+    sale("returned", "2026-01-20T10:00:00-03:00", { netCurrent: 0, grossCurrent: 0 }),
+    sale("day-90", "2026-04-01T10:00:00-03:00"),
+  ], policy);
+
+  assert.deepEqual(rows.map((row) => row.saleId), ["first", "day-90"]);
+  assert.equal(rows[1].cycleType, "nuevo");
+  assert.equal(rows[1].cyclePurchaseNumber, 2);
+  assert.equal(rows[1].rate, 50);
+});
+
+test("same timestamp orders by commercial number and UUID as a deterministic tiebreaker", () => {
+  const deliveredAt = "2026-01-01T10:00:00-03:00";
+  const rows = classifyCommissionSales([
+    sale("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", deliveredAt, { saleNumber: "P-10" }),
+    sale("cccccccc-cccc-cccc-cccc-cccccccccccc", deliveredAt, { saleNumber: "P-2" }),
+    sale("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", deliveredAt, { saleNumber: "P-2" }),
+  ], policy);
+
+  assert.deepEqual(rows.map((row) => row.saleId), [
+    "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+    "cccccccc-cccc-cccc-cccc-cccccccccccc",
+    "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+  ]);
+});
+
+test("partial gross collection releases the same proportion of the net commission", () => {
+  assert.deepEqual(calculateCommissionAmounts({ netCurrent: 1000, grossCurrent: 1210, grossCollected: 363, rate: 10 }), {
+    total: 100,
+    available: 30,
+    pending: 70,
+    collectedRatio: 0.3,
+  });
+});
+
+test("commission money is rounded to cents and availability is capped between zero and total", () => {
+  assert.deepEqual(calculateCommissionAmounts({ netCurrent: 333.33, grossCurrent: 403.33, grossCollected: 999, rate: 10 }), {
+    total: 33.33,
+    available: 33.33,
+    pending: 0,
+    collectedRatio: 1,
+  });
+  assert.deepEqual(calculateCommissionAmounts({ netCurrent: 333.33, grossCurrent: 403.33, grossCollected: -5, rate: 10 }), {
+    total: 33.33,
+    available: 0,
+    pending: 33.33,
+    collectedRatio: 0,
+  });
+});
