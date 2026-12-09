@@ -52,6 +52,9 @@ export default async function SalesEnginePage({ searchParams }: SalesEnginePageP
           actions={
             <div className="flex flex-wrap gap-2">
               <CreateProspectButton defaultFollowupOn={daysFromToday(3)} minFollowupOn={daysFromToday(1)} />
+              <ButtonLink href="/sales-engine/profile" leadingIcon={<AppIcon className="h-4 w-4" name="user" />} variant="secondary">
+                Perfil de vendedor
+              </ButtonLink>
               <ButtonLink href="/quotes/new" leadingIcon={<AppIcon className="h-4 w-4" name="quote" />}>
                 Nuevo presupuesto
               </ButtonLink>

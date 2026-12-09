@@ -217,7 +217,15 @@ export const navigationGroups: NavigationGroup[] = [
   { href: "/calendar", label: "Calendario", active: "calendar", badge: "tasks" },
   { href: "/bank", label: "Banco", active: "bank" },
   { href: "/supervisor-lab", label: "LA TIRRA ia.1.1", active: "supervisor-lab", permission: CRM_READ_PERMISSION },
-  { href: "/sales-engine", label: "Motor de ventas", active: "sales-engine", permission: CRM_READ_PERMISSION },
+  {
+    label: "Motor de ventas",
+    active: "sales-engine",
+    permission: CRM_READ_PERMISSION,
+    items: [
+      { href: "/sales-engine", label: "Misiones", active: "sales-engine", permission: CRM_READ_PERMISSION },
+      { href: "/sales-engine/profile", label: "Perfil de vendedor", active: "sales-engine", permission: CRM_READ_PERMISSION },
+    ],
+  },
 ];
 
 export type NavigationSection = {
