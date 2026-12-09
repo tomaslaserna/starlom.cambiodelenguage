@@ -47,7 +47,20 @@ export default async function SalesEnginePage({ searchParams }: SalesEnginePageP
   return (
     <ModulePage active="sales-engine" description="Intervenciones comerciales sugeridas a partir de señales reales." session={session} title="Motor de ventas">
       <div className="grid gap-5">
-        <PageHeader actions={<ButtonLink href="/quotes/new" leadingIcon={<AppIcon className="h-4 w-4" name="quote" />}>Nuevo presupuesto</ButtonLink>} title={`Qué conviene hacer hoy, ${profile.vendor || "equipo"}`} description="El sistema detecta señales; ustedes deciden y actúan. Sin duplicar conversaciones ni cargar actividad innecesaria." />
+        <PageHeader
+          actions={
+            <div className="flex flex-wrap gap-2">
+              <ButtonLink href="/crm/leads?nuevo=1" leadingIcon={<AppIcon className="h-4 w-4" name="user" />} variant="secondary">
+                Nuevo prospecto
+              </ButtonLink>
+              <ButtonLink href="/quotes/new" leadingIcon={<AppIcon className="h-4 w-4" name="quote" />}>
+                Nuevo presupuesto
+              </ButtonLink>
+            </div>
+          }
+          title={`Qué conviene hacer hoy, ${profile.vendor || "equipo"}`}
+          description="El sistema detecta señales; ustedes deciden y actúan. Sin duplicar conversaciones ni cargar actividad innecesaria."
+        />
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard icon={<AppIcon name="warning" />} label="Prioridad inmediata" value={urgentMissions} detail="Intervenciones que conviene resolver primero" tone={urgentMissions > 0 ? "danger" : "success"} />
           <StatCard icon={<AppIcon name="clock" />} label="Recontactos sugeridos" value={recontacts} detail="Prospectos, listas enviadas y clientes fuera de ritmo" tone="accent" />
