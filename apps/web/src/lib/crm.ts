@@ -16,6 +16,7 @@ import { parsePagination } from "@/lib/pagination";
 import { listPriceListParameters } from "@/lib/pricing";
 import { canonicalSalesSourceSql } from "@/lib/sales-source-sql";
 import { adjustedSalesAmountSql } from "@/lib/sales-vat";
+import { getVendorProfileDashboard } from "@/lib/vendor-profile";
 
 // El vínculo vendedor <-> ventas/clientes es por texto (seller_name), igual que
 // vendors-management.ts. Devolvemos los nombres candidatos (usuario, nombre y
@@ -67,6 +68,7 @@ export type VendorProfile = {
 };
 
 export async function getVendorProfile(session: AuthSession): Promise<VendorProfile> {
+  const commissionDashboard = await getVendorProfileDashboard(session);
   const names = sellerCandidates(session);
   const sellerMatch = "UPPER(BTRIM(COALESCE(s.seller_name, ''))) = ANY($2::text[])";
   const result = await queryWithCompanyContext<{
@@ -122,8 +124,10 @@ export async function getVendorProfile(session: AuthSession): Promise<VendorProf
   );
 
   const row = result.rows[0];
-  const rate = Number(row?.commission_rate ?? 0);
-  const sales30d = Number(row?.ventas_30d_total ?? 0);
+  const commissionNetBase = commissionDashboard.commissionEntries.reduce((sum, entry) => sum + entry.netBase, 0);
+  const effectiveRate = commissionNetBase > 0
+    ? commissionDashboard.commission.total / commissionNetBase * 100
+    : 0;
   const topClientsResult = await queryWithCompanyContext<{
     client_id: string | null;
     client_name: string;
@@ -155,8 +159,8 @@ export async function getVendorProfile(session: AuthSession): Promise<VendorProf
     monthSalesTotal: Number(row?.ventas_mes_total ?? 0),
     monthSalesCount: Number(row?.ventas_mes_count ?? 0),
     closedSales30d: Number(row?.cerradas_30d ?? 0),
-    commissionRate: rate,
-    accruedCommission: sales30d * (rate / 100),
+    commissionRate: effectiveRate,
+    accruedCommission: commissionDashboard.commission.total,
     activeQuotes: Number(row?.presupuestos_vigentes ?? 0),
     goalSales: Number(row?.goal_sales ?? 0),
     topClients: topClientsResult.rows.map((client) => ({

@@ -41,6 +41,7 @@ function makeCrm(queryImpl, { allCustomerAccess = false } = {}) {
       },
     },
     "@/lib/customer-follow-up": { getCustomerFollowUp: async () => ({ groups: {} }) },
+    "@/lib/vendor-profile": { getVendorProfileDashboard: async () => ({ commission: { total: 0 }, commissionEntries: [] }) },
     "@/lib/order-status": { normalizedOrderStatusSql: () => "estado" },
     "@/lib/pricing": { listPriceListParameters: async () => [] },
     "@/lib/sales-vat": { adjustedSalesAmountSql: (amount) => amount },
