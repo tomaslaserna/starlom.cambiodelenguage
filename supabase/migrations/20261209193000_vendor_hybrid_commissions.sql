@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS public.vendor_commission_entries (
   seller_id uuid NOT NULL,
   policy_id uuid NOT NULL REFERENCES public.vendor_commission_policies(id) ON DELETE RESTRICT,
   delivered_at timestamptz NOT NULL,
+  ownership_cycle_started_at timestamptz NOT NULL,
   cycle_type text NOT NULL CHECK (cycle_type IN ('nuevo', 'recuperado', 'continuidad')),
   cycle_purchase_number integer NOT NULL CHECK (cycle_purchase_number > 0),
   net_base_snapshot numeric(14,2) NOT NULL DEFAULT 0,

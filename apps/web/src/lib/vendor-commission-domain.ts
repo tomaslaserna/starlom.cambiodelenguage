@@ -19,6 +19,7 @@ export type CommissionSale = {
   netCurrent: number;
   grossCurrent: number;
   initialCycleType?: "nuevo" | "recuperado";
+  ownershipCycleStartedAt?: string;
 };
 
 export type ClassifiedCommissionSale = CommissionSale & {
@@ -85,7 +86,7 @@ export function classifyCommissionSalesWithPolicy(
     .sort(saleOrder);
   const byClient = new Map<string, CommissionSale[]>();
   for (const sale of eligible) {
-    const ownershipKey = `${sale.clientId}:${sale.sellerId}`;
+    const ownershipKey = `${sale.clientId}:${sale.sellerId}:${sale.ownershipCycleStartedAt ?? "initial"}`;
     const clientSales = byClient.get(ownershipKey) ?? [];
     clientSales.push(sale);
     byClient.set(ownershipKey, clientSales);

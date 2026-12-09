@@ -31,6 +31,7 @@ type SaleRow = {
   gross_current: string;
   gross_collected: string;
   initial_cycle_type: "nuevo" | "recuperado";
+  ownership_cycle_started_at: string;
 };
 
 function number(value: string | number | null | undefined) {
@@ -106,6 +107,8 @@ export async function reconcileVendorCommissionsTx(
             END)::text AS seller_id,
             COALESCE(s.sale_number, '') AS sale_number,
             COALESCE(delivery.delivered_at, s.sale_date::timestamptz, s.created_at)::text AS delivered_at,
+            COALESCE(existing_entry.ownership_cycle_started_at, c.origin_seller_assigned_at,
+                     TIMESTAMPTZ '2026-12-01 00:00:00+00')::text AS ownership_cycle_started_at,
             GREATEST(
               COALESCE(s.net_amount, s.total_amount / NULLIF(1 + COALESCE(s.vat_rate, 0) / 100.0, 0), 0)
               + COALESCE(adjustment.gross_delta, 0) / NULLIF(1 + COALESCE(s.vat_rate, 0) / 100.0, 0), 0
@@ -117,9 +120,14 @@ export async function reconcileVendorCommissionsTx(
             )::text AS gross_collected,
             CASE WHEN EXISTS (
               SELECT 1 FROM sales prior
+               LEFT JOIN adjustment prior_adjustment ON prior_adjustment.sale_id = prior.id
                WHERE prior.empresa_id = s.empresa_id
                  AND prior.client_id = s.client_id
                  AND COALESCE(prior.order_status::text, prior.status::text, '') = 'entregado'
+                 AND GREATEST(
+                   COALESCE(prior.net_amount, prior.total_amount / NULLIF(1 + COALESCE(prior.vat_rate, 0) / 100.0, 0), 0)
+                   + COALESCE(prior_adjustment.gross_delta, 0) / NULLIF(1 + COALESCE(prior.vat_rate, 0) / 100.0, 0), 0
+                 ) > 0.005
                  AND COALESCE((
                    SELECT MIN(prior_event.created_at)
                      FROM eventos_integracion prior_event
@@ -233,6 +241,7 @@ export async function reconcileVendorCommissionsTx(
       netCurrent: number(row.net_current),
       grossCurrent: number(row.gross_current),
       initialCycleType: row.initial_cycle_type,
+      ownershipCycleStartedAt: row.ownership_cycle_started_at,
     })),
     (sale) => versionForSale(sale).policy,
   );
@@ -261,10 +270,10 @@ export async function reconcileVendorCommissionsTx(
     );
     const upserted = await client.query<{ id: string }>(
       `INSERT INTO vendor_commission_entries (
-         empresa_id, sale_id, client_id, seller_id, policy_id, delivered_at,
+         empresa_id, sale_id, client_id, seller_id, policy_id, delivered_at, ownership_cycle_started_at,
          cycle_type, cycle_purchase_number, net_base_snapshot, gross_total_snapshot,
          rate, generated_total, current_net_base, current_gross_total, available_current, status
-       ) VALUES ($1,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::timestamptz,$7,$8,$9,$10,$11,$12,$9,$10,$13,$14)
+       ) VALUES ($1,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::timestamptz,$7::timestamptz,$8,$9,$10,$11,$12,$13,$10,$11,$14,$15)
        ON CONFLICT (empresa_id, sale_id) DO UPDATE SET
          seller_id = EXCLUDED.seller_id, client_id = EXCLUDED.client_id,
          policy_id = EXCLUDED.policy_id,
@@ -281,7 +290,7 @@ export async function reconcileVendorCommissionsTx(
          reconciled_at = now(), updated_at = now()
        RETURNING id::text`,
       [companyId, sale.saleId, sale.clientId, sale.sellerId, policyVersion.row.id, sale.deliveredAt,
-        sale.cycleType, sale.cyclePurchaseNumber, sale.netCurrent, sale.grossCurrent,
+        sale.ownershipCycleStartedAt, sale.cycleType, sale.cyclePurchaseNumber, sale.netCurrent, sale.grossCurrent,
         sale.rate, amounts.total, amounts.available, status],
     );
     const oldAvailable = number(previous.rows[0]?.available_current);

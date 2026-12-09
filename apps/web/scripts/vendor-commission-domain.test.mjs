@@ -136,3 +136,16 @@ test("commission cycles are independent when commercial ownership changes", () =
     { sellerId: "francisco", cyclePurchaseNumber: 1 },
   ]);
 });
+
+test("returning to the same seller starts a distinct ownership cycle", () => {
+  const rows = classifyCommissionSales([
+    sale("m-old", "2026-12-01T10:00:00Z", { sellerId: "matias", ownershipCycleStartedAt: "2026-12-01T00:00:00Z" }),
+    sale("m-return", "2027-03-01T10:00:00Z", {
+      sellerId: "matias", ownershipCycleStartedAt: "2027-03-01T00:00:00Z", initialCycleType: "recuperado",
+    }),
+  ], policy);
+  assert.deepEqual(rows.map(({ cycleType, cyclePurchaseNumber, rate }) => ({ cycleType, cyclePurchaseNumber, rate })), [
+    { cycleType: "nuevo", cyclePurchaseNumber: 1, rate: 10 },
+    { cycleType: "recuperado", cyclePurchaseNumber: 1, rate: 10 },
+  ]);
+});
