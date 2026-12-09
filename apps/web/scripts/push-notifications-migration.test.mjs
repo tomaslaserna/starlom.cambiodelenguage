@@ -8,7 +8,8 @@ const migrationsUrl = new URL("../../../supabase/migrations/", import.meta.url);
 function migrationSql() {
   const matches = readdirSync(migrationsUrl).filter((name) =>
     name.endsWith("_mobile_push_subscriptions.sql")
-    || name.endsWith("_mobile_push_foreign_key_indexes.sql"),
+    || name.endsWith("_mobile_push_foreign_key_indexes.sql")
+    || name.endsWith("_actionable_push_notifications.sql"),
   ).sort();
   assert.ok(matches.length >= 1, "expected mobile push migrations");
   return matches.map((name) => readFileSync(new URL(name, migrationsUrl), "utf8")).join("\n");
@@ -60,7 +61,8 @@ test("push subscriptions stay server-only and deduplicate endpoints and deliveri
       /unique/i,
     );
 
-    const subscription = await db.query("SELECT id FROM push_subscriptions LIMIT 1");
+    const subscription = await db.query("SELECT id, sales_enabled FROM push_subscriptions LIMIT 1");
+    assert.equal(subscription.rows[0].sales_enabled, true);
     const id = subscription.rows[0].id;
     await db.query(
       "INSERT INTO push_notification_deliveries (subscription_id, empresa_id, user_id, event_key, category) VALUES ($1, 1, '00000000-0000-4000-8000-000000000001', 'calendar:task:1:2026-12-02T12:00', 'calendar')",
@@ -75,8 +77,13 @@ test("push subscriptions stay server-only and deduplicate endpoints and deliveri
     );
 
     await assert.rejects(
-      db.exec("UPDATE push_subscriptions SET collections_enabled = false, calendar_enabled = false"),
+      db.exec("UPDATE push_subscriptions SET collections_enabled = false, sales_enabled = false, calendar_enabled = false"),
       /one_preference|push preference/i,
+    );
+
+    await db.query(
+      "INSERT INTO push_notification_deliveries (subscription_id, empresa_id, user_id, event_key, category) VALUES ($1, 1, '00000000-0000-4000-8000-000000000001', 'sales:quote:1:2026-12-09', 'sales')",
+      [id],
     );
 
     const uncovered = await db.query(`
