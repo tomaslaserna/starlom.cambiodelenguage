@@ -56,6 +56,8 @@ CREATE TABLE IF NOT EXISTS public.vendor_commission_entries (
 CREATE INDEX IF NOT EXISTS vendor_commission_entries_seller_idx ON public.vendor_commission_entries (empresa_id, seller_id, delivered_at DESC);
 CREATE INDEX IF NOT EXISTS vendor_commission_entries_client_idx ON public.vendor_commission_entries (empresa_id, client_id, delivered_at, sale_id);
 CREATE INDEX IF NOT EXISTS vendor_commission_entries_policy_idx ON public.vendor_commission_entries (policy_id);
+CREATE INDEX IF NOT EXISTS vendor_commission_entries_client_fk_idx ON public.vendor_commission_entries (client_id);
+CREATE INDEX IF NOT EXISTS vendor_commission_entries_sale_fk_idx ON public.vendor_commission_entries (sale_id);
 
 CREATE TABLE IF NOT EXISTS public.vendor_commission_events (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -81,20 +83,20 @@ ALTER TABLE public.vendor_commission_events ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS vendor_commission_policies_starlim_app_tenant ON public.vendor_commission_policies;
 CREATE POLICY vendor_commission_policies_starlim_app_tenant ON public.vendor_commission_policies
   FOR ALL TO starlim_app
-  USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::bigint)
-  WITH CHECK (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::bigint);
+  USING (empresa_id = (SELECT NULLIF(current_setting('app.current_empresa_id', true), '')::bigint))
+  WITH CHECK (empresa_id = (SELECT NULLIF(current_setting('app.current_empresa_id', true), '')::bigint));
 
 DROP POLICY IF EXISTS vendor_commission_entries_starlim_app_tenant ON public.vendor_commission_entries;
 CREATE POLICY vendor_commission_entries_starlim_app_tenant ON public.vendor_commission_entries
   FOR ALL TO starlim_app
-  USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::bigint)
-  WITH CHECK (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::bigint);
+  USING (empresa_id = (SELECT NULLIF(current_setting('app.current_empresa_id', true), '')::bigint))
+  WITH CHECK (empresa_id = (SELECT NULLIF(current_setting('app.current_empresa_id', true), '')::bigint));
 
 DROP POLICY IF EXISTS vendor_commission_events_starlim_app_tenant ON public.vendor_commission_events;
 CREATE POLICY vendor_commission_events_starlim_app_tenant ON public.vendor_commission_events
   FOR ALL TO starlim_app
-  USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::bigint)
-  WITH CHECK (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::bigint);
+  USING (empresa_id = (SELECT NULLIF(current_setting('app.current_empresa_id', true), '')::bigint))
+  WITH CHECK (empresa_id = (SELECT NULLIF(current_setting('app.current_empresa_id', true), '')::bigint));
 
 REVOKE ALL ON TABLE public.vendor_commission_policies FROM anon, authenticated, service_role;
 REVOKE ALL ON TABLE public.vendor_commission_entries FROM anon, authenticated, service_role;
@@ -277,6 +279,7 @@ WHERE COALESCE(BTRIM(s.seller_name), '') <> '' AND s.seller_id IS NULL
 CREATE OR REPLACE FUNCTION public.sync_client_seller_ids()
 RETURNS trigger
 LANGUAGE plpgsql
+SET search_path = public, pg_temp
 AS $$
 BEGIN
   IF TG_OP = 'INSERT' OR NEW.seller_name IS DISTINCT FROM OLD.seller_name OR NEW.origin_seller_id IS NULL THEN
