@@ -113,3 +113,26 @@ test("versioned policies apply according to each sale delivery date", () => {
   ], (item) => Date.parse(item.deliveredAt) >= Date.parse("2027-01-01T00:00:00Z") ? newer : older);
   assert.deepEqual(rows.map((row) => row.rate), [10, 35]);
 });
+
+test("an existing customer starts a recovered cycle while a customer without history starts new", () => {
+  const recovered = classifyCommissionSales([
+    sale("return", "2026-12-10T10:00:00Z", { initialCycleType: "recuperado" }),
+    sale("second", "2026-12-20T10:00:00Z", { initialCycleType: "recuperado" }),
+  ], policy);
+  assert.deepEqual(recovered.map(({ cycleType, rate }) => ({ cycleType, rate })), [
+    { cycleType: "recuperado", rate: 10 },
+    { cycleType: "recuperado", rate: 30 },
+  ]);
+  assert.equal(classifyCommissionSales([sale("first", "2026-12-10T10:00:00Z")], policy)[0].cycleType, "nuevo");
+});
+
+test("commission cycles are independent when commercial ownership changes", () => {
+  const rows = classifyCommissionSales([
+    sale("m1", "2026-12-01T10:00:00Z", { sellerId: "matias" }),
+    sale("f1", "2026-12-02T10:00:00Z", { sellerId: "francisco", initialCycleType: "recuperado" }),
+  ], policy);
+  assert.deepEqual(rows.map(({ sellerId, cyclePurchaseNumber }) => ({ sellerId, cyclePurchaseNumber })), [
+    { sellerId: "matias", cyclePurchaseNumber: 1 },
+    { sellerId: "francisco", cyclePurchaseNumber: 1 },
+  ]);
+});

@@ -30,6 +30,7 @@ type SaleRow = {
   net_current: string;
   gross_current: string;
   gross_collected: string;
+  initial_cycle_type: "nuevo" | "recuperado";
 };
 
 function number(value: string | number | null | undefined) {
@@ -97,7 +98,12 @@ export async function reconcileVendorCommissionsTx(
           )
         GROUP BY movement.sale_id
      )
-     SELECT s.id::text AS sale_id, s.client_id::text, s.seller_id::text,
+     SELECT s.id::text AS sale_id, s.client_id::text,
+            COALESCE(existing_entry.seller_id, CASE
+              WHEN COALESCE(delivery.delivered_at, s.sale_date::timestamptz, s.created_at)
+                   >= COALESCE(c.origin_seller_assigned_at, TIMESTAMPTZ '2026-12-01 00:00:00+00')
+              THEN c.origin_seller_id
+            END)::text AS seller_id,
             COALESCE(s.sale_number, '') AS sale_number,
             COALESCE(delivery.delivered_at, s.sale_date::timestamptz, s.created_at)::text AS delivered_at,
             GREATEST(
@@ -108,8 +114,25 @@ export async function reconcileVendorCommissionsTx(
             LEAST(
               GREATEST(COALESCE(eligible_collection.collected, 0), 0),
               GREATEST(COALESCE(s.total_amount, 0) + COALESCE(adjustment.gross_delta, 0), 0)
-            )::text AS gross_collected
+            )::text AS gross_collected,
+            CASE WHEN EXISTS (
+              SELECT 1 FROM sales prior
+               WHERE prior.empresa_id = s.empresa_id
+                 AND prior.client_id = s.client_id
+                 AND COALESCE(prior.order_status::text, prior.status::text, '') = 'entregado'
+                 AND COALESCE((
+                   SELECT MIN(prior_event.created_at)
+                     FROM eventos_integracion prior_event
+                    WHERE prior_event.empresa_id = prior.empresa_id
+                      AND prior_event.tipo = 'pedido.entregado'
+                      AND prior_event.datos->>'id' = prior.id::text
+                 ), prior.sale_date::timestamptz, prior.created_at)
+                   < COALESCE(delivery.delivered_at, s.sale_date::timestamptz, s.created_at)
+            ) THEN 'recuperado' ELSE 'nuevo' END AS initial_cycle_type
        FROM sales s
+       JOIN clients c ON c.id = s.client_id AND c.empresa_id = s.empresa_id
+       LEFT JOIN vendor_commission_entries existing_entry
+         ON existing_entry.empresa_id = s.empresa_id AND existing_entry.sale_id = s.id
        LEFT JOIN adjustment ON adjustment.sale_id = s.id
        LEFT JOIN eligible_collection ON eligible_collection.sale_id = s.id
        LEFT JOIN LATERAL (
@@ -122,6 +145,16 @@ export async function reconcileVendorCommissionsTx(
       WHERE s.empresa_id = $1
         AND s.client_id IS NOT NULL
         AND COALESCE(s.order_status::text, s.status::text, '') = 'entregado'
+        AND (
+          existing_entry.id IS NOT NULL
+          OR EXISTS (
+            SELECT 1 FROM usuario_empresa owner_membership
+             WHERE owner_membership.empresa_id = s.empresa_id
+               AND owner_membership.id_usuario = c.origin_seller_id
+               AND owner_membership.activo = TRUE
+               AND owner_membership.commission_eligible = TRUE
+          )
+        )
         AND ($2::uuid IS NULL OR s.client_id = $2::uuid)
       ORDER BY s.client_id, delivered_at, s.sale_number, s.id`,
     [companyId, clientId],
@@ -199,6 +232,7 @@ export async function reconcileVendorCommissionsTx(
       saleNumber: row.sale_number,
       netCurrent: number(row.net_current),
       grossCurrent: number(row.gross_current),
+      initialCycleType: row.initial_cycle_type,
     })),
     (sale) => versionForSale(sale).policy,
   );
@@ -278,9 +312,14 @@ export async function ensureVendorCommissionBackfill(companyId: number) {
       `SELECT EXISTS (
          SELECT 1
            FROM sales s
+           JOIN clients c ON c.id = s.client_id AND c.empresa_id = s.empresa_id
+           JOIN usuario_empresa owner_membership
+             ON owner_membership.empresa_id = s.empresa_id
+            AND owner_membership.id_usuario = c.origin_seller_id
+            AND owner_membership.activo = TRUE
+            AND owner_membership.commission_eligible = TRUE
           WHERE s.empresa_id = $1
             AND s.client_id IS NOT NULL
-            AND s.seller_id IS NOT NULL
             AND COALESCE(s.order_status::text, s.status::text, '') = 'entregado'
             AND COALESCE((
               SELECT MIN(event.created_at)
@@ -288,10 +327,11 @@ export async function ensureVendorCommissionBackfill(companyId: number) {
                WHERE event.empresa_id = s.empresa_id
                  AND event.tipo = 'pedido.entregado'
                  AND event.datos->>'id' = s.id::text
-            ), s.sale_date::timestamptz, s.created_at) >= (
-              SELECT MIN(policy.effective_from)::timestamptz
+            ), s.sale_date::timestamptz, s.created_at) >= GREATEST(
+              COALESCE(c.origin_seller_assigned_at, TIMESTAMPTZ '2026-12-01 00:00:00+00'),
+              (SELECT MIN(policy.effective_from)::timestamptz
                 FROM vendor_commission_policies policy
-               WHERE policy.empresa_id = $1
+               WHERE policy.empresa_id = $1)
             )
             AND NOT EXISTS (
               SELECT 1 FROM vendor_commission_entries entry

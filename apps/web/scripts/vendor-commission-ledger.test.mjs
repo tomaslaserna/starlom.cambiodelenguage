@@ -20,6 +20,9 @@ test("commission reconciliation is tenant-scoped, idempotent and based on operat
   assert.match(source, /pg_advisory_xact_lock/i);
   assert.match(source, /vendor-commissions:\$\{companyId\}`/);
   assert.match(source, /vendor_identity\.unresolved/);
+  assert.match(source, /origin_seller_id/);
+  assert.match(source, /commission_eligible/);
+  assert.match(source, /initial_cycle_type/);
 });
 
 test("only registered cash and cleared echecks release commission, net of reversals", async () => {

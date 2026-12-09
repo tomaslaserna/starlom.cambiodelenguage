@@ -2,7 +2,11 @@ BEGIN;
 
 ALTER TABLE public.clients
   ADD COLUMN IF NOT EXISTS origin_seller_id uuid,
-  ADD COLUMN IF NOT EXISTS assigned_seller_id uuid;
+  ADD COLUMN IF NOT EXISTS assigned_seller_id uuid,
+  ADD COLUMN IF NOT EXISTS origin_seller_assigned_at timestamptz;
+
+ALTER TABLE public.usuario_empresa
+  ADD COLUMN IF NOT EXISTS commission_eligible boolean NOT NULL DEFAULT FALSE;
 
 CREATE INDEX IF NOT EXISTS clients_empresa_origin_seller_idx ON public.clients (empresa_id, origin_seller_id);
 CREATE INDEX IF NOT EXISTS clients_empresa_assigned_seller_idx ON public.clients (empresa_id, assigned_seller_id);
@@ -50,6 +54,7 @@ CREATE TABLE IF NOT EXISTS public.vendor_commission_entries (
 
 CREATE INDEX IF NOT EXISTS vendor_commission_entries_seller_idx ON public.vendor_commission_entries (empresa_id, seller_id, delivered_at DESC);
 CREATE INDEX IF NOT EXISTS vendor_commission_entries_client_idx ON public.vendor_commission_entries (empresa_id, client_id, delivered_at, sale_id);
+CREATE INDEX IF NOT EXISTS vendor_commission_entries_policy_idx ON public.vendor_commission_entries (policy_id);
 
 CREATE TABLE IF NOT EXISTS public.vendor_commission_events (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -65,6 +70,8 @@ CREATE TABLE IF NOT EXISTS public.vendor_commission_events (
 );
 CREATE INDEX IF NOT EXISTS vendor_commission_events_seller_month_idx
   ON public.vendor_commission_events (empresa_id, seller_id, occurred_at DESC);
+CREATE INDEX IF NOT EXISTS vendor_commission_events_entry_idx ON public.vendor_commission_events (entry_id);
+CREATE INDEX IF NOT EXISTS vendor_commission_events_sale_idx ON public.vendor_commission_events (sale_id);
 
 ALTER TABLE public.vendor_commission_policies ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.vendor_commission_entries ENABLE ROW LEVEL SECURITY;
@@ -164,6 +171,15 @@ UPDATE public.profiles p SET full_name = canonical.canonical_name
 FROM canonical
 WHERE UPPER(BTRIM(COALESCE(NULLIF(p.full_name, ''), p.username, ''))) = canonical.alias;
 
+UPDATE public.usuario_empresa ue
+SET commission_eligible = CASE
+  WHEN UPPER(BTRIM(COALESCE(NULLIF(p.full_name, ''), p.username, ''))) IN
+       ('MATIAS FERRER', 'FRANCISCO VALDES') THEN TRUE
+  ELSE FALSE
+END
+FROM public.profiles p
+WHERE p.id = ue.id_usuario;
+
 WITH canonical(alias, canonical_name) AS (
   VALUES
     ('LUCAS', 'Lucas La Serna'), ('LUCAS LA SERNA', 'Lucas La Serna'), ('LUCASLASERNA', 'Lucas La Serna'),
@@ -230,6 +246,10 @@ FROM candidate_profiles
 WHERE c.empresa_id = candidate_profiles.empresa_id
   AND UPPER(BTRIM(COALESCE(c.seller_name, ''))) = candidate_profiles.alias AND c.origin_seller_id IS NULL;
 
+UPDATE public.clients
+SET origin_seller_assigned_at = TIMESTAMPTZ '2026-12-01 00:00:00+00'
+WHERE origin_seller_id IS NOT NULL AND origin_seller_assigned_at IS NULL;
+
 WITH candidate_profiles AS (
   SELECT ue.empresa_id, UPPER(BTRIM(value.alias)) AS alias,
          (array_agg(DISTINCT p.id))[1] AS profile_id
@@ -269,6 +289,13 @@ BEGIN
       ORDER BY p.id LIMIT 1
     ) candidate;
   END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.origin_seller_id IS NOT NULL AND NEW.origin_seller_assigned_at IS NULL THEN
+      NEW.origin_seller_assigned_at := now();
+    END IF;
+  ELSIF NEW.origin_seller_id IS DISTINCT FROM OLD.origin_seller_id THEN
+    NEW.origin_seller_assigned_at := CASE WHEN NEW.origin_seller_id IS NULL THEN NULL ELSE now() END;
+  END IF;
   IF TG_OP = 'INSERT' OR NEW.assigned_seller IS DISTINCT FROM OLD.assigned_seller OR NEW.assigned_seller_id IS NULL THEN
     SELECT candidate.id INTO NEW.assigned_seller_id
     FROM (
@@ -286,7 +313,7 @@ $$;
 
 DROP TRIGGER IF EXISTS clients_sync_seller_ids ON public.clients;
 CREATE TRIGGER clients_sync_seller_ids
-BEFORE INSERT OR UPDATE OF seller_name, assigned_seller, origin_seller_id, assigned_seller_id
+BEFORE INSERT OR UPDATE OF seller_name, assigned_seller, origin_seller_id, assigned_seller_id, origin_seller_assigned_at
 ON public.clients FOR EACH ROW EXECUTE FUNCTION public.sync_client_seller_ids();
 
 COMMIT;

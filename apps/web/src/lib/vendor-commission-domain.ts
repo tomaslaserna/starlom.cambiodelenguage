@@ -18,6 +18,7 @@ export type CommissionSale = {
   saleNumber: string;
   netCurrent: number;
   grossCurrent: number;
+  initialCycleType?: "nuevo" | "recuperado";
 };
 
 export type ClassifiedCommissionSale = CommissionSale & {
@@ -84,9 +85,10 @@ export function classifyCommissionSalesWithPolicy(
     .sort(saleOrder);
   const byClient = new Map<string, CommissionSale[]>();
   for (const sale of eligible) {
-    const clientSales = byClient.get(sale.clientId) ?? [];
+    const ownershipKey = `${sale.clientId}:${sale.sellerId}`;
+    const clientSales = byClient.get(ownershipKey) ?? [];
     clientSales.push(sale);
-    byClient.set(sale.clientId, clientSales);
+    byClient.set(ownershipKey, clientSales);
   }
 
   const classified: ClassifiedCommissionSale[] = [];
@@ -97,7 +99,7 @@ export function classifyCommissionSalesWithPolicy(
     for (const sale of clientSales) {
       const policy = policyForSale(sale);
       if (!previous) {
-        cycle = "nuevo";
+        cycle = sale.initialCycleType ?? "nuevo";
         purchaseNumber = 1;
       } else {
         const gapDays = (Date.parse(sale.deliveredAt) - Date.parse(previous.deliveredAt)) / DAY_MS;

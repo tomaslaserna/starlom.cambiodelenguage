@@ -11,6 +11,8 @@ test("hybrid commissions use a tenant-safe UUID ledger and a versioned policy", 
 
   assert.match(sql, /ALTER TABLE public\.clients[\s\S]*ADD COLUMN IF NOT EXISTS origin_seller_id uuid/i);
   assert.match(sql, /ALTER TABLE public\.clients[\s\S]*ADD COLUMN IF NOT EXISTS assigned_seller_id uuid/i);
+  assert.match(sql, /ADD COLUMN IF NOT EXISTS origin_seller_assigned_at timestamptz/i);
+  assert.match(sql, /ALTER TABLE public\.usuario_empresa[\s\S]*commission_eligible boolean/i);
 
   for (const table of ["vendor_commission_policies", "vendor_commission_entries", "vendor_commission_events"]) {
     assert.match(sql, new RegExp(`CREATE TABLE IF NOT EXISTS public\\.${table}`, "i"));
@@ -52,4 +54,5 @@ test("seller aliases are canonicalized and UUID backfill is ambiguity-safe", () 
   assert.match(sql, /UPDATE public\.clients[\s\S]*origin_seller_id/i);
   assert.match(sql, /UPDATE public\.clients[\s\S]*assigned_seller_id/i);
   assert.match(sql, /CREATE TRIGGER clients_sync_seller_ids/i);
+  assert.match(sql, /Matias Ferrer[\s\S]*Francisco Valdes/i);
 });
