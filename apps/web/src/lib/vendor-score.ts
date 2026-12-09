@@ -13,6 +13,11 @@ type CollectionRow = { client_id: string; amount: string; delay_days: string };
 
 const dayDiff = (later: string, earlier: string) => Math.floor((Date.parse(later) - Date.parse(earlier)) / 86_400_000);
 const isoDate = (value: Date) => value.toISOString().slice(0, 10);
+const stableJson = (value: unknown): string => {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (value && typeof value === "object") return `{${Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => `${JSON.stringify(key)}:${stableJson(item)}`).join(",")}}`;
+  return JSON.stringify(value);
+};
 
 export async function ensureVendorScoreSnapshot(companyId: number, sellerId: string, asOf = new Date()) {
   const end = isoDate(asOf);
@@ -21,12 +26,10 @@ export async function ensureVendorScoreSnapshot(companyId: number, sellerId: str
   const start = isoDate(startDate); const prior = isoDate(priorDate);
 
   await withCompanyContext(companyId, async (client) => {
-    await client.query("BEGIN");
-    try {
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`vendor-score:${companyId}:${sellerId}:${end}`]);
       const policyResult = await client.query<{ id: string }>(`SELECT id::text FROM vendor_score_policies WHERE empresa_id = $1 AND effective_from <= $3::date ORDER BY effective_from DESC LIMIT 1`, [companyId, sellerId, end]);
       const policyId = policyResult.rows[0]?.id;
-      if (!policyId) { await client.query("ROLLBACK"); return; }
+      if (!policyId) return;
 
       const lifecycle = await client.query<LifecycleRow>(`
         WITH delivered AS (
@@ -75,7 +78,7 @@ export async function ensureVendorScoreSnapshot(companyId: number, sellerId: str
       const payload = { score: combined.score, status: combined.status, acquisition, reactivation, development: development.score, collections: collections.score, evidence };
 
       const existing = await client.query<{ id: string; payload: unknown }>(`SELECT id::text, jsonb_build_object('score', score, 'status', status, 'acquisition', acquisition_score, 'reactivation', reactivation_score, 'development', development_score, 'collections', collections_score, 'evidence', evidence) AS payload FROM vendor_score_snapshots WHERE empresa_id = $1 AND seller_id = $2::uuid AND period_end = $3::date AND superseded_at IS NULL`, [companyId, sellerId, end]);
-      if (existing.rows[0] && JSON.stringify(existing.rows[0].payload) === JSON.stringify(payload)) { await client.query("COMMIT"); return; }
+      if (existing.rows[0] && stableJson(existing.rows[0].payload) === stableJson(payload)) return;
       const oldId = existing.rows[0]?.id;
       if (oldId) await client.query(`UPDATE vendor_score_snapshots SET superseded_at = now() WHERE id = $1::uuid AND empresa_id = $2`, [oldId, companyId]);
       const inserted = await client.query<{ id: string }>(`INSERT INTO vendor_score_snapshots (empresa_id,seller_id,policy_id,period_start,period_end,score,status,acquisition_score,reactivation_score,development_score,collections_score,comparable_coverage,development_estimated,evidence) VALUES ($1,$2::uuid,$3::uuid,$4::date,$5::date,$6,$7,$8,$9,$10,$11,0,$12,$13::jsonb) RETURNING id::text`, [companyId, sellerId, policyId, start, end, combined.score, combined.status, acquisition, reactivation, development.score, collections.score, development.estimated ?? false, JSON.stringify(evidence)]);
@@ -84,7 +87,5 @@ export async function ensureVendorScoreSnapshot(companyId: number, sellerId: str
       for (const [component, value] of Object.entries({ acquisition, reactivation, development: development.score, collections: collections.score })) {
         if (value !== null) await client.query(`INSERT INTO vendor_score_contributions (empresa_id,snapshot_id,component,contribution,evidence) VALUES ($1,$2::uuid,$3,$4,'{}'::jsonb)`, [companyId, snapshotId, component, value]);
       }
-      await client.query("COMMIT");
-    } catch (error) { await client.query("ROLLBACK"); throw error; }
   });
 }

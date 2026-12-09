@@ -15,6 +15,8 @@ test("score reconciliation is tenant-scoped, idempotent and supersedes changed s
   assert.match(source, /calculateCollectionScore/);
   assert.match(source, /payment\.status::text = 'registrado'/);
   assert.match(source, /echeq\.status = 'cleared'/);
+  assert.doesNotMatch(source, /client\.query\("BEGIN"\)/);
+  assert.doesNotMatch(source, /client\.query\("COMMIT"\)/);
 });
 
 test("vendor profile exposes score components, drivers and twelve month history", async () => {
