@@ -3,7 +3,7 @@ import { ModulePage } from "@/components/module-page";
 import { ButtonLink, Card, PageHeader } from "@/components/ui";
 import { requireStaffSession } from "@/lib/auth";
 import { listVendors } from "@/lib/imports";
-import { getOrderFormData } from "@/lib/orders";
+import { getQuoteFormData } from "@/lib/orders";
 import { QUOTES_CREATE_PERMISSION, sessionAllows, sessionCanUseCrm } from "@/lib/route-auth";
 import { createQuoteAction } from "@/app/quotes/actions";
 import { QuoteEntryFields } from "@/app/quotes/quote-entry-fields";
@@ -15,7 +15,7 @@ export default async function NewCrmQuotePage() {
   if (!(await sessionAllows(session, [QUOTES_CREATE_PERMISSION]))) redirect("/crm/presupuestos");
 
   const [quoteFormData, vendors] = await Promise.all([
-    getOrderFormData(session.companyId),
+    getQuoteFormData(session.companyId),
     listVendors(session.companyId),
   ]);
 

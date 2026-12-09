@@ -129,6 +129,7 @@ export function QuoteEntryFields({
         description: `${product.code || "Sin codigo"} - Disponible: ${formatNumber(product.available)}`,
         searchText: product.code,
         availableStock: product.available,
+        inactive: !product.active,
       })),
     [products],
   );

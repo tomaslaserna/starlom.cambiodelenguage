@@ -3,7 +3,7 @@ import { ModulePage } from "@/components/module-page";
 import { ButtonLink, Card, PageHeader } from "@/components/ui";
 import { requireStaffSession } from "@/lib/auth";
 import { listVendors } from "@/lib/imports";
-import { getOrderFormData } from "@/lib/orders";
+import { getQuoteFormData } from "@/lib/orders";
 import { requirePagePermission } from "@/lib/page-auth";
 import { QUOTES_CREATE_PERMISSION } from "@/lib/route-auth";
 import { createQuoteAction } from "@/app/quotes/actions";
@@ -20,7 +20,7 @@ export default async function NewQuotePage({ searchParams }: { searchParams: Pro
   await requirePagePermission(session, [QUOTES_CREATE_PERMISSION]);
 
   const [quoteFormData, vendors] = await Promise.all([
-    getOrderFormData(session.companyId),
+    getQuoteFormData(session.companyId),
     listVendors(session.companyId),
   ]);
   const params = await searchParams;

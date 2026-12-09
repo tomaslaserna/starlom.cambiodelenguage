@@ -5,7 +5,7 @@ import { notFound, redirect } from "next/navigation";
 import { ModulePage } from "@/components/module-page";
 import { Card, PageHeader } from "@/components/ui";
 import { requireStaffSession } from "@/lib/auth";
-import { getOrderFormData } from "@/lib/orders";
+import { getQuoteFormData } from "@/lib/orders";
 import { listVendors } from "@/lib/imports";
 import { getQuote } from "@/lib/quotes";
 import { requirePagePermission } from "@/lib/page-auth";
@@ -33,7 +33,7 @@ export default async function EditQuotePage({ params }: EditQuotePageProps) {
   }
 
   const [quoteFormData, vendors] = await Promise.all([
-    getOrderFormData(session.companyId),
+    getQuoteFormData(session.companyId),
     listVendors(session.companyId),
   ]);
 

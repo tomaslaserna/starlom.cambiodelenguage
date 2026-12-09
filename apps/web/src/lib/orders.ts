@@ -133,6 +133,7 @@ export type OrderFormProduct = {
   id: string;
   code: string;
   name: string;
+  active: boolean;
   available: number;
   presentationUnits: number;
   unit?: string;
@@ -917,7 +918,7 @@ export async function listOfferProductOptions(companyId: number): Promise<OfferP
 
 export async function getOrderFormData(
   companyId: number,
-  options: { excludeReservedSaleId?: string } = {},
+  options: { excludeReservedSaleId?: string; includeInactiveProducts?: boolean } = {},
 ) {
   const [clients, priceLists] = await Promise.all([
     queryWithCompanyContext<{
@@ -952,6 +953,7 @@ export async function getOrderFormData(
     id: string;
     code: string;
     name: string;
+    active: boolean;
     available: string;
     presentation_units: number;
     product_unit: string;
@@ -964,6 +966,7 @@ export async function getOrderFormData(
       SELECT p.id::text AS id,
              COALESCE(p.sku, p.category_code, '') AS code,
              p.name,
+             p.active,
              p.presentation_units,
              p.unit AS product_unit,
              COALESCE(p.cost, 0)::text AS cost,
@@ -988,10 +991,10 @@ export async function getOrderFormData(
           AND (lp.blocked_until IS NULL OR lp.blocked_until < CURRENT_DATE)
       ) price_map ON true
       ${orderStockJoins()}
-      WHERE p.empresa_id = $1 AND p.active = true
-      ORDER BY p.name ASC, p.id ASC
+      WHERE p.empresa_id = $1 AND ($3::boolean OR p.active = true)
+      ORDER BY p.active DESC, p.name ASC, p.id ASC
     `,
-    [companyId, options.excludeReservedSaleId ?? null],
+    [companyId, options.excludeReservedSaleId ?? null, options.includeInactiveProducts === true],
   );
 
   return {
@@ -1019,6 +1022,7 @@ export async function getOrderFormData(
       id: row.id,
       code: row.code,
       name: row.name,
+      active: row.active,
       available: Number(row.available),
       presentationUnits: Number(row.presentation_units ?? 1),
       unit: row.product_unit,
@@ -1031,6 +1035,10 @@ export async function getOrderFormData(
       ),
     })),
   };
+}
+
+export async function getQuoteFormData(companyId: number) {
+  return getOrderFormData(companyId, { includeInactiveProducts: true });
 }
 
 export function basicOrderInputFromBody(body: RequestBody) {

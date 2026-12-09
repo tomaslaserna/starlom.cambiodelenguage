@@ -10,6 +10,7 @@ export type SearchableSelectOption = {
   description?: string;
   searchText?: string;
   availableStock?: number;
+  inactive?: boolean;
 };
 
 type SearchableSelectProps = {
@@ -171,6 +172,11 @@ export function SearchableSelect({
                   {outOfStock ? (
                     <span className="shrink-0 rounded-full bg-[#e2e7ed] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#6b7280]">
                       Sin stock
+                    </span>
+                  ) : null}
+                  {option.inactive ? (
+                    <span className="shrink-0 rounded-full bg-[#e2e7ed] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#6b7280]">
+                      Inactivo
                     </span>
                   ) : null}
                 </span>

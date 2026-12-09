@@ -493,7 +493,7 @@ async function resolveQuoteProductsFromCatalog(
              ${unitPriceExpression}::text AS unit_price,
              request.sort_order
       FROM requested request
-      JOIN products p ON p.id = request.product_id AND p.empresa_id = $5 AND p.active = true
+      JOIN products p ON p.id = request.product_id AND p.empresa_id = $5
       LEFT JOIN margenes m
         ON m.empresa_id = p.empresa_id
        AND m.codigo = ${productMarginCodeExpression("p")}
@@ -512,7 +512,7 @@ async function resolveQuoteProductsFromCatalog(
   );
 
   if (result.rowCount !== products.length) {
-    throw new ApiError(400, "Uno o mas productos del presupuesto no existen o estan inactivos");
+    throw new ApiError(400, "Uno o mas productos del presupuesto no existen");
   }
 
   return result.rows.map((product) => {
