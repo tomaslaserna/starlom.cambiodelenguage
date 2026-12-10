@@ -80,8 +80,8 @@ WITH desired(name, display_order, color) AS (
 ), matched AS (
   SELECT p.empresa_id, p.id AS profile_id, d.display_order, d.color
   FROM public.profiles p
-  JOIN desired d ON lower(regexp_replace(coalesce(p.full_name, p.username, ''), '[^a-z0-9]', '', 'g'))
-    = lower(regexp_replace(d.name, '[^a-z0-9]', '', 'g'))
+  JOIN desired d ON regexp_replace(translate(lower(coalesce(p.full_name, p.username, '')), 'áéíóúüñ', 'aeiouun'), '[^a-z0-9]', '', 'g')
+    = regexp_replace(translate(lower(d.name), 'áéíóúüñ', 'aeiouun'), '[^a-z0-9]', '', 'g')
 )
 INSERT INTO public.sales_race_participants (empresa_id, profile_id, display_order, color)
 SELECT empresa_id, profile_id, display_order, color FROM matched

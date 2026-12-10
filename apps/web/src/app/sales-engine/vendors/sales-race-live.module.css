@@ -1,0 +1,11 @@
+.stage:fullscreen {
+  overflow: auto;
+  background: #f5f7fb;
+  padding: 24px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .liveDot { animation: pulse 1.8s ease-in-out infinite; }
+}
+
+@keyframes pulse { 50% { opacity: .35; transform: scale(.85); } }

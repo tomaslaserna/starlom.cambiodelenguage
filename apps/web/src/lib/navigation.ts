@@ -223,6 +223,7 @@ export const navigationGroups: NavigationGroup[] = [
     active: "sales-engine",
     items: [
       { href: "/sales-engine", label: "Misiones", active: "sales-engine", permission: CRM_READ_PERMISSION },
+      { href: "/sales-engine/vendors", label: "Vendedores", active: "sales-engine", permission: CRM_READ_PERMISSION },
       { href: "/sales-engine/profile", label: "Perfil de vendedor", active: "sales-engine", permission: COMMISSIONS_OWN_READ_PERMISSION },
     ],
   },
