@@ -88,6 +88,7 @@ export type OrderSummary = {
   receiptNumber: number;
   paymentCondition: string;
   date: string | null;
+  sellerId: string;
   seller: string;
   collectionStatus: string;
   orderStatus: string;
@@ -126,8 +127,15 @@ export type OrderFormClient = {
   priceList: string;
   receiptType: string;
   seller: string;
+  assignedSellerId: string;
+  originSellerId: string;
   paymentTermDays: number | null;
   serviceNotes?: string;
+};
+
+export type OrderFormSeller = {
+  id: string;
+  name: string;
 };
 
 export type OrderFormProduct = {
@@ -181,6 +189,7 @@ function mapOrder(row: {
   receipt_number: number | null;
   payment_condition: string;
   fecha: string | null;
+  seller_id: string | null;
   seller: string;
   collection_status: string;
   order_status: string;
@@ -227,6 +236,7 @@ function mapOrder(row: {
     receiptNumber: Number(row.receipt_number ?? 0),
     paymentCondition: row.payment_condition,
     date: row.fecha,
+    sellerId: row.seller_id ?? "",
     seller: row.seller,
     collectionStatus: row.collection_status,
     orderStatus: normalizeOrderStatus(row.order_status),
@@ -352,6 +362,7 @@ export async function listOrders(input: ListInput = {}) {
              dd.delivery_number,
              COALESCE(s.payment_condition, '') AS payment_condition,
              s.sale_date::text AS fecha,
+             s.seller_id::text AS seller_id,
              COALESCE(s.seller_name, c.seller_name, '') AS seller,
              COALESCE(s.collection_status, 'pendiente') AS collection_status,
              ${normalizedOrderStatusSql("s")} AS order_status,
@@ -459,6 +470,7 @@ export async function getOrder(companyId: number, id: string): Promise<OrderDeta
              dd.delivery_number,
              COALESCE(s.payment_condition, '') AS payment_condition,
              s.sale_date::text AS fecha,
+             s.seller_id::text AS seller_id,
              COALESCE(s.seller_name, c.seller_name, '') AS seller,
              COALESCE(s.collection_status, 'pendiente') AS collection_status,
              ${normalizedOrderStatusSql("s")} AS order_status,
@@ -628,6 +640,8 @@ type OrderCustomerRow = {
   price_list_name: string | null;
   receipt_type: string | null;
   seller_name: string | null;
+  assigned_seller_id: string | null;
+  origin_seller_id: string | null;
   payment_term_days: number | null;
 };
 
@@ -648,7 +662,8 @@ async function getOrderCustomer(client: PoolClient, companyId: number, customerI
   const customerResult = await client.query<OrderCustomerRow>(
     `
       SELECT id::text, display_name, legal_name, tax_id, fiscal_condition,
-             price_list_name, receipt_type, seller_name, payment_term_days
+             price_list_name, receipt_type, seller_name,
+             assigned_seller_id::text, origin_seller_id::text, payment_term_days
       FROM clients
       WHERE id = $1::uuid AND empresa_id = $2
       LIMIT 1
@@ -659,6 +674,39 @@ async function getOrderCustomer(client: PoolClient, companyId: number, customerI
   if (!customer) throw new ApiError(404, "Cliente no encontrado");
   await reactivateClientIfInactive(client, companyId, customerId);
   return customer;
+}
+
+export async function resolveOrderCommercialSeller(
+  client: Pick<PoolClient, "query">,
+  companyId: number,
+  requestedSellerId: string,
+  customer: Pick<OrderCustomerRow, "assigned_seller_id" | "origin_seller_id">,
+  fallback: { id: string; name: string },
+) {
+  const candidates = requestedSellerId
+    ? [requestedSellerId]
+    : [customer.assigned_seller_id, customer.origin_seller_id, fallback.id].filter(
+      (value, index, values): value is string => Boolean(value) && values.indexOf(value) === index,
+    );
+  const result = await client.query<{ id: string; name: string }>(
+    `SELECT p.id::text AS id,
+            COALESCE(NULLIF(BTRIM(p.full_name), ''), NULLIF(BTRIM(p.username), ''), $3) AS name
+       FROM usuario_empresa ue
+       JOIN profiles p ON p.id = ue.id_usuario
+      WHERE ue.empresa_id = $1
+        AND ue.activo = TRUE
+        AND p.id = ANY($2::uuid[])
+      ORDER BY array_position($2::uuid[], p.id)
+      LIMIT 1`,
+    [companyId, candidates, fallback.name],
+  );
+  const seller = result.rows[0];
+  if (!seller) {
+    throw new ApiError(400, requestedSellerId
+      ? "El vendedor a cargo no pertenece al equipo comercial activo."
+      : "Selecciona un vendedor a cargo para el pedido.");
+  }
+  return { sellerId: seller.id, sellerName: seller.name };
 }
 
 async function getActivePriceListNames(client: PoolClient, companyId: number) {
@@ -921,7 +969,7 @@ export async function getOrderFormData(
   companyId: number,
   options: { excludeReservedSaleId?: string; includeInactiveProducts?: boolean } = {},
 ) {
-  const [clients, priceLists] = await Promise.all([
+  const [clients, priceLists, sellers] = await Promise.all([
     queryWithCompanyContext<{
     id: string;
     display_name: string;
@@ -933,13 +981,16 @@ export async function getOrderFormData(
     price_list_name: string | null;
     receipt_type: string | null;
     seller_name: string | null;
+    assigned_seller_id: string | null;
+    origin_seller_id: string | null;
     payment_term_days: number | null;
     notes: string | null;
   }>(
     companyId,
     `
       SELECT id::text, display_name, legal_name, tax_id, fiscal_condition,
-             phone, address, price_list_name, receipt_type, seller_name, payment_term_days, notes
+             phone, address, price_list_name, receipt_type, seller_name,
+             assigned_seller_id::text, origin_seller_id::text, payment_term_days, notes
       FROM clients
       WHERE empresa_id = $1
       ORDER BY display_name ASC, id ASC
@@ -948,6 +999,18 @@ export async function getOrderFormData(
     { cache: false },
   ),
     listPriceLists(companyId),
+    queryWithCompanyContext<{ id: string; name: string }>(
+      companyId,
+      `SELECT p.id::text AS id,
+              COALESCE(NULLIF(BTRIM(p.full_name), ''), NULLIF(BTRIM(p.username), ''), 'Vendedor') AS name
+         FROM usuario_empresa ue
+         JOIN profiles p ON p.id = ue.id_usuario
+        WHERE ue.empresa_id = $1
+          AND ue.activo = TRUE
+        ORDER BY name, id`,
+      [companyId],
+      { cache: false },
+    ),
   ]);
 
   const products = await queryWithCompanyContext<{
@@ -1010,9 +1073,12 @@ export async function getOrderFormData(
       priceList: row.price_list_name ?? "",
       receiptType: row.receipt_type ?? "",
       seller: row.seller_name ?? "",
+      assignedSellerId: row.assigned_seller_id ?? "",
+      originSellerId: row.origin_seller_id ?? "",
       paymentTermDays: row.payment_term_days,
       serviceNotes: row.notes ?? '',
     })),
+    sellers: sellers.rows.map<OrderFormSeller>((seller) => ({ id: seller.id, name: seller.name })),
     priceLists: priceLists
       .filter((list) => priceLists.length === 1 || !samePriceListName(list.name, "General"))
       .map<OrderFormPriceList>((list) => ({
@@ -1095,6 +1161,10 @@ export function basicOrderInputFromBody(body: RequestBody) {
 
   return {
     customerId,
+    sellerId: (() => {
+      const value = textField(body, "sellerId") || textField(body, "assignedSellerId");
+      return value ? uuidParam(value, "Vendedor a cargo") : "";
+    })(),
     lines,
     date: textField(body, "date") || textField(body, "fecha") || localDateIso(),
     priceListOverride: textField(body, "priceListOverride") || textField(body, "lista_precios"),
@@ -1129,6 +1199,13 @@ export async function createBasicOrder(
       vatRate,
       netAmount,
     } = await resolveBasicOrderDetail(client, session.companyId, input);
+    const commercialSeller = await resolveOrderCommercialSeller(
+      client,
+      session.companyId,
+      input.sellerId,
+      customer,
+      { id: session.userId, name: session.displayName || session.username },
+    );
     const amounts = calculateOrderTotals(netAmount, vatRate);
 
     await client.query("SELECT pg_advisory_xact_lock(83010, $1::int)", [session.companyId]);
@@ -1156,7 +1233,7 @@ export async function createBasicOrder(
         saleNumber,
         commercialNumber,
         customer.id,
-        session.userId,
+        commercialSeller.sellerId,
         customer.display_name || customer.legal_name || "",
         customer.tax_id ?? "",
         priceListName,
@@ -1166,7 +1243,7 @@ export async function createBasicOrder(
         fallbackPaymentCondition(customer.payment_term_days),
         customer.payment_term_days ?? 0,
         input.date,
-        customer.seller_name || session.username,
+        commercialSeller.sellerName,
         desiredDocument,
         input.observation,
         vatRate,
@@ -1185,6 +1262,7 @@ export async function createBasicOrder(
         JSON.stringify({
           id: orderId,
           usuario: session.username,
+          vendedor: commercialSeller.sellerName,
           cliente: customer.display_name,
           urgencia: input.priority,
           lista_precios: priceListName,
@@ -1255,6 +1333,13 @@ export async function updateBasicOrder(
       vatRate,
       netAmount,
     } = await resolveBasicOrderDetail(client, session.companyId, input);
+    const commercialSeller = await resolveOrderCommercialSeller(
+      client,
+      session.companyId,
+      input.sellerId,
+      customer,
+      { id: session.userId, name: session.displayName || session.username },
+    );
     const amounts = calculateOrderTotals(netAmount, vatRate);
 
     await client.query(
@@ -1269,17 +1354,18 @@ export async function updateBasicOrder(
         payment_condition = $7,
             source_payment_term_days = $8,
             sale_date = $9,
-            seller_name = $10,
+            seller_id = $10::uuid,
+            seller_name = $11,
             collection_status = 'no_aplica',
             order_status = 'cargado',
             status = 'cargado',
-            desired_document = $11,
-            notes = $12,
-            vat_rate = $13,
-            order_priority = $14,
+            desired_document = $12,
+            notes = $13,
+            vat_rate = $14,
+            order_priority = $15,
             stock_discounted = false,
             updated_at = now()
-        WHERE id = $15::uuid AND empresa_id = $16
+        WHERE id = $16::uuid AND empresa_id = $17
       `,
       [
         customer.id,
@@ -1291,7 +1377,8 @@ export async function updateBasicOrder(
         fallbackPaymentCondition(customer.payment_term_days),
         customer.payment_term_days ?? 0,
         input.date,
-        customer.seller_name || session.username,
+        commercialSeller.sellerId,
+        commercialSeller.sellerName,
         desiredDocument,
         input.observation,
         vatRate,
@@ -1311,6 +1398,7 @@ export async function updateBasicOrder(
           id,
           urgencia: input.priority,
           usuario: session.username,
+          vendedor: commercialSeller.sellerName,
           cliente: customer.display_name,
           lista_precios: priceListName,
           comprobante: desiredDocument,

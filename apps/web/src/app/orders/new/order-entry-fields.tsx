@@ -27,7 +27,8 @@ import { offerLineDiscount } from "@/lib/offer-status";
 import type { PriceOffer } from "@/lib/price-offers";
 import { localDateIso } from "@/lib/timezone";
 import { desiredDocumentLabel, invoiceSaleOrderDocument, saleOrderDocument, saleVatRateForDocument } from "@/lib/receipt-types";
-import type { OrderFormClient, OrderFormPriceList, OrderFormProduct, OrderPriority } from "@/lib/orders";
+import type { OrderFormClient, OrderFormPriceList, OrderFormProduct, OrderFormSeller, OrderPriority } from "@/lib/orders";
+import { defaultOrderSellerId } from "@/lib/order-seller";
 import { OrderConfirmationPreview } from "@/app/orders/new/order-confirmation-preview";
 import type { IvaRate } from "@/lib/order-confirmation";
 import { vatAmountsFromNet } from "@/lib/vat-calculation";
@@ -58,6 +59,7 @@ export type OrderEntryInitialValue = {
   date: string;
   observation: string;
   priceListOverride: string;
+  sellerId?: string;
   desiredDocument?: string;
   priority?: OrderPriority;
   vatRate?: number;
@@ -70,6 +72,7 @@ type OrderEntryFieldsProps = {
   scores?: Record<string, Reputation>;
   priceLists: OrderFormPriceList[];
   products: OrderFormProduct[];
+  sellers: OrderFormSeller[];
   initialValue?: OrderEntryInitialValue;
   offers?: { id: string; title: string; description: string }[];
   offersEnabled?: boolean;
@@ -97,6 +100,7 @@ export function OrderEntryFields({
   scores,
   priceLists,
   products,
+  sellers,
   initialValue,
   offers = [],
   offersEnabled = true,
@@ -106,6 +110,10 @@ export function OrderEntryFields({
   submitLabel,
 }: OrderEntryFieldsProps) {
   const [customerId, setCustomerId] = useState(initialValue?.customerId ?? "");
+  const initialClient = clients.find((client) => client.id === initialValue?.customerId) ?? null;
+  const [sellerId, setSellerId] = useState(
+    initialValue?.sellerId || defaultOrderSellerId(initialClient, sellers),
+  );
   const [draftLine, setDraftLine] = useState<OrderLineDraft>(emptyLine());
   const [lines, setLines] = useState<OrderLineState[]>(() =>
     (initialValue?.lines ?? []).map((line, index) => ({
@@ -125,7 +133,7 @@ export function OrderEntryFields({
     initialValue?.desiredDocument === "remito" ? "remito" : initialValue?.desiredDocument ? "factura" : "habitual",
   );
   const [priority, setPriority] = useState<OrderPriority | "">(initialValue?.priority ?? "");
-  const [setupStep, setSetupStep] = useState(initialValue ? 5 : 0);
+  const [setupStep, setSetupStep] = useState(initialValue ? 6 : 0);
   const [draftError, setDraftError] = useState("");
   const lineIdRef = useRef(initialValue?.lines.length ?? 0);
   const occasionalIdRef = useRef(initialValue?.occasionalLines?.length ?? 0);
@@ -271,7 +279,7 @@ export function OrderEntryFields({
   const draftHasPrice = draftUnitPrice > 0;
   const missingDraftPrice = Boolean(draftProduct && !draftHasPrice);
   const canAddLine = Boolean(selectedClient && draftProduct && draftQuantity > 0 && draftHasPrice);
-  const setupComplete = setupStep >= 5 && Boolean(selectedClient && activePriceList && desiredDocument && date && priority);
+  const setupComplete = setupStep >= 6 && Boolean(selectedClient && sellerId && activePriceList && desiredDocument && date && priority);
   const canSubmit = Boolean(selectedClient)
     && (calculatedLines.some((line) => line.quantity > 0) || calculatedOccasionalLines.some((line) => line.quantity > 0))
     && hasConfiguredDocument
@@ -393,6 +401,7 @@ export function OrderEntryFields({
       <CustomerServiceNotes notes={selectedClient?.serviceNotes} />
       <input name="productsJson" type="hidden" value={JSON.stringify(payload)} />
       <input name="customerId" type="hidden" value={customerId} />
+      <input name="sellerId" type="hidden" value={sellerId} />
       <input name="date" type="hidden" value={date} />
       <input name="observation" type="hidden" value={observation} />
       <input name="priceListOverride" type="hidden" value={activePriceList} />
@@ -405,7 +414,7 @@ export function OrderEntryFields({
             <div className="flex items-center justify-between gap-3">
               <h2 className="text-lg font-black">Datos obligatorios del pedido</h2>
               <span className="rounded-full bg-[#e8f0ff] px-3 py-1 text-xs font-black text-[#1d4ed8]">
-                {Math.min(setupStep + 1, 5)} de 5
+                {Math.min(setupStep + 1, 6)} de 6
               </span>
             </div>
             <p className="mt-1 text-sm text-[color:var(--muted)]">Respondé cada pregunta para habilitar la carga de productos.</p>
@@ -422,6 +431,7 @@ export function OrderEntryFields({
                 onChange={(nextCustomerId) => {
                   const nextClient = clients.find((client) => client.id === nextCustomerId) ?? null;
                   setCustomerId(nextCustomerId);
+                  setSellerId(defaultOrderSellerId(nextClient, sellers));
                   setPriceListOverride(resolvePriceListName(nextClient?.priceList, priceListOptions));
                   setRequestedDocument("habitual");
                 }}
@@ -430,7 +440,19 @@ export function OrderEntryFields({
           ) : null}
 
           {setupStep === 1 ? (
-            <Field htmlFor="order-price-list" label="2. ¿Qué precio corresponde?" required>
+            <Field htmlFor="order-seller" label="2. ¿Qué vendedor está a cargo?" required>
+              <Select id="order-seller" required value={sellerId} onChange={(event) => setSellerId(event.target.value)}>
+                <option value="">Seleccionar vendedor</option>
+                {sellers.map((seller) => <option key={seller.id} value={seller.id}>{seller.name}</option>)}
+              </Select>
+              <div className="mt-1 text-xs text-[color:var(--muted)]">
+                Se propone el vendedor asignado al cliente. Podés corregirlo sin cambiar quién cargó el pedido.
+              </div>
+            </Field>
+          ) : null}
+
+          {setupStep === 2 ? (
+            <Field htmlFor="order-price-list" label="3. ¿Qué precio corresponde?" required>
               <Select id="order-price-list" value={activePriceList} onChange={(event) => setPriceListOverride(event.target.value)}>
                 {priceListOptions.map((option) => <option key={option.name} value={option.name}>{option.name}</option>)}
               </Select>
@@ -439,8 +461,8 @@ export function OrderEntryFields({
             </Field>
           ) : null}
 
-          {setupStep === 2 ? (
-            <Field htmlFor="order-document" label="3. ¿Qué comprobante lleva?" required>
+          {setupStep === 3 ? (
+            <Field htmlFor="order-document" label="4. ¿Qué comprobante lleva?" required>
               <Select id="order-document" value={requestedDocument} onChange={(event) => setRequestedDocument(event.target.value as "habitual" | "remito" | "factura")}>
                 <option value="habitual">Habitual: {habitualDocument ? desiredDocumentLabel(habitualDocument) : "sin configurar"}</option>
                 <option value="remito">Remito</option>
@@ -455,14 +477,14 @@ export function OrderEntryFields({
             </Field>
           ) : null}
 
-          {setupStep === 3 ? (
-            <Field htmlFor="order-date" label="4. ¿Cuál es la fecha estimada de entrega?" required>
+          {setupStep === 4 ? (
+            <Field htmlFor="order-date" label="5. ¿Cuál es la fecha estimada de entrega?" required>
               <Input id="order-date" required type="date" value={date} onChange={(event) => setDate(event.target.value)} />
             </Field>
           ) : null}
 
-          {setupStep === 4 ? (
-            <Field htmlFor="order-priority" label="5. ¿Cuál es la urgencia del pedido?" required>
+          {setupStep === 5 ? (
+            <Field htmlFor="order-priority" label="6. ¿Cuál es la urgencia del pedido?" required>
               <Select id="order-priority" required value={priority} onChange={(event) => setPriority(event.target.value as OrderPriority)}>
                 <option value="">Seleccionar urgencia</option>
                 <option value="baja">Baja</option>
@@ -473,8 +495,9 @@ export function OrderEntryFields({
           ) : null}
 
           {setupComplete ? (
-            <div className="grid gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm md:grid-cols-2 xl:grid-cols-5">
+            <div className="grid gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm md:grid-cols-2 xl:grid-cols-6">
               <div><span className="block text-xs font-semibold text-emerald-800">Cliente</span><b>{selectedClient?.name}</b> {selectedClient && scores && <CustomerReputation value={scores[selectedClient.id]} />}</div>
+              <div><span className="block text-xs font-semibold text-emerald-800">Vendedor a cargo</span><b>{sellers.find((seller) => seller.id === sellerId)?.name ?? "-"}</b></div>
               <div><span className="block text-xs font-semibold text-emerald-800">Precio</span><b>{activePriceList}</b></div>
               <div><span className="block text-xs font-semibold text-emerald-800">Comprobante</span><b>{desiredDocument ? desiredDocumentLabel(desiredDocument) : "-"}</b></div>
               <div><span className="block text-xs font-semibold text-emerald-800">Entrega estimada</span><b>{date}</b></div>
@@ -488,15 +511,16 @@ export function OrderEntryFields({
               <Button
                 disabled={
                   (setupStep === 0 && !customerId)
-                  || (setupStep === 1 && !activePriceList)
-                  || (setupStep === 2 && !desiredDocument)
-                  || (setupStep === 3 && !date)
-                  || (setupStep === 4 && !priority)
+                  || (setupStep === 1 && !sellerId)
+                  || (setupStep === 2 && !activePriceList)
+                  || (setupStep === 3 && !desiredDocument)
+                  || (setupStep === 4 && !date)
+                  || (setupStep === 5 && !priority)
                 }
                 type="button"
-                onClick={() => setSetupStep((current) => Math.min(5, current + 1))}
+                onClick={() => setSetupStep((current) => Math.min(6, current + 1))}
               >
-                {setupStep === 4 ? "Habilitar productos" : "Continuar"}
+                {setupStep === 5 ? "Habilitar productos" : "Continuar"}
               </Button>
             ) : (
               <Button type="button" variant="secondary" onClick={() => setSetupStep(0)}>Editar respuestas</Button>

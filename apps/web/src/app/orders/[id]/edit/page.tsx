@@ -35,6 +35,7 @@ export default async function EditOrderPage({ params }: EditOrderPageProps) {
     date: order.date ?? localDateIso(),
     observation: order.observation,
     priceListOverride: order.priceList,
+    sellerId: order.sellerId,
     desiredDocument: order.desiredDocument,
     priority: order.priority,
     vatRate: order.vatRate,
@@ -131,6 +132,7 @@ export default async function EditOrderPage({ params }: EditOrderPageProps) {
               offersRemaining={breakEven.remaining}
               priceLists={formData.priceLists}
               products={formData.products}
+              sellers={formData.sellers}
               submitLabel="Guardar cambios"
             />
           </OrderEntryForm>

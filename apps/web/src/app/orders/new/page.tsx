@@ -102,6 +102,7 @@ export default async function NewOrderPage({ searchParams }: NewOrderPageProps) 
             offersRemaining={breakEven.remaining}
             priceLists={formData.priceLists}
             products={formData.products}
+            sellers={formData.sellers}
             submitLabel="Crear pedido"
           />
         </OrderEntryForm>
