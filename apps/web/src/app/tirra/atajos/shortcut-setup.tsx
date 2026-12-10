@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-type Device = { id: string; label: string; expiresAt: string; revokedAt: string | null; lastUsedAt: string | null };
+type Device = { id: string; label: string; expiresAt: string; revokedAt: string | null; lastUsedAt: string | null;capabilities?:string[] };
 const base = 'https://starlim.vercel.app/api/tirra/shortcuts/';
 const management = '/api/tirra/shortcuts/devices';
 const button = 'min-h-12 rounded-xl bg-[#155a9a] px-4 py-3 font-semibold text-white disabled:opacity-40';
@@ -14,6 +14,7 @@ async function responseBody(response: Response) {
 export function ShortcutSetup({ displayName }: { displayName: string }) {
   const [devices, setDevices] = useState<Device[]>([]);
   const [label, setLabel] = useState('iPhone de Augusto');
+  const [enableProspects,setEnableProspects]=useState(false);
   const [credential, setCredential] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -23,7 +24,7 @@ export function ShortcutSetup({ displayName }: { displayName: string }) {
     fetch(management, { cache: 'no-store', signal: abort.signal }).then(responseBody).then(d => setDevices(d.devices)).catch(e => { if (!abort.signal.aborted) setError(e.message); });
     return () => abort.abort();
   }, []);
-  async function command(payload: { action: 'create'; label: string } | { action: 'revoke'; id: string }) {
+  async function command(payload: { action: 'create'; label: string; enableProspects?:boolean } | { action: 'revoke'; id: string }) {
     setBusy(true); setError(''); setMessage('');
     try {
       const data = await responseBody(await fetch(management, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }));
@@ -44,9 +45,10 @@ export function ShortcutSetup({ displayName }: { displayName: string }) {
     {message && <p role="status" className="rounded-xl bg-green-50 p-4 text-green-900">{message}</p>}
     <section className="grid gap-3 rounded-xl bg-white p-4"><h2 className="text-lg font-bold">1. Vincular tu iPhone por 30 días</h2><label htmlFor="device-label">Nombre del dispositivo</label><input id="device-label" className="rounded-lg border p-3 text-base" value={label} maxLength={80} disabled={busy} onChange={e => setLabel(e.target.value)} />
       <p className="text-sm">Permite preparar y confirmar observaciones de clientes con tus permisos actuales. Podés revocarlo abajo. La clave puede sincronizarse con tus Atajos por iCloud: no compartas el atajo con la clave incorporada.</p>
-      <button type="button" className={button} disabled={busy || Boolean(credential) || label.trim().length < 2} onClick={() => void command({ action: 'create', label })}>Crear vinculación de mi iPhone</button>
+      <label className="flex items-start gap-3 rounded-lg border p-3 text-sm"><input type="checkbox" checked={enableProspects} disabled={busy||Boolean(credential)} onChange={e=>setEnableProspects(e.target.checked)} /><span><strong>Crear y asignar prospectos</strong><br />Habilita altas con vendedor y asignaciones de prospectos registrados del CRM. Requiere Administrador/Jefe, vendedor activo y confirmación. Las vinculaciones anteriores mantienen únicamente observaciones.</span></label>
+      <button type="button" className={button} disabled={busy || Boolean(credential) || label.trim().length < 2} onClick={() => void command({ action: 'create', label,enableProspects })}>Crear vinculación de mi iPhone</button>
       {credential && <div className="grid gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3"><p className="font-bold">Clave personal: se muestra una sola vez</p><textarea aria-label="Clave para Authorization" className="w-full break-all rounded border bg-white p-3 font-mono text-sm" rows={4} readOnly value={credential} spellCheck={false} autoComplete="off" /><button type="button" className={secondary} onClick={() => void copyCredential()}>Copiar Authorization completo</button><p className="text-sm">No la envíes por chat. Si la perdés, revocá esta vinculación y creá otra.</p><button type="button" className={secondary} onClick={() => setCredential('')}>Ya la guardé: ocultar clave</button></div>}
-      <ul className="grid gap-3">{devices.map(d => <li key={d.id} className="flex flex-wrap items-center justify-between gap-3 border-t pt-3"><span><strong>{d.label}</strong><br /><span className="text-sm">{d.revokedAt ? 'Revocada' : 'Vence ' + date(d.expiresAt)}{d.lastUsedAt ? ' · Último uso ' + date(d.lastUsedAt) : ''}</span></span>{!d.revokedAt && <button type="button" className={secondary} disabled={busy} onClick={() => void command({ action: 'revoke', id: d.id })}>Revocar</button>}</li>)}</ul>
+      <ul className="grid gap-3">{devices.map(d => <li key={d.id} className="flex flex-wrap items-center justify-between gap-3 border-t pt-3"><span><strong>{d.label}</strong><br /><span className="text-sm">{d.revokedAt ? 'Revocada' : 'Vence ' + date(d.expiresAt)}{d.capabilities?.includes('prospects')?' · Observaciones y prospectos':' · Solo observaciones'}{d.lastUsedAt ? ' · Último uso ' + date(d.lastUsedAt) : ''}</span></span>{!d.revokedAt && <button type="button" className={secondary} disabled={busy} onClick={() => void command({ action: 'revoke', id: d.id })}>Revocar</button>}</li>)}</ul>
     </section>
     <section className="grid gap-3 rounded-xl bg-white p-4"><h2 className="text-lg font-bold">2. Crear «Nota para la Tirra» en Atajos</h2><p>Usá la guía desplegable. Los nombres pueden variar ligeramente según el idioma de iOS 26.6. No uses la acción Abrir URL: elegí <strong>Obtener contenido de URL</strong>.</p>
       <details><summary className="cursor-pointer py-3 font-bold">Ver configuración de dictado</summary><ol className="list-decimal space-y-4 pl-6 text-sm">
@@ -64,6 +66,6 @@ export function ShortcutSetup({ displayName }: { displayName: string }) {
       <p className="text-sm">Al ejecutarlo por primera vez, iOS puede pedir permiso para dictar y conectarse a starlim.vercel.app. Probalo primero desbloqueado y con el teléfono detenido. La confirmación inicial usa una alerta; la interacción por voz y con pantalla bloqueada todavía debe comprobarse en el iPhone.</p>
     </section>
     <section className="grid gap-3 rounded-xl bg-white p-4"><h2 className="text-lg font-bold">3. Foto desde Compartir</h2><details><summary className="cursor-pointer py-3 font-bold">Ver configuración de fotos</summary><div className="grid gap-3 text-sm"><p>Duplicá el atajo y nombralo <strong>Foto para la Tirra</strong>. En sus detalles, activá Mostrar en Compartir y permití únicamente Imágenes.</p><p>Reemplazá Dictar texto por recibir <strong>Entrada del atajo</strong>. Limitá a una imagen, agregá <strong>Redimensionar imagen</strong> a 1600 px de ancho y <strong>Convertir imagen</strong> a JPEG con metadatos desactivados.</p><p>En la llamada a prepare, cambiá el cuerpo JSON por <strong>Formulario</strong>: campo <code>photo</code> de tipo Archivo = imagen convertida; campo <code>text</code> de tipo Texto = «Preferencias del cliente de esta nota». No fijes el encabezado Content-Type; Atajos agrega el límite del formulario. Conservá Authorization.</p><p>Mantené el resto: elegir cliente, escuchar/ver resumen, cancelar o confirmar y verificar el resultado del servidor. Si la imagen supera 3 MB, reducí calidad o tamaño. Si no se identifica al cliente, agregá su nombre en el campo text.</p></div></details></section>
-    <section className="grid gap-2 rounded-xl bg-white p-4"><h2 className="font-bold">Primera prueba</h2><p>Dictá una nota y cancelala: no debe guardarse. Luego probá una observación real, confirmala y verificá la ficha. La nota de La Cascada ya está guardada: no la repitas para probar.</p><p>Si no hay conexión, el atajo no puede enviar. Si el servidor alcanzó a guardar pero se perdió la respuesta, repetir la misma nota para el mismo cliente desde esta vinculación recupera el guardado anterior. Para agregar otra observación distinta, cambiá o ampliá el dictado. No se reenvía después automáticamente. El doble toque queda apagado durante el piloto.</p></section>
+    <section className="grid gap-2 rounded-xl bg-white p-4"><h2 className="font-bold">Primera prueba</h2><p>Con la capacidad de prospectos habilitada, podés decir «Asigná el prospecto El Molino a Francisco» o «Creá el prospecto El Molino, teléfono…, y asignalo a Francisco». El resumen muestra el responsable anterior y el nuevo; aceptar la alerta confirma la asignación. Si hay homónimos, aclarará qué dato falta. No cambia el vendedor de clientes activos.</p><p>Dictá una nota y cancelala: no debe guardarse. Luego probá una observación real, confirmala y verificá la ficha. La nota de La Cascada ya está guardada: no la repitas para probar.</p><p>Si no hay conexión, el atajo no puede enviar. Si el servidor alcanzó a guardar pero se perdió la respuesta, repetir la misma nota para el mismo cliente desde esta vinculación recupera el guardado anterior. Para agregar otra observación distinta, cambiá o ampliá el dictado. No se reenvía después automáticamente. El doble toque queda apagado durante el piloto.</p></section>
   </div></main>;
 }

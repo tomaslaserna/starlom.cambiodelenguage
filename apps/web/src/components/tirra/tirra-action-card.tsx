@@ -10,6 +10,15 @@ function details(proposal: TirraClientProposal) {
   if (proposal.actionType === "calendar_reminder") {
     return [String(payload.title ?? "Recordatorio"), new Date(String(payload.deadline)).toLocaleString("es-AR")];
   }
+  if(proposal.actionType==='prospect_assign')return [String(payload.leadName),`De ${String(payload.expectedSeller||'sin responsable')} a ${String(payload.sellerName)}`];
+  if(payload.assignedSellerName)return [String(payload.name),[
+    `Responsable: ${String(payload.assignedSellerName)}`,
+    payload.phone?`Teléfono: ${String(payload.phone)}`:'',
+    payload.email?`Correo: ${String(payload.email)}`:'',
+    payload.locality?`Localidad: ${String(payload.locality)}`:'',
+    payload.businessSegment?`Rubro: ${String(payload.businessSegment)}`:'',
+    payload.notes?`Notas: ${String(payload.notes)}`:'',
+  ].filter(Boolean).join('\n')];
   return [String(payload.name ?? "Prospecto"), String(payload.phone || payload.email || payload.locality || "Sin datos adicionales")];
 }
 
@@ -62,7 +71,7 @@ export function TirraActionCard({ proposal: initial, controller }: { proposal: T
       <div>
         <div className="text-xs font-black uppercase tracking-wide text-[#075ac7]">Requiere tu confirmación</div>
         <div className="mt-1 font-bold text-[#0f172a]">{title}</div>
-        <div className="text-xs text-[#475569]">{subtitle}</div>
+        <div className="whitespace-pre-wrap text-xs text-[#475569]">{subtitle}</div>
       </div>
       {duplicates?.length ? (
         <div className="rounded-lg border border-[#fde68a] bg-[#fffbeb] p-2 text-xs text-[#92400e]">

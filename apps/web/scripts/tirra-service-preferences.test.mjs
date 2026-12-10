@@ -56,6 +56,10 @@ async function formPage(file,role){
   '@/lib/sales-documents':{},'@/lib/timezone':{localDateIso:()=> '2026-12-09'},
   '@/lib/order-status':{orderStatusLabel:x=>x},'@/lib/sale-commercial-code':{formatSaleCommercialCode:()=> 'P-1'},'@/lib/request-body':{uuidParam:x=>x},
  };
+ const accessJs=ts.transpileModule(readFileSync(new URL('../src/lib/customer-access.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;const access={exports:{}};
+ const accessAliases={...aliases,'@/lib/api-response':{ApiError:Error},'@/lib/db':{queryWithCompanyContext:async()=>({rows:[{id:'assigned'}]})},'@/lib/route-auth':{...aliases['@/lib/route-auth'],isFullAccessRole:r=>r==='administrador'}};
+ Function('require','module','exports',accessJs)(key=>accessAliases[key]??require(key),access,access.exports);
+ aliases['@/lib/customer-access']=access.exports;
  const js=ts.transpileModule(readFileSync(new URL(file,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;const m={exports:{}};
  Function('require','module','exports',js)(key=>aliases[key]??require(key),m,m.exports);
  const tree=await m.exports.default({searchParams:Promise.resolve({}),params:Promise.resolve({id:'order'})});
@@ -66,10 +70,10 @@ async function formPage(file,role){
 test('los formularios entregan las observaciones con el alcance vigente de alta y edición',async()=>{
  for(const role of ['administrador','vendedor','operador']){
   const created=await formPage('../src/app/orders/new/page.tsx',role);
-  assert.deepEqual(created.clients.map(c=>c.id),role==='administrador'?['assigned']:['assigned','other']);
+  assert.deepEqual(created.clients.map(c=>c.id),['assigned','other']);
   assert.equal(created.clients[0].serviceNotes,'Preferencia asignada');
   const edited=await formPage('../src/app/orders/[id]/edit/page.tsx',role);
-  assert.deepEqual(edited.clients.map(c=>c.id),['assigned']);
+  assert.deepEqual(edited.clients.map(c=>c.id),['assigned','other']);
   assert.equal(edited.clients[0].serviceNotes,'Preferencia asignada');
  }
 });

@@ -11,7 +11,8 @@ test("Tirra exposes proposal-only tools for reminders and prospects", () => {
   assert.match(tools, /proposeProspect:\s*tool\(/);
   assert.match(tools, /createActionProposal/);
   assert.match(tools, /calendar_reminder/);
-  assert.match(tools, /prospect_create/);
+  assert.match(tools, /prepareProspectForSeller/);
+  assert.match(tools, /proposeProspectAssignment/);
   assert.doesNotMatch(tools, /createTask|createLead|INSERT\s+INTO|UPDATE\s+\w+\s+SET/i);
   assert.match(agent, /createSupervisorActionTools/);
   assert.match(agent, /confirmación explícita/i);

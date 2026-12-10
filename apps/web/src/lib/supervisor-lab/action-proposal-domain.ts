@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { LEAD_BUSINESS_SEGMENTS } from "@/lib/leads-domain";
 
-export const TIRRA_ACTION_TYPES = ["calendar_reminder", "prospect_create"] as const;
+export const TIRRA_ACTION_TYPES = ["calendar_reminder", "prospect_create", "prospect_assign"] as const;
 export type TirraActionType = (typeof TIRRA_ACTION_TYPES)[number];
 
 const isoInstant = z.string().max(40, "La fecha no puede superar 40 caracteres").refine(
@@ -25,6 +25,8 @@ const reminderSchema = z.object({
 }).strict();
 
 const prospectSchema = z.object({
+  assignedSellerId: z.string().uuid().optional(),
+  assignedSellerName: z.string().trim().min(1).max(160).optional(),
   name: z.string().trim().min(1, "El nombre es obligatorio").max(160, "El nombre no puede superar 160 caracteres"),
   phone: optionalText(80),
   email: z.union([z.literal(""), z.string().trim().email("El email no es válido").max(160)]).default(""),
@@ -38,6 +40,8 @@ const prospectSchema = z.object({
   ),
 }).strict();
 
+const assignmentSchema = z.object({leadId:z.string().uuid(),leadName:z.string().trim().min(1).max(160),expectedSeller:z.string().max(160),sellerId:z.string().uuid(),sellerName:z.string().trim().min(1).max(160)}).strict();
+
 const confirmationSchema = z.object({
   decision: z.enum(["confirm", "confirm_duplicate"], { message: "Confirmación inválida" }),
 }).strict();
@@ -49,7 +53,8 @@ function actionType(value: string): TirraActionType {
 
 export type TirraReminderPayload = z.infer<typeof reminderSchema>;
 export type TirraProspectPayload = z.infer<typeof prospectSchema>;
-export type TirraActionPayload = TirraReminderPayload | TirraProspectPayload;
+export type TirraAssignmentPayload = z.infer<typeof assignmentSchema>;
+export type TirraActionPayload = TirraReminderPayload | TirraProspectPayload | TirraAssignmentPayload;
 export type TirraConfirmation = z.infer<typeof confirmationSchema>;
 
 function parseWithClearError<T>(schema: z.ZodType<T>, value: unknown, fallback: string): T {
@@ -62,6 +67,7 @@ function parseWithClearError<T>(schema: z.ZodType<T>, value: unknown, fallback: 
 }
 
 export function parseTirraActionPayload(type: string, value: unknown): TirraActionPayload {
+  if(actionType(type)==='prospect_assign')return parseWithClearError(assignmentSchema,value,'Asignación inválida');
   return actionType(type) === "calendar_reminder"
     ? parseWithClearError(reminderSchema, value, "Recordatorio inválido")
     : parseWithClearError(prospectSchema, value, "Prospecto inválido");

@@ -12,14 +12,14 @@ function messageText(message: UIMessage) {
 }
 
 function safeActionPart(part: UIMessage["parts"][number]) {
-  if (!(part.type === "tool-proposeReminder" || part.type === "tool-proposeProspect")) return null;
+  if (!(part.type === "tool-proposeReminder" || part.type === "tool-proposeProspect" || part.type === "tool-proposeProspectAssignment")) return null;
   const candidate = part as unknown as { toolCallId?: unknown; state?: unknown; output?: unknown };
   if (candidate.state !== "output-available" || typeof candidate.toolCallId !== "string") return null;
   if (!candidate.output || typeof candidate.output !== "object" || !("proposal" in candidate.output)) return null;
   const proposal = (candidate.output as { proposal?: unknown }).proposal;
   if (!proposal || typeof proposal !== "object") return null;
   const value = proposal as Record<string, unknown>;
-  if (typeof value.id !== "string" || !["calendar_reminder", "prospect_create"].includes(String(value.actionType))) return null;
+  if (typeof value.id !== "string" || !["calendar_reminder", "prospect_create", "prospect_assign"].includes(String(value.actionType))) return null;
   if (!value.payload || typeof value.payload !== "object" || typeof value.expiresAt !== "string") return null;
   return {
     type: part.type,

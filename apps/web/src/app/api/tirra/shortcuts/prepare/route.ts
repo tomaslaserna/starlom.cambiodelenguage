@@ -4,12 +4,17 @@ import { readCapturePreview } from '@/lib/tirra-capture-preview';
 import { searchCaptureCustomers } from '@/lib/tirra-capture-access';
 import { requireShortcutDevice, shortcutSecret } from '@/lib/tirra-shortcuts-auth';
 import { signShortcutDraft } from '@/lib/tirra-shortcuts-core';
+import {prepareShortcutProspect} from '@/lib/tirra-shortcut-prospects';
 export const runtime = 'nodejs';
 export const maxDuration = 45;
 export async function POST(request: Request) {
   try {
     const { principal, session } = await requireShortcutDevice(request);
-    const preview = await readCapturePreview(request);
+    const preview = await readCapturePreview(request,true);
+    if(preview.intent && preview.intent!=='customer_note'){
+      const response=ok(await prepareShortcutProspect(session,principal,preview,shortcutSecret()));response.headers.set('Cache-Control','private, no-store');return response;
+    }
+    if(!preview.note.trim())throw new ApiError(422,'No encontré una observación para guardar.');
     const customers = await searchCaptureCustomers(session, preview.customerHint, true);
     if (!customers.length) throw new ApiError(422, 'No identifiqué un cliente autorizado. Repetí la nota incluyendo el nombre completo de su ficha.');
     const choices: Record<string, { draft: string; summary: string }> = {};

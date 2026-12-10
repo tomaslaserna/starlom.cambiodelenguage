@@ -152,18 +152,10 @@ const CUSTOMER_RECEIPT_TYPE_LABELS: Record<SaleOrderDocument, CustomerReceiptTyp
   factura_b: "Factura B",
 };
 
-async function resolveCustomerPriceList(companyId: number, value: string) {
-  const result = await queryWithCompanyContext<{ nombre: string }>(
-    companyId,
-    `
-      SELECT nombre
-      FROM listas_precio
-      WHERE empresa_id = $1 AND activa = 1 AND (blocked_until IS NULL OR blocked_until < CURRENT_DATE)
-      ORDER BY orden ASC, nombre ASC
-    `,
-    [companyId],
-  );
-  return resolvePriceListName(value, result.rows.map((row) => row.nombre));
+async function resolveCustomerPriceList(companyId: number, value: string, client?:PoolClient) {
+  const sql=`SELECT nombre FROM listas_precio WHERE empresa_id=$1 AND activa=1 AND (blocked_until IS NULL OR blocked_until<CURRENT_DATE) ORDER BY orden ASC,nombre ASC`;
+  const result=client?await client.query<{nombre:string}>(sql,[companyId]):await queryWithCompanyContext<{nombre:string}>(companyId,sql,[companyId]);
+  return resolvePriceListName(value,result.rows.map(row=>row.nombre));
 }
 
 function searchPattern(query: string) {
@@ -579,12 +571,25 @@ export async function getCustomer(companyId: number, id: string) {
   return mapCustomer(row);
 }
 
-export async function createCustomer(companyId: number, input: CustomerInput) {
+export async function createCustomerWithClient(
+  companyId: number,
+  input: CustomerInput,
+  client: PoolClient,
+) {
   validateNewCustomerInput(input);
-  const priceList = await resolveCustomerPriceList(companyId, input.priceList);
-  const createdId = await withCompanyContext(companyId, async (client) => {
-    const owners = await resolveActiveCustomerOwners(client, companyId, input.seller, input.assignedSeller);
-    const result = await client.query<{ id: string }>(`
+  const priceList = await resolveCustomerPriceList(
+    companyId,
+    input.priceList,
+    client,
+  );
+  const owners = await resolveActiveCustomerOwners(
+    client,
+    companyId,
+    input.seller,
+    input.assignedSeller,
+  );
+  const result = await client.query<{ id: string }>(
+    `
       INSERT INTO clients (
         display_name, legal_name, tax_id, fiscal_condition, phone,
         address, locality, province, price_list_name, active, seller_name,
@@ -596,7 +601,8 @@ export async function createCustomer(companyId: number, input: CustomerInput) {
               NULLIF($16, ''), CASE WHEN NULLIF($16, '') IS NULL THEN NULL ELSE now() END,
               $17::uuid, $18::uuid, now())
       RETURNING id::text AS id
-    `, [
+    `,
+    [
       input.name,
       input.businessName,
       input.taxId,
@@ -615,12 +621,17 @@ export async function createCustomer(companyId: number, input: CustomerInput) {
       input.businessSegment,
       owners.originSellerId,
       owners.assignedSellerId,
-    ]);
-    return result.rows[0].id;
-  });
+    ],
+  );
+  return { id: result.rows[0].id };
+}
 
+export async function createCustomer(companyId: number, input: CustomerInput) {
+  const created = await withCompanyContext(companyId, (client) =>
+    createCustomerWithClient(companyId, input, client),
+  );
   clearReadQueryCache();
-  return getCustomer(companyId, createdId);
+  return getCustomer(companyId, created.id);
 }
 
 export async function updateCustomer(companyId: number, id: string, input: CustomerInput) {

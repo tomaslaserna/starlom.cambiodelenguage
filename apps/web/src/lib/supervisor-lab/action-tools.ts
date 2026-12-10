@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { AuthSession } from "@/lib/auth";
 import { createActionProposal } from "@/lib/supervisor-lab/action-proposals";
 import { LEAD_BUSINESS_SEGMENTS } from "@/lib/leads-domain";
+import {prepareProspectAssignment,prepareProspectForSeller} from '@/lib/prospect-assignment';
 
 const recurrenceSchema = z.object({
   type: z.enum(["none", "daily", "weekly", "monthly"]),
@@ -37,6 +38,7 @@ export function createSupervisorActionTools(session: AuthSession) {
     proposeProspect: tool({
       description: "Prepara el alta de un prospecto para confirmación humana. No lo crea todavía. El nombre debe ser inequívoco; no inventar datos faltantes.",
       inputSchema: z.object({
+        assignedTo:z.string().trim().max(160).optional().default(''),
         requestText: z.string().trim().min(1).max(4000),
         name: z.string().trim().min(1).max(160),
         phone: z.string().trim().max(80).optional().default(""),
@@ -50,15 +52,16 @@ export function createSupervisorActionTools(session: AuthSession) {
           "El rubro seleccionado no es válido",
         ).optional().default(""),
       }).strict(),
-      execute: async ({ requestText, ...payload }) => ({
-        proposal: await createActionProposal(session, {
-          actionType: "prospect_create",
-          transcript: requestText,
-          payload,
-        }),
+      execute: async ({ requestText, assignedTo, ...payload }) => ({
+        ...(await prepareProspectForSeller(session,requestText,payload,assignedTo)),
         duplicates: [],
         sources: [{ label: "Prospectos", href: "/crm/leads" }],
       }),
+    }),
+    proposeProspectAssignment:tool({
+      description:'Prepara la asignación de un prospecto registrado del CRM a un vendedor activo. Solo Administrador/Jefe. Buscar por nombre o teléfono; si hay varios resultados o ninguno, pedir aclaración. No asigna hasta confirmar.',
+      inputSchema:z.object({requestText:z.string().trim().min(1).max(4000),prospectQuery:z.string().trim().min(2).max(160),sellerQuery:z.string().trim().min(2).max(160)}).strict(),
+      execute:async({requestText,prospectQuery,sellerQuery})=>prepareProspectAssignment(session,requestText,prospectQuery,sellerQuery),
     }),
   };
 }

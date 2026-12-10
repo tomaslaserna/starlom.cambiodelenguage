@@ -5,6 +5,7 @@ import {createRequire} from 'node:module';
 import ts from 'typescript';
 import * as core from '../src/lib/tirra-shortcuts-core.ts';
 import * as domain from '../src/lib/tirra-capture-domain.ts';
+import * as prospectDraft from '../src/lib/tirra-prospect-draft.ts';
 const require=createRequire(import.meta.url);
 function load(path,aliases){const m={exports:{}};const js=ts.transpileModule(readFileSync(new URL('../src/'+path,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;Function('require','module','exports',js)(s=>aliases[s]??require(s),m,m.exports);return m.exports;}
 class ApiError extends Error{constructor(status,message){super(message);this.status=status;}}
@@ -14,6 +15,10 @@ function fixture({denied=false,accessDenied=false,customers}={}){
  const effects={writes:0,ai:0,locks:0};
  const aliases={
   '@/lib/tirra-capture-domain':domain,
+  '@/lib/tirra-prospect-draft':prospectDraft,
+  '@/lib/tirra-shortcut-prospects':{},
+  '@/lib/supervisor-lab/action-proposals':{},
+  '@/lib/supervisor-lab/action-execution':{},
   '@/lib/api-response':{ApiError,ok:x=>Response.json({ok:true,...x}),handleApiError:e=>Response.json({ok:false,error:e.message},{status:e.status??500})},
   '@/lib/tirra-shortcuts-auth':{requireShortcutDevice:async()=>{if(denied)throw new ApiError(401,'Revocado');return {principal,session:principal};},shortcutSecret:()=>key},
   '@/lib/tirra-capture-preview':{readLimitedJson:r=>r.json(),readCapturePreview:async()=>{effects.ai++;return {customerHint:'Cascada',note:'No sustituir.',warnings:['Presentación ilegible'],sourceHash:'a'.repeat(64)};}},

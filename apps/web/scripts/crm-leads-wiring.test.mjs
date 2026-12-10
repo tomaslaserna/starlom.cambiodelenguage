@@ -17,10 +17,10 @@ test("la migración crea crm_leads con RLS y grants a starlim_app", () => {
 
 const leadsSource = readFileSync(new URL("../src/lib/leads.ts", import.meta.url), "utf8");
 
-test("leads.ts scopea por vendedor y la conversión reutiliza createCustomer", () => {
+test("leads.ts scopea por vendedor y la conversión reutiliza createCustomerWithClient", () => {
   assert.match(leadsSource, /sellerCandidates\(/);
   assert.match(leadsSource, /UPPER\(BTRIM\(COALESCE\(assigned_seller/);
-  assert.match(leadsSource, /createCustomer\(/);
+  assert.match(leadsSource, /createCustomerWithClient\(/);
   assert.match(leadsSource, /stage='convertido'/);
   assert.match(leadsSource, /converted_client_id/);
 });

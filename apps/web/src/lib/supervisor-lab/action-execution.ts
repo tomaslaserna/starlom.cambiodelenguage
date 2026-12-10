@@ -7,6 +7,8 @@ import { createLeadWithClient, findLeadDuplicatesWithClient, type LeadDuplicate 
 import { CRM_READ_PERMISSION, sessionAllows } from "@/lib/route-auth";
 import { createTaskWithClient } from "@/lib/tasks";
 import type { TirraConfirmation } from "@/lib/supervisor-lab/action-proposal-domain";
+import {assignLeadWithClient,readAssignmentSeller} from '@/lib/prospect-assignment-core';
+import {CaptureError} from '@/lib/tirra-capture-domain';
 import {
   RecoverableTirraActionError,
   type TirraActionProposal,
@@ -47,12 +49,23 @@ export async function executeTirraAction(
   if (!(await sessionAllows(session, [CRM_READ_PERMISSION]))) {
     throw new ApiError(403, "No tenés permiso para crear prospectos");
   }
+  if(proposal.actionType==='prospect_assign'){
+    try{return await assignLeadWithClient(client,session,proposal.payload as Extract<TirraActionProposal['payload'],{leadId:string}>);}
+    catch(e){if(e instanceof CaptureError)throw new RecoverableTirraActionError(e.status,e.message);throw e;}
+  }
   const payload = proposal.payload as Extract<TirraActionProposal["payload"], { name: string }>;
+  let assignedSeller:string|undefined;
+  if(payload.assignedSellerId){
+    try{const seller=await readAssignmentSeller(client,session,payload.assignedSellerId);if(seller.name!==payload.assignedSellerName)throw new CaptureError(409,'Los datos del vendedor cambiaron. Prepará otra propuesta.');assignedSeller=seller.name;}
+    catch(e){if(e instanceof CaptureError)throw new RecoverableTirraActionError(e.status,e.message);throw e;}
+  }
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`crm-lead-create:${session.companyId}`]);
   const duplicates = await findLeadDuplicatesWithClient(session, payload, client);
   if (duplicates.length && confirmation.decision !== "confirm_duplicate") {
     throw new TirraDuplicateConflict(duplicates);
   }
-  const lead = await createLeadWithClient(session, payload, client);
-  return { id: lead.id, href: "/crm/leads", message: "Prospecto creado" };
+  const lead = await createLeadWithClient(session, payload, client, assignedSeller);
+  if(assignedSeller)await client.query(`INSERT INTO audit_log(actor_id,action,entity_table,entity_id,new_data,empresa_id) VALUES($1::uuid,'crm.lead.assigned','crm_leads',$2,$3::jsonb,$4)`,[session.userId,lead.id,JSON.stringify({assignedSeller,sellerId:payload.assignedSellerId,created:true}),session.companyId]);
+  return { id: lead.id, href: "/crm/leads", message: assignedSeller?`Prospecto creado y asignado a ${assignedSeller}`:"Prospecto creado" };
 }
 

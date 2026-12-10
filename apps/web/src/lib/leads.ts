@@ -1,5 +1,5 @@
 import { ApiError } from "@/lib/api-response";
-import { createCustomer } from "@/lib/catalog-management";
+import { createCustomerWithClient } from "@/lib/catalog-management";
 import { sellerCandidates } from "@/lib/crm";
 import { queryWithCompanyContext, withCompanyContext } from "@/lib/db";
 import {
@@ -80,7 +80,9 @@ type LeadAgendaRow = LeadRow & {
   last_contact_at: string | null;
 };
 
-export async function getLeadFollowupAgenda(session: AuthSession): Promise<LeadFollowupAgendaItem[]> {
+export async function getLeadFollowupAgenda(
+  session: AuthSession,
+): Promise<LeadFollowupAgendaItem[]> {
   const candidates = sellerCandidates(session);
   const today = localDateIso();
   const rows = await queryWithCompanyContext<LeadAgendaRow>(
@@ -117,7 +119,9 @@ export async function getLeadFollowupAgenda(session: AuthSession): Promise<LeadF
   }));
 }
 
-export async function getVendorLeads(session: AuthSession): Promise<VendorLeadsResult> {
+export async function getVendorLeads(
+  session: AuthSession,
+): Promise<VendorLeadsResult> {
   const candidates = sellerCandidates(session);
   const rows = (
     await queryWithCompanyContext<LeadRow>(
@@ -130,10 +134,18 @@ export async function getVendorLeads(session: AuthSession): Promise<VendorLeadsR
     )
   ).rows.map(mapLead);
 
-  const active: Record<string, Lead[]> = { nuevo: [], contactado: [], interesado: [] };
+  const active: Record<string, Lead[]> = {
+    nuevo: [],
+    contactado: [],
+    interesado: [],
+  };
   const closed: Lead[] = [];
   const counts: Record<LeadStage, number> = {
-    nuevo: 0, contactado: 0, interesado: 0, convertido: 0, descartado: 0,
+    nuevo: 0,
+    contactado: 0,
+    interesado: 0,
+    convertido: 0,
+    descartado: 0,
   };
   for (const lead of rows) {
     counts[lead.stage] += 1;
@@ -146,16 +158,19 @@ export async function getVendorLeads(session: AuthSession): Promise<VendorLeadsR
   return { active, closed, counts };
 }
 
-async function getScopedLead(session: AuthSession, id: string): Promise<Lead> {
+async function getScopedLead(
+  session: AuthSession,
+  id: string,
+  client: PoolClient,
+): Promise<Lead> {
   const candidates = sellerCandidates(session);
   const row = (
-    await queryWithCompanyContext<LeadRow>(
-      session.companyId,
+    await client.query<LeadRow>(
       `SELECT ${LEAD_COLUMNS}
          FROM crm_leads
         WHERE id = $1::uuid AND empresa_id = $2
           AND UPPER(BTRIM(COALESCE(assigned_seller,''))) = ANY($3::text[])
-        LIMIT 1`,
+        LIMIT 1 FOR UPDATE`,
       [id, session.companyId, candidates],
     )
   ).rows[0];
@@ -163,8 +178,13 @@ async function getScopedLead(session: AuthSession, id: string): Promise<Lead> {
   return mapLead(row);
 }
 
-export async function createLead(session: AuthSession, input: LeadInput): Promise<{ id: string }> {
-  return withCompanyContext(session.companyId, (client) => createLeadWithClient(session, input, client));
+export async function createLead(
+  session: AuthSession,
+  input: LeadInput,
+): Promise<{ id: string }> {
+  return withCompanyContext(session.companyId, (client) =>
+    createLeadWithClient(session, input, client),
+  );
 }
 
 const LEAD_INSERT_SQL = `INSERT INTO crm_leads
@@ -172,20 +192,50 @@ const LEAD_INSERT_SQL = `INSERT INTO crm_leads
  VALUES ($1, $2, $3, $4, $5, $6, $7, 'nuevo', $8, $9, $10, NULLIF($11,''))
  RETURNING id::text AS id`;
 
-function leadInsertParams(session: AuthSession, input: LeadInput, automaticFollowup: Date) {
-  return [session.companyId, sellerIdentity(session), input.name, input.phone, input.email, input.locality, input.source,
-    input.nextFollowup ?? localDateIso(automaticFollowup), input.notes, session.username, input.businessSegment];
+function leadInsertParams(
+  session: AuthSession,
+  input: LeadInput,
+  automaticFollowup: Date,
+  assignedSeller?: string,
+) {
+  return [
+    session.companyId,
+    assignedSeller ?? sellerIdentity(session),
+    input.name,
+    input.phone,
+    input.email,
+    input.locality,
+    input.source,
+    input.nextFollowup ?? localDateIso(automaticFollowup),
+    input.notes,
+    session.username,
+    input.businessSegment,
+  ];
 }
 
-export async function createLeadWithClient(session: AuthSession, input: LeadInput, client: PoolClient): Promise<{ id: string }> {
+export async function createLeadWithClient(
+  session: AuthSession,
+  input: LeadInput,
+  client: PoolClient,
+  assignedSeller?: string,
+): Promise<{ id: string }> {
   assertValidLeadBusinessSegment(input.businessSegment);
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
+    `crm-lead-create:${session.companyId}`,
+  ]);
   const automaticFollowup = new Date(`${localDateIso()}T12:00:00-03:00`);
   automaticFollowup.setDate(automaticFollowup.getDate() + 3);
-  const result = await client.query<{ id: string }>(LEAD_INSERT_SQL, leadInsertParams(session, input, automaticFollowup));
+  const result = await client.query<{ id: string }>(
+    LEAD_INSERT_SQL,
+    leadInsertParams(session, input, automaticFollowup, assignedSeller),
+  );
   return { id: result.rows[0]!.id };
 }
 
-export type LeadDuplicate = Pick<Lead, "id" | "name" | "phone" | "email" | "stage">;
+export type LeadDuplicate = Pick<
+  Lead,
+  "id" | "name" | "phone" | "email" | "stage"
+>;
 
 export async function findLeadDuplicatesWithClient(
   session: AuthSession,
@@ -195,7 +245,9 @@ export async function findLeadDuplicatesWithClient(
   const phone = input.phone.replace(/\D/g, "");
   const email = input.email.trim().toLowerCase();
   const name = input.name.trim().toLowerCase().replace(/\s+/g, " ");
-  const result = await client.query<Pick<LeadRow, "id" | "name" | "phone" | "email" | "stage">>(
+  const result = await client.query<
+    Pick<LeadRow, "id" | "name" | "phone" | "email" | "stage">
+  >(
     `SELECT id::text, name, COALESCE(phone,'') AS phone, COALESCE(email,'') AS email, stage
        FROM crm_leads
       WHERE empresa_id = $1
@@ -208,21 +260,34 @@ export async function findLeadDuplicatesWithClient(
       LIMIT 10`,
     [session.companyId, phone, email, name],
   );
-  return result.rows.map((row) => ({ ...row, stage: normalizeLeadStage(row.stage) }));
+  return result.rows.map((row) => ({
+    ...row,
+    stage: normalizeLeadStage(row.stage),
+  }));
 }
 
-export async function moveLeadStage(session: AuthSession, id: string, stage: LeadStage): Promise<void> {
-  const allowed = (ACTIVE_LEAD_STAGES as readonly string[]).includes(stage) || stage === "descartado";
+export async function moveLeadStage(
+  session: AuthSession,
+  id: string,
+  stage: LeadStage,
+): Promise<void> {
+  const allowed =
+    (ACTIVE_LEAD_STAGES as readonly string[]).includes(stage) ||
+    stage === "descartado";
   if (!allowed) throw new ApiError(400, "Etapa inválida");
-  await getScopedLead(session, id);
-  await queryWithCompanyContext(
-    session.companyId,
-    `UPDATE crm_leads SET stage = $1, updated_at = now() WHERE id = $2::uuid AND empresa_id = $3`,
-    [stage, id, session.companyId],
-  );
+  await withCompanyContext(session.companyId, async (client) => {
+    await getScopedLead(session, id, client);
+    await client.query(
+      `UPDATE crm_leads SET stage = $1, updated_at = now() WHERE id = $2::uuid AND empresa_id = $3`,
+      [stage, id, session.companyId],
+    );
+  });
 }
 
-export async function discardLead(session: AuthSession, id: string): Promise<void> {
+export async function discardLead(
+  session: AuthSession,
+  id: string,
+): Promise<void> {
   await moveLeadStage(session, id, "descartado");
 }
 
@@ -233,11 +298,11 @@ export async function recordLeadContact(
   notes: string,
   outcome: LeadContactOutcome,
 ): Promise<void> {
-  const lead = await getScopedLead(session, id);
-  const nextStage = leadStageAfterContact(lead.stage, outcome);
-  await queryWithCompanyContext(
-    session.companyId,
-    `WITH updated AS (
+  await withCompanyContext(session.companyId, async (client) => {
+    const lead = await getScopedLead(session, id, client);
+    const nextStage = leadStageAfterContact(lead.stage, outcome);
+    await client.query(
+      `WITH updated AS (
        UPDATE crm_leads
           SET stage = $6,
               next_followup = $1::date,
@@ -250,8 +315,17 @@ export async function recordLeadContact(
        (empresa_id, seller_id, lead_id, activity_type, outcome, source_bucket, notes, next_followup)
      SELECT $4, $5::uuid, id, 'seguimiento', $7, 'lead', $2, $1::date
        FROM updated`,
-    [nextFollowup, notes, id, session.companyId, session.userId, nextStage, outcome],
-  );
+      [
+        nextFollowup,
+        notes,
+        id,
+        session.companyId,
+        session.userId,
+        nextStage,
+        outcome,
+      ],
+    );
+  });
 }
 
 export async function scheduleLeadReminder(
@@ -260,16 +334,17 @@ export async function scheduleLeadReminder(
   nextFollowup: string,
   notes: string,
 ): Promise<void> {
-  await getScopedLead(session, id);
-  await queryWithCompanyContext(
-    session.companyId,
-    `UPDATE crm_leads
+  await withCompanyContext(session.companyId, async (client) => {
+    await getScopedLead(session, id, client);
+    await client.query(
+      `UPDATE crm_leads
         SET next_followup = $1::date,
             notes = CASE WHEN $2 = '' THEN notes ELSE CONCAT_WS(E'\\n', NULLIF(notes, ''), $2) END,
             updated_at = now()
       WHERE id = $3::uuid AND empresa_id = $4`,
-    [nextFollowup, notes, id, session.companyId],
-  );
+      [nextFollowup, notes, id, session.companyId],
+    );
+  });
 }
 
 export async function convertLeadToClient(
@@ -277,17 +352,19 @@ export async function convertLeadToClient(
   id: string,
   receiptType: string,
 ): Promise<{ clientId: string }> {
-  const lead = await getScopedLead(session, id);
-  if (lead.stage === "convertido" && lead.convertedClientId) {
-    return { clientId: lead.convertedClientId };
-  }
-  const client = await createCustomer(session.companyId, leadToCustomerInput(lead, receiptType));
-  await queryWithCompanyContext(
-    session.companyId,
-    `UPDATE crm_leads
-        SET stage='convertido', converted_client_id = $1::uuid, updated_at = now()
-      WHERE id = $2::uuid AND empresa_id = $3`,
-    [client.id, id, session.companyId],
-  );
-  return { clientId: client.id };
+  return withCompanyContext(session.companyId, async (tx) => {
+    const lead = await getScopedLead(session, id, tx);
+    if (lead.stage === "convertido" && lead.convertedClientId)
+      return { clientId: lead.convertedClientId };
+    const customer = await createCustomerWithClient(
+      session.companyId,
+      leadToCustomerInput(lead, receiptType),
+      tx,
+    );
+    await tx.query(
+      `UPDATE crm_leads SET stage='convertido',converted_client_id=$1::uuid,updated_at=now() WHERE id=$2::uuid AND empresa_id=$3`,
+      [customer.id, id, session.companyId],
+    );
+    return { clientId: customer.id };
+  });
 }

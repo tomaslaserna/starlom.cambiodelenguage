@@ -20,6 +20,7 @@ function toolLabel(toolName: string) {
     getErpGuide: "Buscando la pantalla correcta", searchCompanyManual: "Consultando el manual Starlim",
     getCleaningAdvice: "Analizando la solución de limpieza", proposeReminder: "Preparando recordatorio",
     proposeProspect: "Preparando prospecto",
+    proposeProspectAssignment: "Preparando asignación de prospecto",
   } as Record<string, string>)[toolName] ?? "Consultando el ERP";
 }
 

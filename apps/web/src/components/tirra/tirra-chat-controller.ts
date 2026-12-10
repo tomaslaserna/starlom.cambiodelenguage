@@ -8,7 +8,7 @@ import { compactSupervisorMessages } from "@/lib/supervisor-lab/message-compact"
 
 export type TirraClientProposal = {
   id: string;
-  actionType: "calendar_reminder" | "prospect_create";
+  actionType: "calendar_reminder" | "prospect_create" | "prospect_assign";
   status: "pending" | "confirmed" | "cancelled" | "expired" | "failed";
   payload: Record<string, unknown>;
   result: { id: string; href: string; message: string } | null;
