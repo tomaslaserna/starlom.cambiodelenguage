@@ -74,12 +74,12 @@ test("el pedido acepta un vendedor comercial distinto del operador que lo carga"
   assert.equal(input.sellerId, franciscoId);
 });
 
-test("sin correccion manual se atribuye al vendedor asignado del cliente", async () => {
+test("sin correccion manual se atribuye al vendedor propio que cerro el cliente", async () => {
   const queries = [];
   const client = {
     async query(sql, params) {
       queries.push({ sql, params });
-      return { rows: [{ id: franciscoId, name: "Francisco Valdes" }], rowCount: 1 };
+      return { rows: [{ id: matiasId, name: "Matias Ferrer" }], rowCount: 1 };
     },
   };
 
@@ -91,8 +91,8 @@ test("sin correccion manual se atribuye al vendedor asignado del cliente", async
     { id: operatorId, name: "Operador" },
   );
 
-  assert.deepEqual(seller, { sellerId: franciscoId, sellerName: "Francisco Valdes" });
-  assert.deepEqual(queries[0].params[1], [franciscoId, matiasId, operatorId]);
+  assert.deepEqual(seller, { sellerId: matiasId, sellerName: "Matias Ferrer" });
+  assert.deepEqual(queries[0].params[1], [matiasId]);
   assert.doesNotMatch(queries[0].sql, /ue\.role/i, "el rol operativo no debe borrar la responsabilidad comercial");
 });
 
@@ -111,20 +111,20 @@ test("una correccion manual solo acepta un integrante activo de la empresa", asy
   );
 });
 
-test("la carga propone al asignado y usa al vendedor de origen solo como respaldo", () => {
+test("la carga propone al vendedor propio y nunca al vendedor a cargo", () => {
   const activeSellers = [{ id: franciscoId }, { id: matiasId }];
   assert.equal(
     orderSeller.defaultOrderSellerId(
       { assignedSellerId: franciscoId, originSellerId: matiasId },
       activeSellers,
     ),
-    franciscoId,
+    matiasId,
   );
   assert.equal(
     orderSeller.defaultOrderSellerId(
-      { assignedSellerId: operatorId, originSellerId: matiasId },
+      { assignedSellerId: franciscoId, originSellerId: operatorId },
       activeSellers,
     ),
-    matiasId,
+    "",
   );
 });

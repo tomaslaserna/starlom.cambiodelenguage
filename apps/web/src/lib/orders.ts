@@ -685,9 +685,7 @@ export async function resolveOrderCommercialSeller(
 ) {
   const candidates = requestedSellerId
     ? [requestedSellerId]
-    : [customer.assigned_seller_id, customer.origin_seller_id, fallback.id].filter(
-      (value, index, values): value is string => Boolean(value) && values.indexOf(value) === index,
-    );
+    : [customer.origin_seller_id].filter((value): value is string => Boolean(value));
   const result = await client.query<{ id: string; name: string }>(
     `SELECT p.id::text AS id,
             COALESCE(NULLIF(BTRIM(p.full_name), ''), NULLIF(BTRIM(p.username), ''), $3) AS name
@@ -703,8 +701,8 @@ export async function resolveOrderCommercialSeller(
   const seller = result.rows[0];
   if (!seller) {
     throw new ApiError(400, requestedSellerId
-      ? "El vendedor a cargo no pertenece al equipo comercial activo."
-      : "Selecciona un vendedor a cargo para el pedido.");
+      ? "El vendedor propio no pertenece al equipo comercial activo."
+      : "Selecciona el vendedor propio que cerro la venta.");
   }
   return { sellerId: seller.id, sellerName: seller.name };
 }
@@ -1163,7 +1161,7 @@ export function basicOrderInputFromBody(body: RequestBody) {
     customerId,
     sellerId: (() => {
       const value = textField(body, "sellerId") || textField(body, "assignedSellerId");
-      return value ? uuidParam(value, "Vendedor a cargo") : "";
+      return value ? uuidParam(value, "Vendedor propio") : "";
     })(),
     lines,
     date: textField(body, "date") || textField(body, "fecha") || localDateIso(),

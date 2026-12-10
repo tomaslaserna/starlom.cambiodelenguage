@@ -440,13 +440,13 @@ export function OrderEntryFields({
           ) : null}
 
           {setupStep === 1 ? (
-            <Field htmlFor="order-seller" label="2. ¿Qué vendedor está a cargo?" required>
+            <Field htmlFor="order-seller" label="2. ¿Qué vendedor cerró la venta?" required>
               <Select id="order-seller" required value={sellerId} onChange={(event) => setSellerId(event.target.value)}>
                 <option value="">Seleccionar vendedor</option>
                 {sellers.map((seller) => <option key={seller.id} value={seller.id}>{seller.name}</option>)}
               </Select>
               <div className="mt-1 text-xs text-[color:var(--muted)]">
-                Se propone el vendedor asignado al cliente. Podés corregirlo sin cambiar quién cargó el pedido.
+                Se propone el vendedor propio del cliente. El vendedor a cargo del mantenimiento no recibe esta venta.
               </div>
             </Field>
           ) : null}
@@ -497,7 +497,7 @@ export function OrderEntryFields({
           {setupComplete ? (
             <div className="grid gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm md:grid-cols-2 xl:grid-cols-6">
               <div><span className="block text-xs font-semibold text-emerald-800">Cliente</span><b>{selectedClient?.name}</b> {selectedClient && scores && <CustomerReputation value={scores[selectedClient.id]} />}</div>
-              <div><span className="block text-xs font-semibold text-emerald-800">Vendedor a cargo</span><b>{sellers.find((seller) => seller.id === sellerId)?.name ?? "-"}</b></div>
+              <div><span className="block text-xs font-semibold text-emerald-800">Vendedor propio</span><b>{sellers.find((seller) => seller.id === sellerId)?.name ?? "-"}</b></div>
               <div><span className="block text-xs font-semibold text-emerald-800">Precio</span><b>{activePriceList}</b></div>
               <div><span className="block text-xs font-semibold text-emerald-800">Comprobante</span><b>{desiredDocument ? desiredDocumentLabel(desiredDocument) : "-"}</b></div>
               <div><span className="block text-xs font-semibold text-emerald-800">Entrega estimada</span><b>{date}</b></div>
