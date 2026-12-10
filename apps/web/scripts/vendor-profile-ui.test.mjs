@@ -17,9 +17,31 @@ test("seller profile shows collectible over generated and the requested KPIs", a
   assert.match(page, /Comisión cobrable/);
   assert.match(page, /commission\.available/);
   assert.match(page, /commission\.total/);
-  for (const text of ["Clientes cerrados", "Ventas del mes", "Clientes propios", "Clientes asignados", "Clientes a recomprar", "Clientes a cerrar", "Presupuestos vigentes"]) {
+  for (const text of ["Clientes cerrados", "Ventas del mes", "Clientes propios", "Clientes asignados", "Clientes a recomprar", "Clientes con presupuesto", "Presupuestos vigentes"]) {
     assert.match(page, new RegExp(text));
   }
+});
+
+test("profile KPI cards lead back to the operational source", async () => {
+  const page = await read("app/sales-engine/profile/page.tsx");
+  assert.match(page, /href="\/customers"/);
+  assert.match(page, /href="\/sales"/);
+  assert.match(page, /href="\/sales-engine\?tab=recompra"/);
+  assert.match(page, /href="\/sales-engine\?tab=presupuestos"/);
+  assert.match(page, /Clientes con presupuesto/);
+  assert.match(page, /clientes distintos con presupuesto vigente/i);
+});
+
+test("own monthly sales are rendered as an operational table", async () => {
+  const page = await read("app/sales-engine/profile/page.tsx");
+  const table = await read("app/sales-engine/profile/vendor-own-sales-table.tsx").catch(() => "");
+  assert.match(page, /VendorOwnSalesTable/);
+  assert.match(page, /dashboard\.ownSalesThisMonth/);
+  for (const heading of ["Fecha", "Pedido", "Cliente", "Total"]) {
+    assert.match(table, new RegExp(heading));
+  }
+  assert.match(table, /`\/orders\/\$\{row\.saleId\}\/edit`/);
+  assert.match(table, /Todavía no hay ventas propias entregadas este mes/);
 });
 
 test("commission detail has filters and operational links", async () => {

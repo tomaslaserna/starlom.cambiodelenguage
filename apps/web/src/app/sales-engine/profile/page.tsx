@@ -3,7 +3,9 @@ import { ButtonLink, Card, CardContent, PageHeader, Select, StatCard } from "@/c
 import { requireStaffSession } from "@/lib/auth";
 import { formatCurrency } from "@/lib/format";
 import { getVendorProfileDashboard, listCommissionSellers } from "@/lib/vendor-profile";
+import Link from "next/link";
 import { VendorCommissionTable } from "./vendor-commission-table";
+import { VendorOwnSalesTable } from "./vendor-own-sales-table";
 import { VendorScoreCard } from "./vendor-score-card";
 
 type PageProps = { searchParams: Promise<{ seller?: string }> };
@@ -45,15 +47,17 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
         <VendorScoreCard score={dashboard.score} scoreHistory={dashboard.scoreHistory} scoreDrivers={dashboard.scoreDrivers} />
 
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard label="Clientes cerrados" value={kpis.closedClientsThisMonth} detail="Altas y recuperados del mes" tone="success" />
-          <StatCard label="Ventas del mes" value={formatCurrency(kpis.monthSales)} detail={`${kpis.monthSalesCount} operaciones entregadas`} tone="accent" />
-          <StatCard label="Clientes propios" value={kpis.ownClients} detail="Originados por el vendedor" />
-          <StatCard label="Clientes asignados" value={kpis.assignedClients} detail="Cartera actualmente a cargo" />
-          <StatCard label="Clientes a recomprar" value={kpis.customersToRepurchase} detail="En ventana de contacto o riesgo" tone={kpis.customersToRepurchase ? "warning" : "success"} />
-          <StatCard label="Clientes a cerrar" value={kpis.assignedCustomersToClose} detail="Con oportunidad vigente asignada" tone="accent" />
-          <StatCard label="Presupuestos vigentes" value={kpis.activeQuotes} detail="Todavía tienen oportunidad de cierre" />
-          <StatCard label="Ventas sin identificar" value={dashboard.unresolvedSales} detail="Pendientes de asignar vendedor" tone={dashboard.unresolvedSales ? "danger" : "success"} />
+          <Link aria-label="Ver clientes cerrados" className="rounded-[var(--radius-xl)] transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" href="/customers"><StatCard label="Clientes cerrados" value={kpis.closedClientsThisMonth} detail="Altas y recuperados del mes" tone="success" /></Link>
+          <Link aria-label="Ver ventas propias del mes" className="rounded-[var(--radius-xl)] transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" href="/sales"><StatCard label="Ventas del mes" value={formatCurrency(kpis.monthSales)} detail={`${kpis.monthSalesCount} operaciones entregadas`} tone="accent" /></Link>
+          <Link aria-label="Ver clientes propios" className="rounded-[var(--radius-xl)] transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" href="/customers"><StatCard label="Clientes propios" value={kpis.ownClients} detail="Originados por el vendedor" /></Link>
+          <Link aria-label="Ver clientes asignados" className="rounded-[var(--radius-xl)] transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" href="/customers"><StatCard label="Clientes asignados" value={kpis.assignedClients} detail="Cartera actualmente a cargo" /></Link>
+          <Link aria-label="Ver misiones de recompra" className="rounded-[var(--radius-xl)] transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" href="/sales-engine?tab=recompra"><StatCard label="Clientes a recomprar" value={kpis.customersToRepurchase} detail="Misiones de recompra visibles hoy" tone={kpis.customersToRepurchase ? "warning" : "success"} /></Link>
+          <Link aria-label="Ver clientes con presupuesto vigente" className="rounded-[var(--radius-xl)] transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" href="/sales-engine?tab=presupuestos"><StatCard label="Clientes con presupuesto" value={kpis.assignedCustomersToClose} detail="Clientes distintos con presupuesto vigente" tone="accent" /></Link>
+          <Link aria-label="Ver presupuestos vigentes" className="rounded-[var(--radius-xl)] transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" href="/sales-engine?tab=presupuestos"><StatCard label="Presupuestos vigentes" value={kpis.activeQuotes} detail="Documentos que todavía pueden cerrarse" /></Link>
+          <Link aria-label="Ver ventas sin identificar" className="rounded-[var(--radius-xl)] transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" href="/sales"><StatCard label="Ventas sin identificar" value={dashboard.unresolvedSales} detail="Pendientes de asignar vendedor" tone={dashboard.unresolvedSales ? "danger" : "success"} /></Link>
         </div>
+
+        <Card><CardContent className="grid gap-4 p-5"><div><h2 className="text-lg font-black text-slate-900">Ventas propias del mes</h2><p className="text-sm text-slate-500">Ventas entregadas de clientes cuyo cierre pertenece a {dashboard.seller.name}. El total incluye IVA y coincide con la Carrera de Ventas.</p></div><VendorOwnSalesTable rows={dashboard.ownSalesThisMonth} /></CardContent></Card>
 
         <Card><CardContent className="grid gap-4 p-5"><div><h2 className="text-lg font-black text-slate-900">Detalle de comisiones</h2><p className="text-sm text-slate-500">Cada fila explica qué venta generó la comisión y cuánto ya se liberó por cobros.</p></div><VendorCommissionTable rows={dashboard.commissionEntries} /></CardContent></Card>
       </div>
