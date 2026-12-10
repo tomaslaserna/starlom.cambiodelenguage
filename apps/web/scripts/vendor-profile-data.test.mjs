@@ -71,6 +71,8 @@ const profile = loadTypeScriptModule("../src/lib/vendor-profile.ts", {
   },
   "@/lib/db": { queryWithCompanyContext },
   "@/lib/order-status": loadTypeScriptModule("../src/lib/order-status.ts"),
+  "@/lib/sales-source-sql": { canonicalSalesSourceSql: () => "CANONICAL_SALE" },
+  "@/lib/sales-vat": { adjustedSalesAmountSql: () => "ADJUSTED_TOTAL" },
   "@/lib/route-auth": {
     COMMISSIONS_ALL_READ_PERMISSION: {},
     COMMISSIONS_OWN_READ_PERMISSION: {},
@@ -86,6 +88,13 @@ const profile = loadTypeScriptModule("../src/lib/vendor-profile.ts", {
   "@/lib/timezone": { localDateIso: () => "2026-12-10" },
   "@/lib/vendor-commissions": { ensureVendorCommissionBackfill: async () => undefined },
   "@/lib/vendor-score": { ensureVendorScoreSnapshot: async () => undefined },
+  "@/lib/crm": {
+    getVendorClients: async () => ({
+      groups: { al_dia: [], contactar: [], riesgo: [], perdido: [], sin_historial: [] },
+      counts: { al_dia: 0, contactar: 0, riesgo: 0, perdido: 0, sin_historial: 0 },
+      zonas: [],
+    }),
+  },
 });
 
 test("el perfil usa las ventas entregadas del vendedor propio aunque no tenga comisiones", async () => {
@@ -114,4 +123,11 @@ test("el perfil cuenta solamente las recompras que siguen visibles en Misiones",
   });
 
   assert.equal(dashboard.kpis.customersToRepurchase, 0);
+});
+
+test("la consulta de ventas propias comparte fuente canonica y total ajustado con la carrera", async () => {
+  const source = readFileSync(new URL("../src/lib/vendor-profile.ts", import.meta.url), "utf8");
+  assert.match(source, /canonicalSalesSourceSql\("s"\)/);
+  assert.match(source, /adjustedSalesAmountSql\("s\.total_amount", "s"\)/);
+  assert.match(source, /getVendorClients\(targetSellerSession\)/);
 });

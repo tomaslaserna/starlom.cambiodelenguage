@@ -44,6 +44,8 @@ type QuotesPageProps = {
     updated?: string;
     deleted?: string;
     created?: string;
+    seller?: string;
+    active?: string;
   }>;
 };
 
@@ -115,7 +117,12 @@ export default async function QuotesPage({ searchParams }: QuotesPageProps) {
     listQuotes(session.companyId, status === "all" ? "" : status),
   ]);
   const accessIds = await customerAccessIds(session);
-  const quotes = rawQuotes.filter((item) => quoteIsAccessible(item, accessIds, session.userId) && matchesQuery(item, query));
+  const quotes = rawQuotes.filter((item) =>
+    quoteIsAccessible(item, accessIds, session.userId)
+    && matchesQuery(item, query)
+    && (!params.seller || item.sellerId === params.seller)
+    && (params.active !== "1" || item.valid),
+  );
   const opportunityMetrics = quoteOpportunityMetrics(quotes);
 
   return (
@@ -159,6 +166,8 @@ export default async function QuotesPage({ searchParams }: QuotesPageProps) {
             action="/quotes"
             className="grid w-full gap-3 lg:grid-cols-[minmax(240px,1fr)_220px_auto] lg:items-end"
           >
+            {params.seller ? <input name="seller" type="hidden" value={params.seller} /> : null}
+            {params.active ? <input name="active" type="hidden" value={params.active} /> : null}
             <Field htmlFor="quotes-query" label="Buscar">
               <Input
                 defaultValue={params.q ?? ""}

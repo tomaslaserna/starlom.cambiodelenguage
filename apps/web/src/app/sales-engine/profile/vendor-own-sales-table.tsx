@@ -30,9 +30,9 @@ export function VendorOwnSalesTable({ rows }: { rows: VendorOwnSaleRow[] }) {
           <DataTableRow key={row.saleId}>
             <DataTableCell>{formatDeliveredOn(row.deliveredOn)}</DataTableCell>
             <DataTableCell><strong>{row.saleNumber || "Venta"}</strong></DataTableCell>
-            <DataTableCell><Link className="font-semibold text-blue-700 hover:underline" href={`/customers/${row.clientId}`}>{row.clientName}</Link></DataTableCell>
+            <DataTableCell><span className="font-semibold text-slate-800">{row.clientName}</span></DataTableCell>
             <DataTableCell align="right"><strong>{formatCurrency(row.grossTotal)}</strong></DataTableCell>
-            <DataTableCell align="right"><Link className="text-sm font-bold text-blue-700 hover:underline" href={`/orders/${row.saleId}/edit`}>Ver pedido</Link></DataTableCell>
+            <DataTableCell align="right"><Link className="text-sm font-bold text-blue-700 hover:underline" href={`/api/pdfs/orders/${row.saleId}/remito`} target="_blank">Ver remito</Link></DataTableCell>
           </DataTableRow>
         ))}
       </DataTableBody>

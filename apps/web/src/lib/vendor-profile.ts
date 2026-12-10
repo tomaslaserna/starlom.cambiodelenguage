@@ -1,7 +1,6 @@
 import { ApiError } from "@/lib/api-response";
 import type { AuthSession } from "@/lib/auth";
 import { buildCrmMissions } from "@/lib/crm-missions";
-import { getCustomerFollowUp } from "@/lib/customer-follow-up";
 import { queryWithCompanyContext } from "@/lib/db";
 import { normalizedOrderStatusSql } from "@/lib/order-status";
 import {
@@ -12,6 +11,8 @@ import {
 import { ensureVendorCommissionBackfill } from "@/lib/vendor-commissions";
 import { ensureVendorScoreSnapshot } from "@/lib/vendor-score";
 import { getSalesMissionStates } from "@/lib/sales-missions";
+import { canonicalSalesSourceSql } from "@/lib/sales-source-sql";
+import { adjustedSalesAmountSql } from "@/lib/sales-vat";
 import { localDateIso } from "@/lib/timezone";
 
 export type CommissionSellerOption = { id: string; name: string };
@@ -110,10 +111,11 @@ export async function getVendorProfileDashboard(
 
   await ensureVendorCommissionBackfill(session.companyId);
 
-  const sellerResult = await queryWithCompanyContext<{ id: string; name: string }>(
+  const sellerResult = await queryWithCompanyContext<{ id: string; name: string; username: string; email: string; role: string }>(
     session.companyId,
     `SELECT p.id::text AS id,
-            COALESCE(NULLIF(BTRIM(p.full_name), ''), NULLIF(BTRIM(p.username), ''), 'Vendedor') AS name
+            COALESCE(NULLIF(BTRIM(p.full_name), ''), NULLIF(BTRIM(p.username), ''), 'Vendedor') AS name,
+            COALESCE(p.username, '') AS username, COALESCE(p.email, '') AS email, ue.role::text AS role
        FROM profiles p JOIN usuario_empresa ue ON ue.id_usuario = p.id
       WHERE p.id = $2::uuid AND ue.empresa_id = $1 AND ue.activo = TRUE LIMIT 1`,
     [session.companyId, sellerId],
@@ -122,16 +124,43 @@ export async function getVendorProfileDashboard(
   if (!seller) throw new ApiError(404, "Vendedor no encontrado");
   await ensureVendorScoreSnapshot(session.companyId, sellerId);
 
-  const [metricsResult, ownSalesResult, commissionResult, clientsResult, unresolvedResult, releasesResult, scoreResult, scoreHistoryResult, scoreDriversResult] = await Promise.all([
+  // Importacion diferida: crm.ts consume este dashboard para el resumen del motor.
+  // Al resolverla dentro de la funcion evitamos un ciclo de inicializacion y usamos
+  // exactamente el mismo alcance de cartera que ve el vendedor en Misiones.
+  const { getVendorClients } = await import("@/lib/crm");
+  const targetSellerSession: AuthSession = sellerId === session.userId ? session : {
+    ...session,
+    userId: seller.id,
+    username: seller.username || seller.name,
+    email: seller.email || "",
+    displayName: seller.name,
+    role: seller.role || "vendedor",
+  };
+
+  const [metricsResult, ownSalesResult, commissionResult, vendorClients, unresolvedResult, releasesResult, scoreResult, scoreHistoryResult, scoreDriversResult] = await Promise.all([
     queryWithCompanyContext<{
       closed_clients: string;
       own_clients: string; assigned_clients: string; active_quotes: string; assigned_to_close: string;
     }>(session.companyId, `
       SELECT
-        (SELECT COUNT(DISTINCT vce.client_id) FROM vendor_commission_entries vce
-          WHERE vce.empresa_id = $1 AND vce.seller_id = $2::uuid
-            AND vce.cycle_type IN ('nuevo','recuperado') AND vce.cycle_purchase_number = 1
-            AND vce.delivered_at >= date_trunc('month', CURRENT_DATE))::text AS closed_clients,
+        (SELECT COUNT(DISTINCT closed.client_id) FROM (
+          SELECT s.client_id
+            FROM sales s JOIN clients c ON c.id = s.client_id AND c.empresa_id = s.empresa_id
+           WHERE s.empresa_id = $1 AND c.origin_seller_id = $2::uuid
+             AND ${canonicalSalesSourceSql("s")} AND ${normalizedOrderStatusSql("s")} = 'entregado'
+             AND COALESCE(s.sale_date, s.created_at::date) >= date_trunc('month', CURRENT_DATE)::date
+             AND NOT EXISTS (
+               SELECT 1 FROM sales prior
+                WHERE prior.empresa_id = s.empresa_id AND prior.client_id = s.client_id
+                  AND ${canonicalSalesSourceSql("prior")} AND ${normalizedOrderStatusSql("prior")} = 'entregado'
+                  AND COALESCE(prior.sale_date, prior.created_at::date) < date_trunc('month', CURRENT_DATE)::date
+             )
+          UNION ALL
+          SELECT event.client_id FROM vendor_portfolio_events event
+           WHERE event.empresa_id = $1 AND event.seller_id = $2::uuid
+             AND event.event_type IN ('acquisition','reactivation_score','reactivation_commission')
+             AND event.occurred_at >= date_trunc('month', CURRENT_DATE)
+        ) closed)::text AS closed_clients,
         (SELECT COUNT(DISTINCT c.id) FROM clients c
           WHERE c.empresa_id = $1 AND c.origin_seller_id = $2::uuid)::text AS own_clients,
         (SELECT COUNT(DISTINCT c.id) FROM clients c
@@ -150,11 +179,11 @@ export async function getVendorProfileDashboard(
       SELECT s.id::text AS sale_id, COALESCE(s.sale_number, '') AS sale_number,
              c.id::text AS client_id, COALESCE(c.display_name, c.legal_name, s.client_name, '') AS client_name,
              COALESCE(s.sale_date, s.created_at::date)::text AS delivered_on,
-             COALESCE(s.total_amount, 0)::text AS gross_total
+             ${adjustedSalesAmountSql("s.total_amount", "s")}::text AS gross_total
         FROM sales s
         JOIN clients c ON c.id = s.client_id AND c.empresa_id = s.empresa_id
        WHERE s.empresa_id = $1 AND c.origin_seller_id = $2::uuid
-         AND ${normalizedOrderStatusSql("s")} = 'entregado'
+         AND ${canonicalSalesSourceSql("s")} AND ${normalizedOrderStatusSql("s")} = 'entregado'
          AND COALESCE(s.sale_date, s.created_at::date) >= date_trunc('month', CURRENT_DATE)::date
          AND COALESCE(s.sale_date, s.created_at::date) < (date_trunc('month', CURRENT_DATE) + INTERVAL '1 month')::date
        ORDER BY COALESCE(s.sale_date, s.created_at::date) DESC, s.id DESC
@@ -177,17 +206,13 @@ export async function getVendorProfileDashboard(
        WHERE vce.empresa_id = $1 AND vce.seller_id = $2::uuid
        ORDER BY vce.delivered_at DESC, vce.sale_id DESC
     `, [session.companyId, sellerId]),
-    queryWithCompanyContext<{ id: string }>(session.companyId, `
-      SELECT c.id::text FROM clients c
-       WHERE c.empresa_id = $1
-         AND (c.origin_seller_id = $2::uuid OR c.assigned_seller_id = $2::uuid)
-    `, [session.companyId, sellerId]),
-    queryWithCompanyContext<{ count: string }>(session.companyId, `
+    getVendorClients(targetSellerSession),
+    all ? queryWithCompanyContext<{ count: string }>(session.companyId, `
       SELECT COUNT(*)::text AS count FROM sales s
        WHERE s.empresa_id = $1 AND s.seller_id IS NULL
          AND COALESCE(s.order_status::text, s.status::text, '') = 'entregado'
          AND COALESCE(s.sale_date, s.created_at::date) >= DATE '2026-12-01'
-    `, [session.companyId]),
+    `, [session.companyId]) : Promise.resolve({ rows: [{ count: "0" }] }),
     queryWithCompanyContext<{ released: string }>(session.companyId, `
       SELECT COALESCE(SUM(GREATEST(event.available_delta, 0)), 0)::text AS released
         FROM vendor_commission_events event
@@ -223,41 +248,9 @@ export async function getVendorProfileDashboard(
     return delivered.getFullYear() === now.getFullYear() && delivered.getMonth() === now.getMonth();
   });
 
-  const customerIds = new Set(clientsResult.rows.map((row) => row.id));
-  const [followUp, missionStates] = await Promise.all([
-    getCustomerFollowUp(session.companyId),
-    getSalesMissionStates(session),
-  ]);
-  const missionGroups = Object.fromEntries(
-    ["al_dia", "contactar", "riesgo", "perdido", "sin_historial"].map((key) => [key, []]),
-  ) as Record<string, Array<{
-    customerId: string; customerName: string; phone: string; zona: string; relation: "propio";
-    daysSinceLastPurchase: number | null; averageDays: number | null;
-    expectedNextPurchase: string | null; lastPurchase: string | null;
-  }>>;
-  for (const key of ["contactar", "riesgo", "perdido"] as const) {
-    for (const raw of (followUp.groups[key] ?? []) as Array<Record<string, unknown>>) {
-      const customerId = String(raw.customerId ?? "");
-      if (!customerIds.has(customerId)) continue;
-      missionGroups[key]!.push({
-        customerId,
-        customerName: String(raw.customerName ?? ""),
-        phone: String(raw.phone ?? ""),
-        zona: "",
-        relation: "propio",
-        daysSinceLastPurchase: raw.daysSinceLastPurchase == null ? null : Number(raw.daysSinceLastPurchase),
-        averageDays: raw.averageDays == null ? null : Number(raw.averageDays),
-        expectedNextPurchase: raw.expectedNextPurchase == null ? null : String(raw.expectedNextPurchase),
-        lastPurchase: raw.lastPurchase == null ? null : String(raw.lastPurchase),
-      });
-    }
-  }
+  const missionStates = await getSalesMissionStates(targetSellerSession);
   const visibleRepurchases = buildCrmMissions({
-    clients: {
-      groups: missionGroups,
-      counts: Object.fromEntries(Object.entries(missionGroups).map(([key, rows]) => [key, rows.length])),
-      zonas: [],
-    },
+    clients: vendorClients,
     leads: [],
     quotes: { vigentes: [], por_vencer: [], vencidos: [], aceptados: [] },
     missionStates,
