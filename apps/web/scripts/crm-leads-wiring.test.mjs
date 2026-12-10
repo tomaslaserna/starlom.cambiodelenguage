@@ -30,6 +30,11 @@ const navSource = readFileSync(new URL("../src/lib/navigation.ts", import.meta.u
 test("navigation evita un segundo mundo CRM y expone Motor de ventas", () => {
   assert.match(navSource, /label: "Motor de ventas"/);
   assert.match(navSource, /href: "\/sales-engine", label: "Misiones"/);
+  assert.doesNotMatch(
+    navSource,
+    /label: "Motor de ventas",\s+href: "\/sales-engine",\s+icon: "trend"/,
+    "Motor de ventas debe abrirse como sección para mostrar Vendedores y Perfil de vendedor",
+  );
   assert.doesNotMatch(navSource, /href: "\/crm\/leads", label: "Leads"/);
 });
 

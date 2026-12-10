@@ -255,7 +255,6 @@ export const navigationSections: NavigationSection[] = [
   },
   {
     label: "Motor de ventas",
-    href: "/sales-engine",
     icon: "trend",
     groups: [groupByLabel("Motor de ventas")],
   },
