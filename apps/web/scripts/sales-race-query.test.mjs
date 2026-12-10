@@ -12,6 +12,8 @@ test("race query counts canonical delivered VAT-inclusive adjusted sales", async
   assert.doesNotMatch(code, /netSalesAmountSql/);
   assert.match(code, /'entregado'/);
   assert.match(code, /sales_race_participants/);
+  assert.match(code, /JOIN usuario_empresa ue ON ue\.id_usuario = p\.id/);
+  assert.doesNotMatch(code, /\bp\.empresa_id/);
   assert.match(code, /seller_id/);
 });
 

@@ -78,8 +78,9 @@ WITH desired(name, display_order, color) AS (
     ('Matias Ferrer', 3, '#10B981'),
     ('Francisco Valdes', 4, '#8B5CF6')
 ), matched AS (
-  SELECT p.empresa_id, p.id AS profile_id, d.display_order, d.color
+  SELECT ue.empresa_id, p.id AS profile_id, d.display_order, d.color
   FROM public.profiles p
+  JOIN public.usuario_empresa ue ON ue.id_usuario = p.id AND ue.activo = true
   JOIN desired d ON regexp_replace(translate(lower(coalesce(p.full_name, p.username, '')), 'áéíóúüñ', 'aeiouun'), '[^a-z0-9]', '', 'g')
     = regexp_replace(translate(lower(d.name), 'áéíóúüñ', 'aeiouun'), '[^a-z0-9]', '', 'g')
 )

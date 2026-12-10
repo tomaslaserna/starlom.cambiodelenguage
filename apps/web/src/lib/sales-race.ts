@@ -53,7 +53,8 @@ export async function getSalesRaceSnapshot(companyId: number, requestedPeriod?: 
         `SELECT p.id::text, COALESCE(NULLIF(p.full_name, ''), p.username, p.email, 'Vendedor') AS name,
                 rp.color, rp.display_order
            FROM sales_race_participants rp
-           JOIN profiles p ON p.id = rp.profile_id AND p.empresa_id = rp.empresa_id
+           JOIN profiles p ON p.id = rp.profile_id
+           JOIN usuario_empresa ue ON ue.id_usuario = p.id AND ue.empresa_id = rp.empresa_id AND ue.activo = true
           WHERE rp.empresa_id = $1 AND rp.enabled = true
           ORDER BY rp.display_order, p.full_name, p.id`,
         [companyId],

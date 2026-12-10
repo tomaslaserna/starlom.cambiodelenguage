@@ -18,4 +18,6 @@ test("sales race migration creates tenant-safe goals, audit and participants", (
   for (const name of ["Augusto Finocchietti", "Lucas La Serna", "Matias Ferrer", "Francisco Valdes"]) {
     assert.match(sql, new RegExp(name, "i"));
   }
+  assert.match(sql, /JOIN public\.usuario_empresa ue ON ue\.id_usuario = p\.id/i);
+  assert.doesNotMatch(sql, /\bp\.empresa_id/);
 });
