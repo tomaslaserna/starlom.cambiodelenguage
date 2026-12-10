@@ -586,7 +586,7 @@ export async function updateCalendarActivity(
       );
       if (!assignee.rows[0]) throw new ApiError(404, "El responsable seleccionado ya no esta activo en esta empresa");
       result = await client.query<CalendarActivityRow>(
-        `UPDATE calendar_activities SET assignee_profile_id = $1::uuid, kind = 'delegated',
+        `UPDATE calendar_activities SET assignee_profile_id = $1::uuid, owner_profile_id = NULL, kind = 'delegated',
            version = version + 1, updated_at = now()
          WHERE id = $2::uuid AND empresa_id = $3 AND version = $4 RETURNING *`,
         [command.assigneeProfileId, id, session.companyId, expectedVersion],

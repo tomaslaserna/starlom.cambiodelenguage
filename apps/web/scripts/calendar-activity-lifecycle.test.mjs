@@ -138,6 +138,37 @@ test("waiting and snooze require a future follow-up, and reassignment validates 
   assert.ok(statements.some((sql) => /ue\.empresa_id = \$2/.test(sql)));
 });
 
+test("reassigning a personal reminder transfers responsibility instead of keeping the old owner", async () => {
+  const statements = [];
+  const assigneeProfileId = "00000000-0000-4000-8000-000000000002";
+  const reassigned = row({
+    owner_profile_id: null,
+    assignee_profile_id: assigneeProfileId,
+    kind: "delegated",
+    version: 4,
+  });
+  const client = {
+    async query(sql) {
+      statements.push(sql);
+      if (/SELECT \*/.test(sql)) return { rows: [row()] };
+      if (/FROM profiles p/.test(sql)) return { rows: [{ id: assigneeProfileId }] };
+      if (/UPDATE calendar_activities SET assignee_profile_id/.test(sql)) return { rows: [reassigned] };
+      if (/INSERT INTO calendar_activity_events/.test(sql)) return { rows: [] };
+      throw new Error(`Unexpected query: ${sql}`);
+    },
+  };
+  const domain = loadDomain(client);
+  const result = await domain.updateCalendarActivity(session, activityId, 3, {
+    type: "reassign",
+    assigneeProfileId,
+  });
+  const update = statements.find((sql) => /UPDATE calendar_activities SET assignee_profile_id/.test(sql));
+  assert.match(update, /owner_profile_id = NULL/);
+  assert.equal(result.ownerProfileId, null);
+  assert.equal(result.assigneeProfileId, assigneeProfileId);
+  assert.equal(result.kind, "delegated");
+});
+
 test("completing recurrence preserves the finished row and creates the next occurrence idempotently", async () => {
   const statements = [];
   const current = row({ recurrence: { type: "daily", interval: 1 }, requires_completion_note: false });
