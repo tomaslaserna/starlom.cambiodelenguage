@@ -417,12 +417,16 @@ export function customerInputFromBody(
 
 export function validateNewCustomerInput(input: CustomerInput) {
   const requiredOperationalFields: Array<[keyof CustomerInput, string]> = [
+    ["businessName", "razón social"],
+    ["taxId", "CUIT/DNI"],
+    ["vatCondition", "condición de IVA"],
     ["phone", "teléfono"],
     ["address", "dirección"],
     ["city", "ciudad"],
     ["province", "provincia"],
     ["priceList", "lista de precios"],
     ["seller", "vendedor"],
+    ["assignedSeller", "vendedor a cargo"],
     ["businessSegment", "rubro comercial"],
   ];
 
@@ -432,11 +436,35 @@ export function validateNewCustomerInput(input: CustomerInput) {
     }
   }
 
-  if (input.receiptType === "Factura A" || input.receiptType === "Factura B") {
-    if (!input.businessName.trim()) throw new ApiError(400, "La razón social es obligatoria para facturar");
-    if (!input.taxId.trim()) throw new ApiError(400, "El CUIT/DNI es obligatorio para facturar");
-    if (!input.vatCondition.trim()) throw new ApiError(400, "La condición de IVA es obligatoria para facturar");
-  }
+}
+
+export async function resolveActiveCustomerOwners(
+  client: PoolClient,
+  companyId: number,
+  originSellerName: string,
+  assignedSellerName: string,
+) {
+  const requestedNames = [...new Set([originSellerName.trim(), assignedSellerName.trim()])];
+  const result = await client.query<{ id: string; requested_name: string }>(
+    `SELECT requested.name AS requested_name, matched.id::text
+       FROM unnest($2::text[]) AS requested(name)
+       LEFT JOIN LATERAL (
+         SELECT p.id
+           FROM usuario_empresa ue
+           JOIN profiles p ON p.id = ue.id_usuario
+          WHERE ue.empresa_id = $1 AND ue.activo = true
+            AND UPPER(BTRIM(COALESCE(NULLIF(p.full_name, ''), p.username, ''))) = UPPER(BTRIM(requested.name))
+          ORDER BY p.id
+          LIMIT 1
+       ) matched ON true`,
+    [companyId, requestedNames],
+  );
+  const byName = new Map(result.rows.filter((row) => row.id).map((row) => [row.requested_name.trim().toUpperCase(), row.id]));
+  const originSellerId = byName.get(originSellerName.trim().toUpperCase());
+  const assignedSellerId = byName.get(assignedSellerName.trim().toUpperCase());
+  if (!originSellerId) throw new ApiError(400, "Seleccioná un vendedor propio activo de la empresa");
+  if (!assignedSellerId) throw new ApiError(400, "Seleccioná un vendedor a cargo activo de la empresa");
+  return { originSellerId, assignedSellerId };
 }
 
 export function supplierInputFromBody(
@@ -554,21 +582,21 @@ export async function getCustomer(companyId: number, id: string) {
 export async function createCustomer(companyId: number, input: CustomerInput) {
   validateNewCustomerInput(input);
   const priceList = await resolveCustomerPriceList(companyId, input.priceList);
-
-  const result = await queryWithCompanyContext<{ id: string }>(
-    companyId,
-    `
+  const createdId = await withCompanyContext(companyId, async (client) => {
+    const owners = await resolveActiveCustomerOwners(client, companyId, input.seller, input.assignedSeller);
+    const result = await client.query<{ id: string }>(`
       INSERT INTO clients (
         display_name, legal_name, tax_id, fiscal_condition, phone,
         address, locality, province, price_list_name, active, seller_name,
         receipt_type, notes, empresa_id, assigned_seller, business_segment,
-        business_segment_reviewed_at
+        business_segment_reviewed_at, origin_seller_id, assigned_seller_id,
+        origin_seller_assigned_at
       )
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10 <> 'inactivo', $11, $12, $13, $14, $15,
-              NULLIF($16, ''), CASE WHEN NULLIF($16, '') IS NULL THEN NULL ELSE now() END)
+              NULLIF($16, ''), CASE WHEN NULLIF($16, '') IS NULL THEN NULL ELSE now() END,
+              $17::uuid, $18::uuid, now())
       RETURNING id::text AS id
-    `,
-    [
+    `, [
       input.name,
       input.businessName,
       input.taxId,
@@ -585,11 +613,14 @@ export async function createCustomer(companyId: number, input: CustomerInput) {
       companyId,
       input.assignedSeller,
       input.businessSegment,
-    ],
-  );
+      owners.originSellerId,
+      owners.assignedSellerId,
+    ]);
+    return result.rows[0].id;
+  });
 
   clearReadQueryCache();
-  return getCustomer(companyId, result.rows[0].id);
+  return getCustomer(companyId, createdId);
 }
 
 export async function updateCustomer(companyId: number, id: string, input: CustomerInput) {

@@ -107,8 +107,28 @@ test("una correccion manual solo acepta un integrante activo de la empresa", asy
       { assigned_seller_id: franciscoId, origin_seller_id: null },
       { id: operatorId, name: "Operador" },
     ),
-    (error) => error instanceof ApiError && error.status === 400 && /vendedor/i.test(error.message),
+    (error) => error instanceof ApiError && error.status === 409 && /vendedor propio/i.test(error.message),
   );
+});
+
+test("una venta no puede suplir con seleccion manual una ficha sin vendedor propio", async () => {
+  let queried = false;
+  const client = { query: async () => {
+    queried = true;
+    return { rows: [{ id: franciscoId, name: "Francisco Valdes" }], rowCount: 1 };
+  } };
+
+  await assert.rejects(
+    orders.resolveOrderCommercialSeller(
+      client,
+      1,
+      franciscoId,
+      { assigned_seller_id: franciscoId, origin_seller_id: null },
+      { id: operatorId, name: "Operador" },
+    ),
+    (error) => error instanceof ApiError && error.status === 409 && /ficha del cliente/i.test(error.message),
+  );
+  assert.equal(queried, false);
 });
 
 test("la carga propone al vendedor propio y nunca al vendedor a cargo", () => {

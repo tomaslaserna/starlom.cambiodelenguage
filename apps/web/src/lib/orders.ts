@@ -683,6 +683,12 @@ export async function resolveOrderCommercialSeller(
   customer: Pick<OrderCustomerRow, "assigned_seller_id" | "origin_seller_id">,
   fallback: { id: string; name: string },
 ) {
+  if (!customer.origin_seller_id) {
+    throw new ApiError(
+      409,
+      "Completá la ficha del cliente y asigná un vendedor propio antes de registrar la venta.",
+    );
+  }
   const candidates = requestedSellerId
     ? [requestedSellerId]
     : [customer.origin_seller_id].filter((value): value is string => Boolean(value));

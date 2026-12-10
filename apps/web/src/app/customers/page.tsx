@@ -123,14 +123,14 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
                 <Field htmlFor="customer-name" label="Cliente" required>
                   <Input id="customer-name" name="name" required />
                 </Field>
-                <Field htmlFor="customer-business" label="Razon social">
-                  <Input id="customer-business" name="businessName" />
+                <Field htmlFor="customer-business" label="Razon social" required>
+                  <Input id="customer-business" name="businessName" required />
                 </Field>
-                <Field htmlFor="customer-tax-id" label="CUIT/DNI">
-                  <Input id="customer-tax-id" name="taxId" />
+                <Field htmlFor="customer-tax-id" label="CUIT/DNI" required>
+                  <Input id="customer-tax-id" name="taxId" required />
                 </Field>
-                <Field htmlFor="customer-vat" label="Condicion IVA">
-                  <Select id="customer-vat" name="vatCondition" defaultValue="Consumidor Final">
+                <Field htmlFor="customer-vat" label="Condicion IVA" required>
+                  <Select id="customer-vat" name="vatCondition" defaultValue="Consumidor Final" required>
                     {FISCAL_CONDITION_OPTIONS.map((condition) => (
                       <option key={condition} value={condition}>{condition}</option>
                     ))}
@@ -166,8 +166,8 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
                 <Field htmlFor="customer-seller" label="Vendedor" required>
                   <Input id="customer-seller" name="seller" required />
                 </Field>
-                <Field htmlFor="customer-assigned-seller" label="Vendedor asignado (a cargo)">
-                  <Input id="customer-assigned-seller" name="assignedSeller" />
+                <Field htmlFor="customer-assigned-seller" label="Vendedor asignado (a cargo)" required>
+                  <Input id="customer-assigned-seller" name="assignedSeller" required />
                 </Field>
                 <Field htmlFor="customer-city" label="Ciudad" required>
                   <Input id="customer-city" name="city" required />

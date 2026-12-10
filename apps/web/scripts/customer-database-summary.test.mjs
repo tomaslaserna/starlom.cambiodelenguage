@@ -33,6 +33,7 @@ const requestBody = loadTypeScriptModule("../src/lib/request-body.ts", {
 });
 
 const customers = loadTypeScriptModule("../src/lib/catalog-management.ts", {
+  "@/lib/stock-balance-sql": { stockMovementDeltaSql: () => "0" },
   "@/lib/customer-segments": loadTypeScriptModule("../src/lib/customer-segments.ts"),
   "@/lib/customer-receipt-types": loadTypeScriptModule("../src/lib/customer-receipt-types.ts"),
   "@/lib/api-response": { ApiError },
@@ -49,6 +50,9 @@ const customers = loadTypeScriptModule("../src/lib/catalog-management.ts", {
 
 const completeRemito = {
   name: "Cliente completo",
+  businessName: "Cliente Completo SAS",
+  taxId: "30718888009",
+  vatCondition: "Responsable Inscripto",
   phone: "3515555555",
   address: "Av. Siempre Viva 123",
   city: "Cordoba",
@@ -56,11 +60,12 @@ const completeRemito = {
   priceList: "LISTA 1",
   receiptType: "Remito",
   seller: "Matias",
+  assignedSeller: "Lucas",
   businessSegment: "Restaurante",
 };
 
-test("el alta rechaza fichas sin los datos operativos obligatorios", () => {
-  for (const field of ["phone", "address", "city", "province", "priceList", "seller", "businessSegment"]) {
+test("el alta rechaza fichas sin todos los datos maestros obligatorios", () => {
+  for (const field of ["businessName", "taxId", "vatCondition", "phone", "address", "city", "province", "priceList", "seller", "assignedSeller", "businessSegment"]) {
     const input = customers.customerInputFromBody({ ...completeRemito, [field]: "" });
     assert.throws(
       () => customers.validateNewCustomerInput(input),
@@ -71,8 +76,26 @@ test("el alta rechaza fichas sin los datos operativos obligatorios", () => {
   assert.doesNotThrow(() => customers.validateNewCustomerInput(customers.customerInputFromBody(completeRemito)));
 });
 
+test("el alta resuelve vendedor propio y vendedor a cargo entre miembros activos", async () => {
+  const calls = [];
+  const client = {
+    query: async (sql, params) => {
+      calls.push({ sql, params });
+      return { rows: [
+        { id: "11111111-1111-4111-8111-111111111111", requested_name: "Matias" },
+        { id: "22222222-2222-4222-8222-222222222222", requested_name: "Lucas" },
+      ] };
+    },
+  };
+  assert.deepEqual(await customers.resolveActiveCustomerOwners(client, 7, "Matias", "Lucas"), {
+    originSellerId: "11111111-1111-4111-8111-111111111111",
+    assignedSellerId: "22222222-2222-4222-8222-222222222222",
+  });
+  assert.deepEqual(calls[0].params, [7, ["Matias", "Lucas"]]);
+});
+
 test("una ficha con factura exige razón social, identificación fiscal y condición de IVA", () => {
-  const invoice = { ...completeRemito, receiptType: "Factura A" };
+  const invoice = { ...completeRemito, receiptType: "Factura A", businessName: "", taxId: "", vatCondition: "" };
   assert.throws(
     () => customers.validateNewCustomerInput(customers.customerInputFromBody(invoice)),
     /razón social/i,
