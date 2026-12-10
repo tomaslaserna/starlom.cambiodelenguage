@@ -38,6 +38,11 @@ const matias = { user_id: "00000000-0000-4000-8000-000000000002", username: "mat
 const francisco = { user_id: "00000000-0000-4000-8000-000000000003", username: "fran", email: "f@example.com", display_name: "Francisco Valdes", role: "operador", can_read_collections: true, collections_enabled: true, sales_enabled: true, calendar_enabled: true };
 const recipients = [augusto, matias, francisco];
 
+test("recipient authorization query groups every correlated tenant key", () => {
+  const source = readFileSync(new URL("../src/lib/push-notification-events.ts", import.meta.url), "utf8");
+  assert.match(source, /GROUP BY p\.id, p\.username, p\.email, p\.full_name, ue\.empresa_id, ue\.role, p\.role/);
+});
+
 test("collection push is sent only on the due date and only to the commercial seller", async () => {
   const events = loadEvents({ recipients, sales: [
     { id: "sale-today", dueDate: "2026-12-09", overdue: false, overdueDays: 0, customerName: "La Cascada", receiptNumber: 267, sellerName: "FRAN", assignedSellerId: matias.user_id },

@@ -141,7 +141,7 @@ async function listRecipients(companyId: number) {
     JOIN usuario_empresa ue ON ue.id_usuario = p.id AND ue.empresa_id = $1 AND ue.activo = TRUE
     LEFT JOIN push_subscriptions ps ON ps.user_id = p.id AND ps.empresa_id = ue.empresa_id
     WHERE p.active = TRUE
-    GROUP BY p.id, p.username, p.email, p.full_name, ue.role, p.role
+    GROUP BY p.id, p.username, p.email, p.full_name, ue.empresa_id, ue.role, p.role
   `, [companyId], { cache: false });
   return result.rows;
 }
