@@ -1,7 +1,9 @@
 import { ApiError } from "@/lib/api-response";
 import type { AuthSession } from "@/lib/auth";
+import { buildCrmMissions } from "@/lib/crm-missions";
 import { getCustomerFollowUp } from "@/lib/customer-follow-up";
 import { queryWithCompanyContext } from "@/lib/db";
+import { normalizedOrderStatusSql } from "@/lib/order-status";
 import {
   COMMISSIONS_ALL_READ_PERMISSION,
   COMMISSIONS_OWN_READ_PERMISSION,
@@ -9,6 +11,8 @@ import {
 } from "@/lib/route-auth";
 import { ensureVendorCommissionBackfill } from "@/lib/vendor-commissions";
 import { ensureVendorScoreSnapshot } from "@/lib/vendor-score";
+import { getSalesMissionStates } from "@/lib/sales-missions";
+import { localDateIso } from "@/lib/timezone";
 
 export type CommissionSellerOption = { id: string; name: string };
 export type VendorCommissionRow = {
@@ -28,6 +32,15 @@ export type VendorCommissionRow = {
   status: string;
 };
 
+export type VendorOwnSaleRow = {
+  saleId: string;
+  saleNumber: string;
+  clientId: string;
+  clientName: string;
+  deliveredOn: string;
+  grossTotal: number;
+};
+
 export type VendorProfileDashboard = {
   seller: CommissionSellerOption;
   canSelectSeller: boolean;
@@ -41,6 +54,7 @@ export type VendorProfileDashboard = {
     assignedCustomersToClose: number;
     activeQuotes: number;
   };
+  ownSalesThisMonth: VendorOwnSaleRow[];
   commission: {
     available: number;
     total: number;
@@ -108,9 +122,9 @@ export async function getVendorProfileDashboard(
   if (!seller) throw new ApiError(404, "Vendedor no encontrado");
   await ensureVendorScoreSnapshot(session.companyId, sellerId);
 
-  const [metricsResult, commissionResult, clientsResult, unresolvedResult, releasesResult, scoreResult, scoreHistoryResult, scoreDriversResult] = await Promise.all([
+  const [metricsResult, ownSalesResult, commissionResult, clientsResult, unresolvedResult, releasesResult, scoreResult, scoreHistoryResult, scoreDriversResult] = await Promise.all([
     queryWithCompanyContext<{
-      closed_clients: string; month_sales: string; month_sales_count: string;
+      closed_clients: string;
       own_clients: string; assigned_clients: string; active_quotes: string; assigned_to_close: string;
     }>(session.companyId, `
       SELECT
@@ -118,12 +132,6 @@ export async function getVendorProfileDashboard(
           WHERE vce.empresa_id = $1 AND vce.seller_id = $2::uuid
             AND vce.cycle_type IN ('nuevo','recuperado') AND vce.cycle_purchase_number = 1
             AND vce.delivered_at >= date_trunc('month', CURRENT_DATE))::text AS closed_clients,
-        (SELECT COALESCE(SUM(vce.current_net_base), 0) FROM vendor_commission_entries vce
-          WHERE vce.empresa_id = $1 AND vce.seller_id = $2::uuid
-            AND vce.delivered_at >= date_trunc('month', CURRENT_DATE))::text AS month_sales,
-        (SELECT COUNT(*) FROM vendor_commission_entries vce
-          WHERE vce.empresa_id = $1 AND vce.seller_id = $2::uuid
-            AND vce.delivered_at >= date_trunc('month', CURRENT_DATE))::text AS month_sales_count,
         (SELECT COUNT(DISTINCT c.id) FROM clients c
           WHERE c.empresa_id = $1 AND c.origin_seller_id = $2::uuid)::text AS own_clients,
         (SELECT COUNT(DISTINCT c.id) FROM clients c
@@ -134,6 +142,22 @@ export async function getVendorProfileDashboard(
         (SELECT COUNT(DISTINCT q.client_id) FROM quotes q
           WHERE q.empresa_id = $1 AND q.seller_id = $2::uuid AND q.client_id IS NOT NULL
             AND q.status = 'pendiente' AND q.created_at::date + q.validity_days >= CURRENT_DATE)::text AS assigned_to_close
+    `, [session.companyId, sellerId]),
+    queryWithCompanyContext<{
+      sale_id: string; sale_number: string; client_id: string; client_name: string;
+      delivered_on: string; gross_total: string;
+    }>(session.companyId, `
+      SELECT s.id::text AS sale_id, COALESCE(s.sale_number, '') AS sale_number,
+             c.id::text AS client_id, COALESCE(c.display_name, c.legal_name, s.client_name, '') AS client_name,
+             COALESCE(s.sale_date, s.created_at::date)::text AS delivered_on,
+             COALESCE(s.total_amount, 0)::text AS gross_total
+        FROM sales s
+        JOIN clients c ON c.id = s.client_id AND c.empresa_id = s.empresa_id
+       WHERE s.empresa_id = $1 AND c.origin_seller_id = $2::uuid
+         AND ${normalizedOrderStatusSql("s")} = 'entregado'
+         AND COALESCE(s.sale_date, s.created_at::date) >= date_trunc('month', CURRENT_DATE)::date
+         AND COALESCE(s.sale_date, s.created_at::date) < (date_trunc('month', CURRENT_DATE) + INTERVAL '1 month')::date
+       ORDER BY COALESCE(s.sale_date, s.created_at::date) DESC, s.id DESC
     `, [session.companyId, sellerId]),
     queryWithCompanyContext<{
       sale_id: string; sale_number: string; client_id: string; client_name: string; client_phone: string;
@@ -175,6 +199,15 @@ export async function getVendorProfileDashboard(
     queryWithCompanyContext<{ client_name: string; event_type: string; occurred_at: string; inactivity_days: string | null; score_units: string }>(session.companyId, `SELECT COALESCE(c.display_name,c.legal_name,'Cliente') AS client_name,event.event_type,event.occurred_at::text,event.inactivity_days::text,event.score_units::text FROM vendor_portfolio_events event JOIN clients c ON c.id=event.client_id AND c.empresa_id=event.empresa_id WHERE event.empresa_id=$1 AND event.seller_id=$2::uuid ORDER BY event.occurred_at DESC LIMIT 8`, [session.companyId, sellerId]),
   ]);
 
+  const ownSalesThisMonth: VendorOwnSaleRow[] = ownSalesResult.rows.map((row) => ({
+    saleId: row.sale_id,
+    saleNumber: row.sale_number,
+    clientId: row.client_id,
+    clientName: row.client_name,
+    deliveredOn: row.delivered_on,
+    grossTotal: Number(row.gross_total),
+  }));
+
   const commissionEntries: VendorCommissionRow[] = commissionResult.rows.map((row) => ({
     saleId: row.sale_id, saleNumber: row.sale_number, clientId: row.client_id,
     clientName: row.client_name, clientPhone: row.client_phone, deliveredAt: row.delivered_at,
@@ -191,14 +224,45 @@ export async function getVendorProfileDashboard(
   });
 
   const customerIds = new Set(clientsResult.rows.map((row) => row.id));
-  const followUp = await getCustomerFollowUp(session.companyId);
-  const repurchaseIds = new Set<string>();
-  for (const key of ["contactar", "riesgo"] as const) {
-    for (const item of (followUp.groups[key] ?? []) as Array<{ customerId?: unknown }>) {
-      const id = String(item.customerId ?? "");
-      if (customerIds.has(id)) repurchaseIds.add(id);
+  const [followUp, missionStates] = await Promise.all([
+    getCustomerFollowUp(session.companyId),
+    getSalesMissionStates(session),
+  ]);
+  const missionGroups = Object.fromEntries(
+    ["al_dia", "contactar", "riesgo", "perdido", "sin_historial"].map((key) => [key, []]),
+  ) as Record<string, Array<{
+    customerId: string; customerName: string; phone: string; zona: string; relation: "propio";
+    daysSinceLastPurchase: number | null; averageDays: number | null;
+    expectedNextPurchase: string | null; lastPurchase: string | null;
+  }>>;
+  for (const key of ["contactar", "riesgo", "perdido"] as const) {
+    for (const raw of (followUp.groups[key] ?? []) as Array<Record<string, unknown>>) {
+      const customerId = String(raw.customerId ?? "");
+      if (!customerIds.has(customerId)) continue;
+      missionGroups[key]!.push({
+        customerId,
+        customerName: String(raw.customerName ?? ""),
+        phone: String(raw.phone ?? ""),
+        zona: "",
+        relation: "propio",
+        daysSinceLastPurchase: raw.daysSinceLastPurchase == null ? null : Number(raw.daysSinceLastPurchase),
+        averageDays: raw.averageDays == null ? null : Number(raw.averageDays),
+        expectedNextPurchase: raw.expectedNextPurchase == null ? null : String(raw.expectedNextPurchase),
+        lastPurchase: raw.lastPurchase == null ? null : String(raw.lastPurchase),
+      });
     }
   }
+  const visibleRepurchases = buildCrmMissions({
+    clients: {
+      groups: missionGroups,
+      counts: Object.fromEntries(Object.entries(missionGroups).map(([key, rows]) => [key, rows.length])),
+      zonas: [],
+    },
+    leads: [],
+    quotes: { vigentes: [], por_vencer: [], vencidos: [], aceptados: [] },
+    missionStates,
+    today: localDateIso(),
+  }).filter((mission) => mission.lane === "recompra");
   const metric = metricsResult.rows[0];
   const scoreRow = scoreResult.rows[0];
   return {
@@ -206,14 +270,15 @@ export async function getVendorProfileDashboard(
     canSelectSeller: all,
     kpis: {
       closedClientsThisMonth: Number(metric?.closed_clients ?? 0),
-      monthSales: Number(metric?.month_sales ?? 0),
-      monthSalesCount: Number(metric?.month_sales_count ?? 0),
+      monthSales: ownSalesThisMonth.reduce((sum, row) => sum + row.grossTotal, 0),
+      monthSalesCount: ownSalesThisMonth.length,
       ownClients: Number(metric?.own_clients ?? 0),
       assignedClients: Number(metric?.assigned_clients ?? 0),
-      customersToRepurchase: repurchaseIds.size,
+      customersToRepurchase: visibleRepurchases.length,
       assignedCustomersToClose: Number(metric?.assigned_to_close ?? 0),
       activeQuotes: Number(metric?.active_quotes ?? 0),
     },
+    ownSalesThisMonth,
     commission: {
       available,
       total,
