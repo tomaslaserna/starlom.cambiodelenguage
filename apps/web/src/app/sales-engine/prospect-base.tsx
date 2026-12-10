@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { AppIcon, Button, Card, Input, Select, Textarea } from "@/components/ui";
 import { formatCurrency } from "@/lib/format";
 import type { SharedProspectBase } from "@/lib/prospect-base";
-import { excludeProspectAction, markProspectContactedAction, updateProspectNotesAction } from "./actions";
+import { excludeProspectAction, markProspectContactedAction, transferProspectAction, updateProspectNotesAction } from "./actions";
 
 const SOURCE_LABELS = {
   client: "Cliente inactivo",
@@ -19,10 +19,11 @@ function formatDate(value: string | null) {
   return new Intl.DateTimeFormat("es-AR", { dateStyle: "short", timeStyle: "short" }).format(new Date(value));
 }
 
-export function ProspectBasePanel({ data }: { data: SharedProspectBase }) {
+export function ProspectBasePanel({ data, errorMessage = "" }: { data: SharedProspectBase; errorMessage?: string }) {
   const [query, setQuery] = useState("");
   const [segment, setSegment] = useState("");
   const [contactState, setContactState] = useState("pending");
+  const [assignmentState, setAssignmentState] = useState("unassigned");
   const [limit, setLimit] = useState(60);
   const segments = useMemo(
     () => [...new Set(data.prospects.map((prospect) => prospect.businessSegment?.trim()).filter((value): value is string => Boolean(value)))].sort((a, b) => a.localeCompare(b, "es")),
@@ -34,13 +35,16 @@ export function ProspectBasePanel({ data }: { data: SharedProspectBase }) {
       if (segment && prospect.businessSegment !== segment) return false;
       if (contactState === "pending" && prospect.contacted) return false;
       if (contactState === "contacted" && !prospect.contacted) return false;
+      if (assignmentState === "mine" && prospect.assignedSellerId !== data.currentSellerId) return false;
+      if (assignmentState === "unassigned" && prospect.assignedSellerId) return false;
+      if (assignmentState.startsWith("seller:") && prospect.assignedSellerId !== assignmentState.slice(7)) return false;
       if (!needle) return true;
       return [prospect.name, prospect.phone, prospect.email, prospect.locality, prospect.address, prospect.businessSegment]
         .join(" ")
         .toLocaleLowerCase("es")
         .includes(needle);
     });
-  }, [contactState, data.prospects, query, segment]);
+  }, [assignmentState, contactState, data.currentSellerId, data.prospects, query, segment]);
   const visible = filtered.slice(0, limit);
 
   return (
@@ -57,7 +61,9 @@ export function ProspectBasePanel({ data }: { data: SharedProspectBase }) {
         </div>
       </div>
 
-      <div className="grid gap-3 border-b border-[#e4ebf4] bg-[#f8fbff] p-4 md:grid-cols-[minmax(0,1fr)_14rem_12rem]">
+      {errorMessage ? <div className="border-b border-[#f1c9c5] bg-[#fff3f2] px-4 py-3 text-sm font-bold text-[#b42318]">{errorMessage}</div> : null}
+
+      <div className="grid gap-3 border-b border-[#e4ebf4] bg-[#f8fbff] p-4 md:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_14rem_12rem_14rem]">
         <Input aria-label="Buscar prospecto" onChange={(event) => { setQuery(event.target.value); setLimit(60); }} placeholder="Buscar por nombre, teléfono, email o zona" value={query} />
         <Select aria-label="Filtrar por rubro" onChange={(event) => { setSegment(event.target.value); setLimit(60); }} value={segment}>
           <option value="">Todos los rubros</option>
@@ -67,6 +73,12 @@ export function ProspectBasePanel({ data }: { data: SharedProspectBase }) {
           <option value="pending">Pendientes</option>
           <option value="contacted">Contactados</option>
           <option value="all">Todos</option>
+        </Select>
+        <Select aria-label="Filtrar por asignación" onChange={(event) => { setAssignmentState(event.target.value); setLimit(60); }} value={assignmentState}>
+          <option value="unassigned">Sin asignar</option>
+          <option value="mine">Prospectos propios</option>
+          <option value="all">Todas las asignaciones</option>
+          {data.sellerOptions.map((seller) => <option key={seller.id} value={`seller:${seller.id}`}>{seller.name}</option>)}
         </Select>
       </div>
 
@@ -87,7 +99,8 @@ export function ProspectBasePanel({ data }: { data: SharedProspectBase }) {
                 <div className="grid gap-1 text-xs">
                   <span><b>Teléfono:</b> {prospect.phone || "Sin dato"}</span>
                   <span><b>Email:</b> {prospect.email || "Sin dato"}</span>
-                  {prospect.phone ? <a className="inline-flex items-center gap-1 font-extrabold text-[#087a55] hover:underline" href={`https://wa.me/${prospect.phone}`} rel="noreferrer" target="_blank"><AppIcon className="h-3.5 w-3.5" name="user" />WhatsApp</a> : null}
+                  {prospect.phone ? <a className="inline-flex items-center gap-1 font-extrabold text-[#087a55] hover:underline" href={`/api/prospects/claim-whatsapp?key=${encodeURIComponent(prospect.sourceKey)}`} rel="noreferrer" target="_blank"><AppIcon className="h-3.5 w-3.5" name="user" />WhatsApp</a> : null}
+                  <span className="font-bold text-[#475569]">{prospect.assignedSellerId ? `Asignado a ${prospect.assignedSellerName}` : "Sin asignar"}</span>
                 </div>
                 <div className="text-xs"><b className="xl:hidden">Rubro: </b>{prospect.businessSegment || "Sin clasificar"}</div>
                 <div className="text-xs">
@@ -105,13 +118,22 @@ export function ProspectBasePanel({ data }: { data: SharedProspectBase }) {
               </div>
               <details className="border-t border-[#edf1f6] px-4 py-2 text-xs">
                 <summary className="cursor-pointer font-extrabold text-[#075ac7]">Observaciones y acciones</summary>
-                <div className="mt-3 grid gap-4 lg:grid-cols-2">
+                <div className="mt-3 grid gap-4 lg:grid-cols-3">
                   <form action={updateProspectNotesAction} className="grid gap-2">
                     <input name="prospectKey" type="hidden" value={prospect.sourceKey} />
                     <label className="font-bold" htmlFor={`notes-${prospect.sourceKey}`}>Observaciones</label>
                     <Textarea defaultValue={prospect.sharedNotes || prospect.notes} id={`notes-${prospect.sourceKey}`} maxLength={2000} name="notes" rows={3} />
                     <Button className="justify-self-start" size="sm" type="submit">Guardar observaciones</Button>
                   </form>
+                  {prospect.canManageAssignment ? <form action={transferProspectAction} className="grid content-start gap-2 rounded-xl border border-[#cfe0f5] bg-[#f7fbff] p-3">
+                    <input name="prospectKey" type="hidden" value={prospect.sourceKey} />
+                    <strong className="text-[#075ac7]">Asignar o transferir</strong>
+                    <Select defaultValue={prospect.assignedSellerId ?? ""} name="sellerId" required>
+                      <option value="">Elegir vendedor</option>
+                      {data.sellerOptions.map((seller) => <option key={seller.id} value={seller.id}>{seller.name}</option>)}
+                    </Select>
+                    <Button className="justify-self-start" size="sm" type="submit" variant="secondary">Guardar asignación</Button>
+                  </form> : <div className="rounded-xl border border-[#e4ebf4] bg-[#f8fafc] p-3 text-[#64748b]">La reasignación debe hacerla {prospect.assignedSellerName} o un administrador.</div>}
                   <form action={excludeProspectAction} className="grid content-start gap-2 rounded-xl border border-[#f2d2cf] bg-[#fff8f7] p-3">
                     <input name="prospectKey" type="hidden" value={prospect.sourceKey} />
                     <strong className="text-[#9f261c]">Eliminar de Base prospectos</strong>

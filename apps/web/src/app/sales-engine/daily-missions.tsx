@@ -38,9 +38,10 @@ type DailyMissionsProps = {
   defaultNextFollowupOn: string;
   minFollowupOn: string;
   prospectBase: SharedProspectBase;
+  prospectError?: string;
 };
 
-export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, minFollowupOn, prospectBase }: DailyMissionsProps) {
+export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, minFollowupOn, prospectBase, prospectError }: DailyMissionsProps) {
   const [activeLane, setActiveLane] = useState<SalesEngineLane>(defaultLane);
   const [openActionsFor, setOpenActionsFor] = useState<string | null>(null);
   const [dismissMission, setDismissMission] = useState<CrmMission | null>(null);
@@ -77,7 +78,7 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
           </button>
         ))}
       </section>
-      {activeLane === "prospectos" ? <ProspectBasePanel data={prospectBase} /> : <Card className="overflow-hidden border-[#bcd8fa] shadow-[0_18px_44px_rgba(7,90,199,0.10)]" id="sales-missions-panel" role="tabpanel">
+      {activeLane === "prospectos" ? <ProspectBasePanel data={prospectBase} errorMessage={prospectError} /> : <Card className="overflow-hidden border-[#bcd8fa] shadow-[0_18px_44px_rgba(7,90,199,0.10)]" id="sales-missions-panel" role="tabpanel">
         <div className="flex flex-col gap-4 border-b border-[#dce8f7] bg-[linear-gradient(120deg,#075ac7_0%,#0b70df_58%,#1687e8_100%)] px-5 py-5 text-white sm:flex-row sm:items-center sm:justify-between">
           <div><div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.14em] text-blue-100"><span className="h-2 w-2 animate-pulse rounded-full bg-[#ffbf47]" />Motor de ventas</div><h2 className="mt-2 text-2xl font-black tracking-[-0.025em]">Misiones de hoy</h2><p className="mt-1 max-w-2xl text-sm font-medium text-blue-50">Cada misión permanece hasta marcarla como realizada. Al cerrarla elegís cuándo debe volver a aparecer.</p></div>
           <div className="rounded-[14px] border border-white/25 bg-white/12 px-4 py-3 text-center backdrop-blur-sm"><div className="text-2xl font-black tabular-nums">{visibleMissions.length}</div><div className="text-xs font-bold text-blue-100">misiones · {urgent} urgentes</div></div>

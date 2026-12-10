@@ -10,6 +10,7 @@ import { localDateIso } from "@/lib/timezone";
 import {
   excludeProspect,
   markProspectContacted,
+  transferProspect,
   updateProspectNotes,
   type ProspectExclusionReason,
 } from "@/lib/prospect-base";
@@ -98,6 +99,16 @@ export async function excludeProspectAction(formData: FormData) {
     String(formData.get("prospectKey") ?? ""),
     reason,
     String(formData.get("notes") ?? ""),
+  );
+  revalidatePath("/sales-engine");
+}
+
+export async function transferProspectAction(formData: FormData) {
+  const session = await requireApiSession([{ resource: "crm", action: "ver" }]);
+  await transferProspect(
+    session,
+    String(formData.get("prospectKey") ?? ""),
+    String(formData.get("sellerId") ?? ""),
   );
   revalidatePath("/sales-engine");
 }

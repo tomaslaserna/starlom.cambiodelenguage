@@ -22,7 +22,7 @@ function daysFromToday(days: number) {
 }
 
 type SalesEnginePageProps = {
-  searchParams: Promise<{ tab?: string }>;
+  searchParams: Promise<{ tab?: string; prospectError?: string }>;
 };
 
 export default async function SalesEnginePage({ searchParams }: SalesEnginePageProps) {
@@ -70,7 +70,7 @@ export default async function SalesEnginePage({ searchParams }: SalesEnginePageP
           <StatCard icon={<AppIcon name="trend" />} label="Cartera en observación" value={riskClients} detail={`${formatCurrency(profile.monthSalesTotal)} vendidos este mes`} tone={riskClients > 0 ? "warning" : "success"} />
         </div>
         {reputationAlerts.length > 0 && <Card className="grid gap-3 p-5"><h2 className="font-bold">Alertas de clientes</h2>{reputationAlerts.map(alert => <a key={alert.id} href={alert.href} className="text-sm hover:underline"><strong>{alert.title}</strong> · {alert.detail}</a>)}</Card>}
-        <DailyMissions defaultLane={params.tab === "prospectos" ? "prospectos" : defaultLane} defaultNextFollowupOn={daysFromToday(7)} minFollowupOn={localDateIso()} missions={missions} prospectBase={prospectBase} />
+        <DailyMissions defaultLane={params.tab === "prospectos" ? "prospectos" : defaultLane} defaultNextFollowupOn={daysFromToday(7)} minFollowupOn={localDateIso()} missions={missions} prospectBase={prospectBase} prospectError={params.prospectError} />
         <Card className="grid gap-3 p-5">
           <div><h2 className="text-base font-black text-[#0f172a]">Cómo decide el motor</h2><p className="mt-1 text-sm text-[#64748b]">Cada misión necesita una señal, una ventana temporal y una acción posible.</p></div>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

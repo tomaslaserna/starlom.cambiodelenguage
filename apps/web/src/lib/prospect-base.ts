@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 import { ApiError } from "@/lib/api-response";
 import type { AuthSession } from "@/lib/auth";
 import { withCompanyContext } from "@/lib/db";
+import { CRM_READ_PERMISSION, isFullAccessRole, sessionAllows } from "@/lib/route-auth";
 import {
   mergeProspectCandidates,
   type MergedProspectCandidate,
@@ -16,7 +17,13 @@ export type SharedProspect = MergedProspectCandidate & {
   contactedBy: string;
   contactedAt: string | null;
   sharedNotes: string;
+  assignedSellerId: string | null;
+  assignedSellerName: string;
+  assignedAt: string | null;
+  canManageAssignment: boolean;
 };
+
+export type ProspectSellerOption = { id: string; name: string };
 
 export type SharedProspectBase = {
   roundId: string;
@@ -24,6 +31,8 @@ export type SharedProspectBase = {
   prospects: SharedProspect[];
   pendingCount: number;
   contactedCount: number;
+  currentSellerId: string;
+  sellerOptions: ProspectSellerOption[];
 };
 
 type CandidateRow = {
@@ -52,6 +61,9 @@ type StateRow = {
   excluded_reason: ProspectExclusionReason | null;
   excluded_at: string | null;
   restored_at: string | null;
+  assigned_seller_id: string | null;
+  assigned_seller_name: string;
+  assigned_at: string | null;
 };
 
 export const PROSPECT_CANDIDATES_SQL = `
@@ -171,7 +183,8 @@ async function loadRoundData(client: PoolClient, companyId: number, roundId: str
       [companyId, roundId],
     ),
     client.query<StateRow>(
-      `SELECT prospect_key, notes, excluded_reason, excluded_at::text, restored_at::text
+      `SELECT prospect_key, notes, excluded_reason, excluded_at::text, restored_at::text,
+              assigned_seller_id::text, assigned_seller_name, assigned_at::text
          FROM crm_prospect_states WHERE empresa_id = $1`,
       [companyId],
     ),
@@ -183,7 +196,7 @@ async function loadRoundData(client: PoolClient, companyId: number, roundId: str
 }
 
 export async function getSharedProspectBase(session: AuthSession): Promise<SharedProspectBase> {
-  return withCompanyContext(session.companyId, async (client) => {
+  const [base, sellerOptions] = await Promise.all([withCompanyContext(session.companyId, async (client) => {
     const round = await ensureOpenRound(client, session.companyId, session.userId);
     const [candidates, roundData] = await Promise.all([
       loadCandidates(client, session.companyId),
@@ -195,12 +208,19 @@ export async function getSharedProspectBase(session: AuthSession): Promise<Share
         .filter((contact): contact is ContactRow => Boolean(contact))
         .sort((a, b) => Date.parse(b.contacted_at) - Date.parse(a.contacted_at));
       const sharedNotes = statesForCandidate(candidate, roundData.states).map((state) => state.notes.trim()).filter(Boolean).join("\n");
+      const assignment = statesForCandidate(candidate, roundData.states)
+        .filter((state) => Boolean(state.assigned_seller_id))
+        .sort((a, b) => Date.parse(b.assigned_at ?? "") - Date.parse(a.assigned_at ?? ""))[0];
       return {
         ...candidate,
         contacted: contacts.length > 0,
         contactedBy: contacts[0]?.contacted_by_name ?? "",
         contactedAt: contacts[0]?.contacted_at ?? null,
         sharedNotes,
+        assignedSellerId: assignment?.assigned_seller_id ?? null,
+        assignedSellerName: assignment?.assigned_seller_name ?? "",
+        assignedAt: assignment?.assigned_at ?? null,
+        canManageAssignment: !assignment?.assigned_seller_id || assignment.assigned_seller_id === session.userId || isFullAccessRole(session.role),
       };
     });
     prospects.sort((a, b) => {
@@ -218,7 +238,8 @@ export async function getSharedProspectBase(session: AuthSession): Promise<Share
       pendingCount: prospects.filter((prospect) => !prospect.contacted).length,
       contactedCount: prospects.filter((prospect) => prospect.contacted).length,
     };
-  });
+  }), listAssignableProspectSellers(session)]);
+  return { ...base, currentSellerId: session.userId, sellerOptions };
 }
 
 async function requireCandidate(client: PoolClient, companyId: number, prospectKey: string) {
@@ -228,12 +249,137 @@ async function requireCandidate(client: PoolClient, companyId: number, prospectK
   return candidate;
 }
 
+type MemberRow = { id: string; full_name: string | null; username: string | null; email: string | null; role: string };
+
+export async function listAssignableProspectSellers(session: AuthSession): Promise<ProspectSellerOption[]> {
+  const members = await withCompanyContext(session.companyId, async (client) => {
+    const result = await client.query<MemberRow>(
+      `SELECT p.id::text, p.full_name, p.username, p.email, COALESCE(ue.role::text, p.role::text) AS role
+         FROM profiles p
+         JOIN usuario_empresa ue ON ue.id_usuario = p.id AND ue.empresa_id = $1 AND ue.activo = TRUE
+        WHERE p.active = TRUE
+        ORDER BY COALESCE(NULLIF(BTRIM(p.full_name), ''), p.username, p.email)`,
+      [session.companyId],
+    );
+    return result.rows;
+  });
+  const eligible = await Promise.all(members.map(async (member) => {
+    const memberSession: AuthSession = {
+      userId: member.id,
+      username: member.username || member.email || member.id,
+      email: member.email || `${member.id}@local.invalid`,
+      displayName: member.full_name || member.username || member.email || "Vendedor",
+      role: member.role,
+      companyId: session.companyId,
+      companyName: session.companyName,
+      expiresAt: Math.floor(Date.now() / 1000) + 60,
+    };
+    return (await sessionAllows(memberSession, [CRM_READ_PERMISSION]))
+      ? { id: member.id, name: memberSession.displayName }
+      : null;
+  }));
+  return eligible.filter((member): member is ProspectSellerOption => Boolean(member));
+}
+
+function latestAssignment(candidate: MergedProspectCandidate, states: StateRow[]) {
+  return states
+    .filter((state) => candidate.sourceKeys.includes(state.prospect_key) && state.assigned_seller_id)
+    .sort((a, b) => Date.parse(b.assigned_at ?? "") - Date.parse(a.assigned_at ?? ""))[0];
+}
+
+async function loadCandidateStates(client: PoolClient, companyId: number, candidate: MergedProspectCandidate) {
+  const result = await client.query<StateRow>(
+    `SELECT prospect_key, notes, excluded_reason, excluded_at::text, restored_at::text,
+            assigned_seller_id::text, assigned_seller_name, assigned_at::text
+       FROM crm_prospect_states
+      WHERE empresa_id = $1 AND prospect_key = ANY($2::text[])
+      FOR UPDATE`,
+    [companyId, candidate.sourceKeys],
+  );
+  return result.rows;
+}
+
+async function writeAssignment(
+  client: PoolClient,
+  session: AuthSession,
+  candidate: MergedProspectCandidate,
+  seller: ProspectSellerOption,
+  eventType: "claimed" | "assigned" | "transferred",
+  previous?: StateRow,
+) {
+  const actorName = session.displayName || session.username;
+  for (const sourceKey of candidate.sourceKeys) {
+    await client.query(
+      `INSERT INTO crm_prospect_states
+         (empresa_id, prospect_key, assigned_seller_id, assigned_seller_name, assigned_at, assigned_by, updated_at)
+       VALUES ($1, $2, $3::uuid, $4, now(), $5::uuid, now())
+       ON CONFLICT (empresa_id, prospect_key) DO UPDATE
+         SET assigned_seller_id = EXCLUDED.assigned_seller_id,
+             assigned_seller_name = EXCLUDED.assigned_seller_name,
+             assigned_at = EXCLUDED.assigned_at,
+             assigned_by = EXCLUDED.assigned_by,
+             updated_at = now()`,
+      [session.companyId, sourceKey, seller.id, seller.name, session.userId],
+    );
+    await client.query(
+      `INSERT INTO crm_prospect_assignment_events
+         (empresa_id, prospect_key, previous_seller_id, previous_seller_name, assigned_seller_id,
+          assigned_seller_name, actor_id, actor_name, event_type)
+       VALUES ($1, $2, $3::uuid, $4, $5::uuid, $6, $7::uuid, $8, $9)`,
+      [session.companyId, sourceKey, previous?.assigned_seller_id ?? null, previous?.assigned_seller_name ?? "", seller.id, seller.name, session.userId, actorName, eventType],
+    );
+  }
+  return { sellerId: seller.id, sellerName: seller.name };
+}
+
+export async function claimProspect(session: AuthSession, prospectKey: string) {
+  if (!prospectKey || prospectKey.length > 300) throw new ApiError(400, "Prospecto inválido");
+  return withCompanyContext(session.companyId, async (client) => {
+    await client.query("SELECT pg_advisory_xact_lock($1::bigint)", [9_871_000_000 + session.companyId]);
+    const candidate = await requireCandidate(client, session.companyId, prospectKey);
+    const states = await loadCandidateStates(client, session.companyId, candidate);
+    const current = latestAssignment(candidate, states);
+    if (current?.assigned_seller_id && current.assigned_seller_id !== session.userId) {
+      throw new ApiError(409, `Prospecto asignado a otro vendedor: ${current.assigned_seller_name}`);
+    }
+    if (current?.assigned_seller_id === session.userId) {
+      return { sellerId: session.userId, sellerName: current.assigned_seller_name || session.displayName };
+    }
+    return writeAssignment(client, session, candidate, { id: session.userId, name: session.displayName || session.username }, "claimed");
+  });
+}
+
+export async function transferProspect(session: AuthSession, prospectKey: string, sellerId: string) {
+  const sellers = await listAssignableProspectSellers(session);
+  const target = sellers.find((seller) => seller.id === sellerId);
+  if (!target) throw new ApiError(400, "Vendedor inválido o sin acceso al CRM");
+  return withCompanyContext(session.companyId, async (client) => {
+    await client.query("SELECT pg_advisory_xact_lock($1::bigint)", [9_871_000_000 + session.companyId]);
+    const candidate = await requireCandidate(client, session.companyId, prospectKey);
+    const states = await loadCandidateStates(client, session.companyId, candidate);
+    const current = latestAssignment(candidate, states);
+    const canManage = !current?.assigned_seller_id || current.assigned_seller_id === session.userId || isFullAccessRole(session.role);
+    if (!canManage) throw new ApiError(403, "Prospecto asignado a otro vendedor");
+    if (current?.assigned_seller_id === target.id) return { sellerId: target.id, sellerName: target.name };
+    return writeAssignment(client, session, candidate, target, current ? "transferred" : "assigned", current);
+  });
+}
+
 export async function markProspectContacted(session: AuthSession, prospectKey: string): Promise<void> {
   if (!prospectKey || prospectKey.length > 300) throw new ApiError(400, "Prospecto inválido");
   await withCompanyContext(session.companyId, async (client) => {
     await client.query("SELECT pg_advisory_xact_lock($1::bigint)", [9_870_000_000 + session.companyId]);
+    await client.query("SELECT pg_advisory_xact_lock($1::bigint)", [9_871_000_000 + session.companyId]);
     const round = await ensureOpenRound(client, session.companyId, session.userId);
     const candidate = await requireCandidate(client, session.companyId, prospectKey);
+    const states = await loadCandidateStates(client, session.companyId, candidate);
+    const assignment = latestAssignment(candidate, states);
+    if (assignment?.assigned_seller_id && assignment.assigned_seller_id !== session.userId && !isFullAccessRole(session.role)) {
+      throw new ApiError(403, "Prospecto asignado a otro vendedor");
+    }
+    if (!assignment?.assigned_seller_id) {
+      await writeAssignment(client, session, candidate, { id: session.userId, name: session.displayName || session.username }, "claimed");
+    }
     await client.query(
       `INSERT INTO crm_prospect_contacts
          (empresa_id, round_id, prospect_key, contacted_by, contacted_by_name)

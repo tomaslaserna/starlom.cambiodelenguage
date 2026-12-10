@@ -36,3 +36,15 @@ test("notes and exclusions are upserts that do not delete commercial records", (
   assert.match(source, /service_rejected/);
   assert.doesNotMatch(source, /DELETE FROM (clients|crm_leads|quotes)/i);
 });
+
+test("ownership is merged across duplicate source keys and changed atomically with audit", () => {
+  const source = readFileSync(sourceUrl, "utf8");
+  assert.match(source, /assigned_seller_id/);
+  assert.match(source, /assigned_at/);
+  assert.match(source, /candidate\.sourceKeys/);
+  assert.match(source, /crm_prospect_assignment_events/);
+  assert.match(source, /claimProspect/);
+  assert.match(source, /transferProspect/);
+  assert.match(source, /pg_advisory_xact_lock/i);
+  assert.match(source, /Prospecto asignado a otro vendedor/i);
+});
