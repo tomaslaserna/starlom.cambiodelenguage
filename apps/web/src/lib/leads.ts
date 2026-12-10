@@ -220,6 +220,7 @@ export async function createLeadWithClient(
   assignedSeller?: string,
 ): Promise<{ id: string }> {
   assertValidLeadBusinessSegment(input.businessSegment);
+  await client.query('SELECT pg_advisory_xact_lock($1::bigint)',[9_871_000_000+session.companyId]);
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
     `crm-lead-create:${session.companyId}`,
   ]);

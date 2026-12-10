@@ -40,7 +40,7 @@ const prospectSchema = z.object({
   ),
 }).strict();
 
-const assignmentSchema = z.object({leadId:z.string().uuid(),leadName:z.string().trim().min(1).max(160),expectedSeller:z.string().max(160),sellerId:z.string().uuid(),sellerName:z.string().trim().min(1).max(160)}).strict();
+const assignmentSchema = z.object({expectedSourceFingerprint:z.string().length(64).optional(),effectivePreviousSeller:z.string().max(200).optional(),expectedProspectOwnerId:z.string().uuid().nullable().optional(),leadId:z.string().uuid(),leadName:z.string().trim().min(1).max(160),expectedSeller:z.string().max(160),sellerId:z.string().uuid(),sellerName:z.string().trim().min(1).max(160)}).strict();
 
 const confirmationSchema = z.object({
   decision: z.enum(["confirm", "confirm_duplicate"], { message: "Confirmación inválida" }),

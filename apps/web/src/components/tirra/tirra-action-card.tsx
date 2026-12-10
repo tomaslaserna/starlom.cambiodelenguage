@@ -10,7 +10,7 @@ function details(proposal: TirraClientProposal) {
   if (proposal.actionType === "calendar_reminder") {
     return [String(payload.title ?? "Recordatorio"), new Date(String(payload.deadline)).toLocaleString("es-AR")];
   }
-  if(proposal.actionType==='prospect_assign')return [String(payload.leadName),`De ${String(payload.expectedSeller||'sin responsable')} a ${String(payload.sellerName)}`];
+  if(proposal.actionType==='prospect_assign')return [String(payload.leadName),`De ${String(payload.effectivePreviousSeller||payload.expectedSeller||'sin responsable')} a ${String(payload.sellerName)}`];
   if(payload.assignedSellerName)return [String(payload.name),[
     `Responsable: ${String(payload.assignedSellerName)}`,
     payload.phone?`Teléfono: ${String(payload.phone)}`:'',

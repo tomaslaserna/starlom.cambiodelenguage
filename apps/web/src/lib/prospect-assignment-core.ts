@@ -38,7 +38,7 @@ export function assertAssignmentManager(session: { role: string }) {
 async function assertCurrentManager(tx: Sql, session: Principal) {
   assertAssignmentManager(session);
   const actor = await tx.query(
-    `SELECT p.id FROM profiles p JOIN usuario_empresa ue ON ue.id_usuario=p.id AND ue.empresa_id=$1 AND ue.activo=true JOIN empresas e ON e.id=ue.empresa_id AND e.activa=true WHERE p.id=$2::uuid AND p.active=true AND COALESCE(ue.role::text,p.role::text) IN ('administrador','jefe','Admin','Jefe','Jefe1') FOR SHARE OF p,ue,e`,
+    `SELECT p.id FROM profiles p JOIN usuario_empresa ue ON ue.id_usuario=p.id AND ue.empresa_id=$1 AND ue.activo=true JOIN empresas e ON e.id=ue.empresa_id AND e.activa=true WHERE p.id=$2::uuid AND p.active=true AND COALESCE(ue.role::text,p.role::text) IN ('administrador','jefe','Admin','Jefe','Jefe1') FOR SHARE OF p,ue`,
     [session.companyId, session.userId],
   );
   if (!actor.rows.length)
@@ -79,15 +79,19 @@ export async function readAssignmentSeller(
       409,
       "El vendedor ya no está activo en esta empresa.",
     );
+  await assertUniqueProspectSellerAlias(tx,session.companyId,id,row.name);
+  return row;
+}
+export async function assertUniqueProspectSellerAlias(tx:Sql,companyId:number,sellerId:string,name:string) {
   const others = await tx.query<{
     full_name: string | null;
     username: string | null;
     email: string | null;
   }>(
     `SELECT p.full_name,p.username,p.email FROM profiles p JOIN usuario_empresa ue ON ue.id_usuario=p.id AND ue.empresa_id=$1 AND ue.activo=true WHERE p.active=true AND p.id<>$2::uuid`,
-    [session.companyId, id],
+    [companyId, sellerId],
   );
-  const key = row.name.trim().toUpperCase();
+  const key = name.trim().toUpperCase();
   const collides = others.rows.some((p) =>
     [p.username || p.email, p.full_name || p.username || p.email]
       .filter((s): s is string => Boolean(s?.trim()))
@@ -102,8 +106,8 @@ export async function readAssignmentSeller(
       409,
       "El nombre de cartera coincide con un alias de otro usuario. Diferenciá los nombres antes de asignar.",
     );
-  return row;
 }
+
 export async function findAssignmentLeads(
   tx: Sql,
   session: Principal,
@@ -131,6 +135,7 @@ export async function assignLeadWithClient(
   assertAssignmentManager(session);
   if (!z.string().uuid().safeParse(input.leadId).success)
     throw new CaptureError(400, "Prospecto inválido.");
+  await tx.query('SELECT pg_advisory_xact_lock($1::bigint)',[9_871_000_000+session.companyId]);
   const seller = await readAssignmentSeller(tx, session, input.sellerId);
   if (seller.name !== input.sellerName)
     throw new CaptureError(

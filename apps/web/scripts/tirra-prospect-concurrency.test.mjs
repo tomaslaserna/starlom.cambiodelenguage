@@ -36,6 +36,7 @@ test("dos propuestas distintas del mismo negocio no pueden pasar simultáneament
     locks = new Map();
   const api = executeModule({
     "server-only": {},
+ "@/lib/prospect-base": {syncProspectAssignmentWithClient:async()=>{}},
     "@/lib/api-response": { ApiError },
     "@/lib/tirra-capture-domain": {},
     "@/lib/prospect-assignment-core": {},

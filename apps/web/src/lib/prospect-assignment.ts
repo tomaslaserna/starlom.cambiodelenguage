@@ -1,4 +1,5 @@
 import "server-only";
+import {prospectAssignmentSnapshotWithClient} from '@/lib/prospect-base';
 import type { AuthSession } from "@/lib/auth";
 import { ApiError } from "@/lib/api-response";
 import { withCompanyContext } from "@/lib/db";
@@ -44,11 +45,13 @@ export async function prepareProspectAssignment(
     return { needsClarification: true, ...choices };
   const lead = choices.leads[0],
     seller = choices.sellers[0];
+  const snapshot=await withCompanyContext(session.companyId,tx=>prospectAssignmentSnapshotWithClient(tx,session.companyId,'lead:'+lead.id));
   return {
     proposal: await createActionProposal(session, {
       actionType: "prospect_assign",
       transcript: requestText,
       payload: {
+        expectedSourceFingerprint:snapshot.fingerprint,effectivePreviousSeller:snapshot.sellerName||lead.assignedSeller,expectedProspectOwnerId:snapshot.sellerId,
         leadId: lead.id,
         leadName: lead.name,
         expectedSeller: lead.assignedSeller,

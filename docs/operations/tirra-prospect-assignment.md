@@ -27,3 +27,12 @@ La configuración física del iPhone y el problema de formato del borrador ya re
 - Auditoría crm.lead.assigned identifica al operador, vendedor y prospecto. La base compartida no se convierte en una lista privada.
 
 Validación: pruebas SQL locales y recorrido integrado de API/propuesta/ejecución sin modificar prospectos reales. Siri y la interpretación con el modelo real deben validarse con el dueño antes de ampliar el piloto al equipo.
+
+## Compatibilidad con propietarios del Motor de ventas
+La confirmación sincroniza crm_leads y los propietarios UUID de crm_prospect_states, incluidos los alias fusionados. Se conserva una huella del conjunto de fichas y responsables previo: cambios entre resumen y confirmación exigen preparar otra propuesta. Los resúmenes de chat y Siri muestran el mismo responsable efectivo.
+
+Las asignaciones desde la base compartida también sincronizan el CRM. Un vendedor no puede tomar una cartera legacy ajena aunque todavía no exista propietario UUID. Repetir completa estados faltantes sin repetir eventos existentes. Toda ejecución está dentro de un savepoint: un rechazo no conserva cambios parciales ni auditorías parciales.
+
+Revisión: corregidos alias ambiguos, sesiones administrativas obsoletas, carrera con conversión, altas simultáneas, campos omitidos del resumen y puente con propietarios compartidos. Validada autorización bajo rol runtime con política RLS de empresa solo lectura; se comprueba empresa activa sin bloquear su fila.
+
+Limitación de suite base: replenishment-alert-counts.test.mjs se bloquea también fuera de este cambio; se ejecutan y reportan por separado el resto de pruebas, voz, lint y build. No se modificó compras para ocultarlo.

@@ -1,5 +1,7 @@
+import {createHash} from 'node:crypto';
 import type { PoolClient } from "pg";
 import { ApiError } from "@/lib/api-response";
+import {assertUniqueProspectSellerAlias} from '@/lib/prospect-assignment-core';
 import type { AuthSession } from "@/lib/auth";
 import { withCompanyContext } from "@/lib/db";
 import { CRM_READ_PERMISSION, isFullAccessRole, sessionAllows } from "@/lib/route-auth";
@@ -299,6 +301,42 @@ async function loadCandidateStates(client: PoolClient, companyId: number, candid
   return result.rows;
 }
 
+async function syncLeadOwners(client:PoolClient,session:AuthSession,candidate:MergedProspectCandidate,seller:ProspectSellerOption) {
+  const leadIds=candidate.sourceKeys.filter(key=>key.startsWith('lead:')).map(key=>key.slice(5));
+  if(!leadIds.length)return;
+  try{await assertUniqueProspectSellerAlias(client,session.companyId,seller.id,seller.name);}catch(e){if(e instanceof Error && 'status' in e)throw new ApiError(Number(e.status),e.message);throw e;}
+  const actor=(await client.query<{role:string;username:string;full_name:string;email:string}>(`SELECT COALESCE(ue.role::text,p.role::text) AS role,p.username,p.full_name,p.email FROM profiles p JOIN usuario_empresa ue ON ue.id_usuario=p.id AND ue.empresa_id=$1 AND ue.activo=true WHERE p.id=$2::uuid AND p.active=true FOR SHARE OF p,ue`,[session.companyId,session.userId])).rows[0];
+  if(!actor)throw new ApiError(403,'Cuenta inactiva.');
+  const actorAliases=[actor.username||actor.email,actor.full_name||actor.username||actor.email].filter(Boolean).flatMap(value=>[value.trim().toUpperCase(),value.trim().split(/\s+/)[0].toUpperCase()]);
+  const rows=await client.query<{id:string;assigned_seller:string}>(`SELECT id::text,assigned_seller FROM crm_leads WHERE empresa_id=$1 AND id=ANY($2::uuid[]) FOR UPDATE`,[session.companyId,leadIds]);
+  if(!isFullAccessRole(actor.role)&&rows.rows.some(row=>row.assigned_seller?.trim()&&!actorAliases.includes(row.assigned_seller.trim().toUpperCase())))throw new ApiError(403,'El prospecto ya pertenece a otro vendedor en el CRM.');
+  if(!isFullAccessRole(actor.role))for(const row of rows.rows){if(row.assigned_seller?.trim()){try{await assertUniqueProspectSellerAlias(client,session.companyId,session.userId,row.assigned_seller);}catch(e){if(e instanceof Error && 'status' in e)throw new ApiError(Number(e.status),e.message);throw e;}}}
+  for(const id of leadIds){
+    const row=await client.query(`UPDATE crm_leads SET assigned_seller=$1,updated_at=now() WHERE empresa_id=$2 AND id=$3::uuid AND stage IN ('nuevo','contactado','interesado') AND converted_client_id IS NULL RETURNING id`,[seller.name,session.companyId,id]);
+    if(!row.rows.length)throw new ApiError(409,'El prospecto fue convertido o cambió mientras se asignaba. Actualizá la propuesta.');
+  }
+}
+
+export async function prospectAssignmentSnapshotWithClient(client:PoolClient,companyId:number,key:string) {
+  const candidate=await requireCandidate(client,companyId,key);
+  const states=await loadCandidateStates(client,companyId,candidate);
+  const current=latestAssignment(candidate,states);
+  const ids=candidate.sourceKeys.filter(key=>key.startsWith('lead:')).map(key=>key.slice(5));
+  const legacy=ids.length?(await client.query<{id:string;assigned_seller:string}>('SELECT id::text,assigned_seller FROM crm_leads WHERE empresa_id=$1 AND id=ANY($2::uuid[]) ORDER BY id',[companyId,ids])).rows:[];
+  const fingerprint=createHash('sha256').update(JSON.stringify({keys:[...candidate.sourceKeys].sort(),legacy,states:states.map(state=>({key:state.prospect_key,id:state.assigned_seller_id,name:state.assigned_seller_name})).sort((a,b)=>a.key.localeCompare(b.key))})).digest('hex');
+  return {sellerId:current?.assigned_seller_id??null,sellerName:current?.assigned_seller_name??'',fingerprint};
+}
+
+export async function syncProspectAssignmentWithClient(client:PoolClient,session:AuthSession,key:string,seller:ProspectSellerOption,expectedOwnerId:string|null) {
+  await client.query('SELECT pg_advisory_xact_lock($1::bigint)',[9_871_000_000+session.companyId]);
+  const candidate=await requireCandidate(client,session.companyId,key);
+  const states=await loadCandidateStates(client,session.companyId,candidate);
+  const current=latestAssignment(candidate,states);
+  if(current?.assigned_seller_id===seller.id)return writeAssignment(client,session,candidate,seller,'assigned',states);
+  if((current?.assigned_seller_id??null)!==expectedOwnerId)throw new ApiError(409,'El responsable de la base compartida cambió. Prepará otra propuesta.');
+  return writeAssignment(client,session,candidate,seller,current?'transferred':'assigned',states);
+}
+
 async function writeAssignment(
   client: PoolClient,
   session: AuthSession,
@@ -307,9 +345,17 @@ async function writeAssignment(
   eventType: "claimed" | "assigned" | "transferred",
   previousStates: StateRow[] = [],
 ) {
+  const actor=(await client.query<{role:string}>(`SELECT COALESCE(ue.role::text,p.role::text) AS role FROM profiles p JOIN usuario_empresa ue ON ue.id_usuario=p.id AND ue.empresa_id=$1 AND ue.activo=true JOIN empresas e ON e.id=ue.empresa_id AND e.activa=true WHERE p.id=$2::uuid AND p.active=true FOR SHARE OF p,ue`,[session.companyId,session.userId])).rows[0];
+  if(!actor)throw new ApiError(403,'La cuenta ya no está activa en esta empresa.');
+  const current=latestAssignment(candidate,previousStates);
+  if(current?.assigned_seller_id&&current.assigned_seller_id!==session.userId&&!isFullAccessRole(actor.role))throw new ApiError(403,'Prospecto asignado a otro vendedor');
+  const target=(await client.query<{name:string}>(`SELECT COALESCE(NULLIF(btrim(p.full_name),''),NULLIF(btrim(p.username),''),p.email) AS name FROM profiles p JOIN usuario_empresa ue ON ue.id_usuario=p.id AND ue.empresa_id=$1 AND ue.activo=true WHERE p.id=$2::uuid AND p.active=true FOR SHARE OF p,ue`,[session.companyId,seller.id])).rows[0];
+  if(!target||target.name!==seller.name)throw new ApiError(409,'El vendedor cambió o ya no está activo. Prepará otra propuesta.');
+  await syncLeadOwners(client,session,candidate,seller);
   const actorName = session.displayName || session.username;
   for (const sourceKey of candidate.sourceKeys) {
     const previous = previousStates.find((state) => state.prospect_key === sourceKey);
+    if(previous?.assigned_seller_id===seller.id && previous.assigned_seller_name===seller.name)continue;
     await client.query(
       `INSERT INTO crm_prospect_states
          (empresa_id, prospect_key, assigned_seller_id, assigned_seller_name, assigned_at, assigned_by, updated_at)
@@ -343,9 +389,6 @@ export async function claimProspect(session: AuthSession, prospectKey: string) {
     if (current?.assigned_seller_id && current.assigned_seller_id !== session.userId) {
       throw new ApiError(409, `Prospecto asignado a otro vendedor: ${current.assigned_seller_name}`);
     }
-    if (current?.assigned_seller_id === session.userId) {
-      return { sellerId: session.userId, sellerName: current.assigned_seller_name || session.displayName };
-    }
     return writeAssignment(client, session, candidate, { id: session.userId, name: session.displayName || session.username }, "claimed", states);
   });
 }
@@ -361,7 +404,6 @@ export async function transferProspect(session: AuthSession, prospectKey: string
     const current = latestAssignment(candidate, states);
     const canManage = !current?.assigned_seller_id || current.assigned_seller_id === session.userId || isFullAccessRole(session.role);
     if (!canManage) throw new ApiError(403, "Prospecto asignado a otro vendedor");
-    if (current?.assigned_seller_id === target.id) return { sellerId: target.id, sellerName: target.name };
     return writeAssignment(client, session, candidate, target, current ? "transferred" : "assigned", states);
   });
 }

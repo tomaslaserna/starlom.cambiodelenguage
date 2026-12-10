@@ -1,4 +1,5 @@
 import "server-only";
+import {prospectAssignmentSnapshotWithClient} from '@/lib/prospect-base';
 import type { AuthSession } from "@/lib/auth";
 import { ApiError } from "@/lib/api-response";
 import {
@@ -128,10 +129,12 @@ export async function prepareShortcutProspect(
         "Hay prospectos indistinguibles. Completá su teléfono o localidad antes de asignar por voz.",
       );
     for (const [index, l] of leads.entries()) {
+      const snapshot=await withCompanyContext(session.companyId,tx=>prospectAssignmentSnapshotWithClient(tx,session.companyId,'lead:'+l.id));
       const proposal = await createActionProposal(session, {
         actionType: "prospect_assign",
         transcript: v.transcript,
         payload: {
+          expectedSourceFingerprint:snapshot.fingerprint,effectivePreviousSeller:snapshot.sellerName||l.assignedSeller,expectedProspectOwnerId:snapshot.sellerId,
           leadId: l.id,
           leadName: l.name,
           expectedSeller: l.assignedSeller,
@@ -140,7 +143,7 @@ export async function prepareShortcutProspect(
         },
       });
       choices[labels[index]] = {
-        summary: `Prospecto: ${labels[index]}.\nResponsable actual: ${l.assignedSeller || "sin asignar"}.\nNuevo vendedor responsable: ${seller.name}.${warning}\n¿Confirmás asignar este prospecto?`,
+        summary: `Prospecto: ${labels[index]}.\nResponsable actual: ${snapshot.sellerName || l.assignedSeller || "sin asignar"}.\nNuevo vendedor responsable: ${seller.name}.${warning}\n¿Confirmás asignar este prospecto?`,
         draft: signProspectShortcutDraft(
           p,
           proposal.id,

@@ -95,13 +95,16 @@ async function fixture(enableProspects = true) {
     new Date(),
     enableProspects,
   );
+  await db.exec(`CREATE TABLE crm_prospect_states(empresa_id bigint,prospect_key text,notes text DEFAULT '',excluded_reason text,excluded_at timestamptz,restored_at timestamptz,assigned_seller_id uuid,assigned_seller_name text,assigned_at timestamptz,assigned_by uuid,updated_at timestamptz,PRIMARY KEY(empresa_id,prospect_key));CREATE TABLE crm_prospect_assignment_events(empresa_id bigint,prospect_key text,previous_seller_id uuid,previous_seller_name text,assigned_seller_id uuid,assigned_seller_name text,actor_id uuid,actor_name text,event_type text);`);
+  let candidateSql='';
+  const candidateClient={query:async(sql,params)=>{if(sql===candidateSql)return db.query(`SELECT 'lead:'||id AS source_key,'lead' AS source_type,name,phone,email,'' AS address,locality,business_segment,notes,NULL AS last_purchase_at,'0' AS quote_count,NULL AS last_quote_at,NULL AS last_quote_amount,'' AS last_quote_status,'/crm/leads' AS href FROM crm_leads WHERE empresa_id=$1 AND stage IN ('nuevo','contactado','interesado') AND converted_client_id IS NULL`,params);return db.query(sql,params);}};
   const transaction = async (companyId, fn) => {
     await db.exec("BEGIN");
     try {
       await db.query("SELECT set_config('app.current_empresa_id',$1,true)", [
         String(companyId),
       ]);
-      const r = await fn(db);
+      const r = await fn(candidateClient);
       await db.exec("COMMIT");
       return r;
     } catch (e) {
@@ -151,6 +154,7 @@ async function fixture(enableProspects = true) {
       requireSessionPermission: async () => {},
       CRM_READ_PERMISSION: { resource: "crm", action: "ver" },
       sessionAllows: async () => true,
+      isFullAccessRole: (role) => ["administrador","jefe"].includes(role),
     },
     "@/lib/crm": { sellerCandidates: () => ["AUGUSTO"] },
     "@/lib/catalog-management": {
@@ -192,6 +196,9 @@ async function fixture(enableProspects = true) {
       },
     },
   };
+  aliases["@/lib/prospect-base-domain"] = load("lib/prospect-base-domain.ts",aliases);
+  aliases["@/lib/prospect-base"] = load("lib/prospect-base.ts",aliases);
+  candidateSql=aliases["@/lib/prospect-base"].PROSPECT_CANDIDATES_SQL;
   aliases["@/lib/leads-domain"] = load("lib/leads-domain.ts", aliases);
   aliases["@/lib/leads"] = load("lib/leads.ts", aliases);
   aliases["@/lib/supervisor-lab/action-proposal-domain"] = load(
@@ -245,6 +252,7 @@ async function fixture(enableProspects = true) {
   }
   return {
     db,
+    base: aliases["@/lib/prospect-base"],
     preview,
     leads: aliases["@/lib/leads"],
     helpers: load("lib/prospect-assignment.ts", aliases),
@@ -454,3 +462,44 @@ test("la conversión y el cambio de estado son atómicos: si falla el prospecto,
     await f.db.close();
   }
 });
+
+test("Asignación sincroniza dueño compartido y revierte cambios si el dueño cambió",async()=>{
+ const f=await fixture();try{
+  const r=await f.prepare();assert.equal(r.status,200);const prepared=await r.json();const choice=Object.values(prepared.choices)[0];
+  await f.db.query("INSERT INTO crm_prospect_states(empresa_id,prospect_key,assigned_seller_id,assigned_seller_name,assigned_at) VALUES(1,$1,$2,'Augusto',now())",['lead:'+leadId,actor]);
+  const rejected=await f.confirm({draft:choice.draft,decision:"confirm"});assert.equal(rejected.status,409);
+  assert.equal((await f.db.query('SELECT assigned_seller FROM crm_leads WHERE id=$1',[leadId])).rows[0].assigned_seller,'Augusto');
+  assert.equal((await f.db.query("SELECT count(*)::int AS n FROM audit_log WHERE action='crm.lead.assigned'")).rows[0].n,0);
+  const next=await(await f.prepare()).json();const accepted=await f.confirm({draft:Object.values(next.choices)[0].draft,decision:"confirm"});assert.equal(accepted.status,200);
+  assert.equal((await f.db.query('SELECT assigned_seller_id::text AS id FROM crm_prospect_states WHERE prospect_key=$1',['lead:'+leadId])).rows[0].id,seller);
+ }finally{await f.db.close();}
+});
+
+test("Shared-base claim cannot steal a legacy CRM owner",async()=>{const f=await fixture();try{
+ const salesSession={...f.session,userId:seller,role:'vendedor',username:'Francisco',displayName:'Francisco'};
+ await assert.rejects(f.base.claimProspect(salesSession,'lead:'+leadId),e=>e.status===403);
+ assert.equal((await f.db.query('SELECT assigned_seller FROM crm_leads')).rows[0].assigned_seller,'Augusto');
+}finally{await f.db.close();}});
+test("Same-owner claim fills missing merged source states exactly once",async()=>{const f=await fixture();try{
+ const prep=await(await f.prepare()).json();assert.equal((await f.confirm({draft:Object.values(prep.choices)[0].draft,decision:'confirm'})).status,200);
+ const second='650631cb-1945-4e62-ac1e-55e80a293cc9';
+ await f.db.query("INSERT INTO crm_leads(id,empresa_id,assigned_seller,name,phone,stage,created_by) VALUES($1,1,'Francisco','El Molino anexo','3511111111','nuevo','Augusto')",[second]);
+ const salesSession={...f.session,userId:seller,role:'vendedor',username:'Francisco',displayName:'Francisco'};
+ await f.base.claimProspect(salesSession,'lead:'+second);await f.base.claimProspect(salesSession,'lead:'+second);
+ assert.equal((await f.db.query('SELECT count(*)::int AS n FROM crm_prospect_states WHERE assigned_seller_id=$1',[seller])).rows[0].n,2);
+ assert.equal((await f.db.query('SELECT count(*)::int AS n FROM crm_prospect_assignment_events')).rows[0].n,2);
+}finally{await f.db.close();}});
+
+test("Runtime RLS company SELECT policy allows manager validation without company row locking",async()=>{const f=await fixture();try{
+ await f.db.exec("GRANT USAGE ON SCHEMA public TO starlim_app;GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO starlim_app;ALTER TABLE empresas ENABLE ROW LEVEL SECURITY;CREATE POLICY tenant_company_read ON empresas FOR SELECT TO starlim_app USING(id=current_setting('app.current_empresa_id',true)::bigint);SET ROLE starlim_app;");
+ await f.db.query("SELECT set_config('app.current_empresa_id','1',false)");
+ const sellers=await assignment.findAssignmentSellers(f.db,f.session,'Francisco');assert.equal(sellers.length,1);
+ await f.base.claimProspect(f.session,'lead:'+leadId);
+}finally{await f.db.exec('RESET ROLE');await f.db.close();}});
+test("A new merged lead after preparation invalidates confirmation without partial updates",async()=>{const f=await fixture();try{
+ const prep=await(await f.prepare()).json();
+ await f.db.query("INSERT INTO crm_leads(empresa_id,assigned_seller,name,phone,stage,created_by) VALUES(1,'Otra cartera','Otra sucursal','3511111111','nuevo','Augusto')");
+ const response=await f.confirm({draft:Object.values(prep.choices)[0].draft,decision:'confirm'});assert.equal(response.status,409);
+ const rows=await f.db.query('SELECT assigned_seller FROM crm_leads ORDER BY name');assert.deepEqual(rows.rows.map(r=>r.assigned_seller),['Augusto','Otra cartera']);
+ assert.equal((await f.db.query('SELECT count(*)::int AS n FROM crm_prospect_assignment_events')).rows[0].n,0);
+}finally{await f.db.close();}});

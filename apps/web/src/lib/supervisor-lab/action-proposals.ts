@@ -144,6 +144,7 @@ export async function confirmActionProposal(
       );
       throw new ApiError(409, "La propuesta venció; pedile a LA TIRRA que la prepare nuevamente");
     }
+    await client.query('SAVEPOINT tirra_action_execute');
     try {
       const result = await executor(proposal, confirmation, client);
       await client.query(
@@ -152,8 +153,11 @@ export async function confirmActionProposal(
           WHERE id=$2::uuid AND empresa_id=$3 AND user_id=$4::uuid`,
         [JSON.stringify(result), id, session.companyId, session.userId],
       );
+      await client.query('RELEASE SAVEPOINT tirra_action_execute');
       return { result };
     } catch (error) {
+      await client.query('ROLLBACK TO SAVEPOINT tirra_action_execute');
+      await client.query('RELEASE SAVEPOINT tirra_action_execute');
       if (error instanceof RecoverableTirraActionError) return { error };
       await client.query(
         `UPDATE tirra_action_proposals
