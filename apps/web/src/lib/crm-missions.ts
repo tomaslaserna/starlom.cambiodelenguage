@@ -7,6 +7,7 @@ import type { SalesMissionStateMap } from "@/lib/sales-missions";
 export type CrmMissionKind = "lead" | "cliente" | "presupuesto" | "lista";
 export type CrmMissionUrgency = "ahora" | "hoy" | "proximo";
 export type CrmMissionLane = "presupuestos" | "recompra" | "reactivacion";
+export type SalesInboxKey = "urgent" | "recontacts" | "quotes" | "portfolio";
 
 export function normalizeCrmMissionLane(value: unknown): CrmMissionLane {
   return value === "recompra" || value === "reactivacion" ? value : "presupuestos";
@@ -39,10 +40,18 @@ export type CrmMission = {
   phone?: string;
   priceListSignalId?: string;
   completedBefore?: boolean;
+  sourceBucket?: "perdido" | "riesgo" | "contactar";
 };
 
 export function missionsForLane(missions: CrmMission[], lane: CrmMissionLane) {
   return missions.filter((mission) => mission.lane === lane);
+}
+
+export function missionsForInbox(missions: CrmMission[], inbox: SalesInboxKey) {
+  if (inbox === "urgent") return missions.filter((mission) => mission.urgency === "ahora");
+  if (inbox === "recontacts") return missions.filter((mission) => mission.kind === "lead" || mission.kind === "cliente" || mission.kind === "lista");
+  if (inbox === "quotes") return missions.filter((mission) => mission.kind === "presupuesto");
+  return missions.filter((mission) => mission.kind === "cliente" && (mission.sourceBucket === "riesgo" || mission.sourceBucket === "perdido"));
 }
 
 type MissionInput = {
@@ -214,6 +223,7 @@ export function buildCrmMissions({ clients, leads, quotes, priceListSignals = []
         entityId: client.customerId,
         customerId: client.customerId,
         phone: whatsappPhone(client.phone),
+        sourceBucket: bucket.key as "perdido" | "riesgo" | "contactar",
       });
     }
   }
