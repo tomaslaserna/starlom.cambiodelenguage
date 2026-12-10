@@ -198,12 +198,13 @@ export async function listCalendarActivities(
   const isManager = MANAGER_ROLES.has(normalizedRole(session.role));
   if (view === "team" && !isManager) throw new ApiError(403, "No tenes permiso para ver la agenda del equipo");
 
-  const params: unknown[] = [session.companyId, session.userId];
+  const params: unknown[] = [session.companyId];
   const where = ["a.empresa_id = $1"];
   if (view === "team") {
     where.push("a.assignee_profile_id IS NOT NULL");
   } else {
-    where.push("(a.owner_profile_id = $2 OR a.creator_profile_id = $2 OR a.assignee_profile_id = $2)");
+    params.push(session.userId);
+    where.push(`(a.owner_profile_id = $${params.length} OR a.creator_profile_id = $${params.length} OR a.assignee_profile_id = $${params.length})`);
   }
 
   const effectiveTime = "COALESCE(a.due_at, a.remind_at, a.starts_at)";

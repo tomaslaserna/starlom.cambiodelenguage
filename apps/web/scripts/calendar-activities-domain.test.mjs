@@ -114,7 +114,9 @@ test("manager team view is explicit while every result remains tenant-scoped", a
   await domain.listCalendarActivities({ ...session, role: "administrador" }, { view: "team" });
   assert.match(calls[0].sql, /a\.empresa_id = \$1/);
   assert.match(calls[0].sql, /assignee_profile_id IS NOT NULL/);
-  assert.equal(calls[0].params[0], 7);
+  assert.deepEqual(calls[0].params, [7, 100]);
+  assert.match(calls[0].sql, /LIMIT \$2/);
+  assert.doesNotMatch(calls[0].sql, /\$3/);
 });
 
 test("an explicit calendar period replaces the rolling upcoming cutoff", async () => {
