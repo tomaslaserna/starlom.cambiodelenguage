@@ -55,6 +55,10 @@ function maxFollowupDate(today: string) {
   return localDateIso(date);
 }
 
+function minimumFollowupDate(today: string) {
+  return addDays(today, 1);
+}
+
 function validateCompletion(input: CompleteMissionInput) {
   if (!UUID_PATTERN.test(input.entityId)) throw new ApiError(400, "Misión inválida");
   if (input.missionKey !== `${MISSION_PREFIX[input.kind]}-${input.entityId}`) {
@@ -64,8 +68,8 @@ function validateCompletion(input: CompleteMissionInput) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.nextFollowupOn)) {
     throw new ApiError(400, "Elegí una fecha de recontacto válida");
   }
-  if (input.nextFollowupOn < today || input.nextFollowupOn > maxFollowupDate(today)) {
-    throw new ApiError(400, "La fecha de recontacto debe estar entre hoy y los próximos 366 días");
+  if (input.nextFollowupOn < minimumFollowupDate(today) || input.nextFollowupOn > maxFollowupDate(today)) {
+    throw new ApiError(400, "La fecha de recontacto debe ser a partir de mañana y dentro de los próximos 366 días");
   }
   if ((input.notes ?? "").trim().length > 500) throw new ApiError(400, "La nota es demasiado larga");
 }

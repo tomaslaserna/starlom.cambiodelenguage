@@ -82,9 +82,12 @@ type LeadAgendaRow = LeadRow & {
 
 export async function getLeadFollowupAgenda(
   session: AuthSession,
+  options: { limit?: number | null } = {},
 ): Promise<LeadFollowupAgendaItem[]> {
   const candidates = sellerCandidates(session);
   const today = localDateIso();
+  const limit = options.limit === undefined ? 10 : options.limit;
+  const limitClause = limit === null ? "" : " LIMIT $5";
   const rows = await queryWithCompanyContext<LeadAgendaRow>(
     session.companyId,
     `WITH contacted_today AS (
@@ -107,9 +110,10 @@ export async function getLeadFollowupAgenda(
         AND UPPER(BTRIM(COALESCE(l.assigned_seller,''))) = ANY($3::text[])
         AND l.stage IN ('nuevo', 'contactado', 'interesado')
         AND (l.next_followup IS NULL OR l.next_followup <= $4::date)
-      ORDER BY COALESCE(l.next_followup, l.created_at::date), l.created_at, l.id
-      LIMIT 10`,
-    [session.companyId, session.userId, candidates, today],
+      ORDER BY COALESCE(l.next_followup, l.created_at::date), l.created_at, l.id${limitClause}`,
+    limit === null
+      ? [session.companyId, session.userId, candidates, today]
+      : [session.companyId, session.userId, candidates, today, limit],
     { cache: false },
   );
   return rows.rows.map((row) => ({

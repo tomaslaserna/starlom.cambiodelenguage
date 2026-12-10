@@ -32,9 +32,9 @@ export default async function SalesEnginePage({ searchParams }: SalesEnginePageP
   const [profile, clients, leadAgenda, quotes, priceListSignals, missionStates, prospectBase] = await Promise.all([
     getVendorProfile(session),
     getVendorClients(session),
-    getLeadFollowupAgenda(session),
+    getLeadFollowupAgenda(session, { limit: null }),
     getVendorQuotes(session),
-    getPriceListFollowupSignals(session),
+    getPriceListFollowupSignals(session, { limit: null }),
     getSalesMissionStates(session),
     getSharedProspectBase(session),
   ]);
@@ -59,7 +59,7 @@ export default async function SalesEnginePage({ searchParams }: SalesEnginePageP
           description="El sistema detecta señales; ustedes deciden y actúan. Sin duplicar conversaciones ni cargar actividad innecesaria."
         />
         {reputationAlerts.length > 0 && <Card className="grid gap-3 p-5"><h2 className="font-bold">Alertas de clientes</h2>{reputationAlerts.map(alert => <a key={alert.id} href={alert.href} className="text-sm hover:underline"><strong>{alert.title}</strong> · {alert.detail}</a>)}</Card>}
-        <DailyMissions defaultLane={params.tab === "prospectos" ? "prospectos" : defaultLane} defaultNextFollowupOn={daysFromToday(7)} minFollowupOn={localDateIso()} missions={missions} monthSalesTotal={profile.monthSalesTotal} prospectBase={prospectBase} prospectError={params.prospectError} />
+        <DailyMissions defaultLane={params.tab === "prospectos" ? "prospectos" : defaultLane} defaultNextFollowupOn={daysFromToday(7)} minFollowupOn={daysFromToday(1)} missions={missions} monthSalesTotal={profile.monthSalesTotal} prospectBase={prospectBase} prospectError={params.prospectError} />
         <Card className="grid gap-3 p-5">
           <div><h2 className="text-base font-black text-[#0f172a]">Cómo decide el motor</h2><p className="mt-1 text-sm text-[#64748b]">Cada misión necesita una señal, una ventana temporal y una acción posible.</p></div>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

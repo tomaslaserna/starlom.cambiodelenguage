@@ -77,7 +77,8 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
           return (
             <button
               aria-controls="sales-missions-panel"
-              aria-label={`Abrir bandeja ${item.label}`}
+              aria-describedby={`inbox-explanation-${item.key}`}
+              aria-label={`${item.label}: ${count} ${count === 0 ? "Al día" : "pendientes"}`}
               aria-pressed={selected}
               className={cn(
                 "relative min-h-[7.5rem] overflow-hidden rounded-[18px] border p-4 text-left shadow-sm transition after:pointer-events-none after:absolute after:-right-10 after:-top-12 after:h-28 after:w-28 after:rounded-full after:bg-[#1769e8]/[0.045] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#075ac7] focus-visible:ring-offset-2",
@@ -92,7 +93,8 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
                 <span className="min-w-0">
                   <span className="block truncate text-xs font-extrabold uppercase tracking-wide text-[#526177]">{item.label}</span>
                   <span className={cn("mt-1 block text-2xl font-black tabular-nums", count === 0 ? "text-[#087a55]" : "text-[#0f172a]")}>{count}</span>
-                  <span className={cn("mt-1 block truncate text-xs", count === 0 ? "font-extrabold text-[#087a55]" : "text-[#64748b]")}>{count === 0 ? "Al día" : item.explanation}</span>
+                  <span className={cn("mt-1 block text-xs", count === 0 ? "font-extrabold text-[#087a55]" : "font-bold text-[#64748b]")}>{count === 0 ? "Al día" : `${count} pendientes`}</span>
+                  <span className="mt-1 block text-xs leading-relaxed text-[#64748b]" id={`inbox-explanation-${item.key}`}>{item.explanation}</span>
                 </span>
               </div>
               {item.key === "portfolio" ? <span className="mt-2 block text-[11px] font-bold text-[#64748b]">{formatCurrency(monthSalesTotal)} vendidos este mes</span> : null}

@@ -12,7 +12,7 @@ test("los cuatro indicadores son botones que abren bandejas derivadas de las mis
   assert.match(daily, /missionsForInbox/);
   assert.match(daily, /setActiveInbox/);
   assert.match(daily, /aria-pressed/);
-  assert.match(daily, /Abrir bandeja/i);
+  assert.match(daily, /aria-label=\{`\$\{item\.label\}: \$\{count\}/);
   assert.doesNotMatch(page, /<StatCard/);
 });
 
@@ -28,4 +28,22 @@ test("elegir una pestaña sale del filtro cruzado para evitar combinaciones conf
   assert.match(daily, /setActiveInbox\(null\)[\s\S]*setActiveLane/);
   assert.match(daily, /aria-selected={!activeInbox && activeLane === item\.lane}/);
   assert.match(page, /monthSalesTotal=/);
+});
+
+test("el Motor carga todas las señales antes de calcular si una bandeja está al día", () => {
+  assert.match(page, /getLeadFollowupAgenda\(session,\s*\{\s*limit:\s*null\s*\}\)/);
+  assert.match(page, /getPriceListFollowupSignals\(session,\s*\{\s*limit:\s*null\s*\}\)/);
+});
+
+test("una misión realizada se reprograma como mínimo para mañana", () => {
+  assert.match(page, /minFollowupOn=\{daysFromToday\(1\)\}/);
+});
+
+test("los indicadores vacíos conservan estado, cantidad y explicación accesibles", () => {
+  assert.match(daily, /aria-describedby=\{`inbox-explanation-\$\{item\.key\}`\}/);
+  assert.match(daily, /aria-label=\{`\$\{item\.label\}: \$\{count\}[^`]*\$\{count === 0 \? "Al día"/);
+  assert.match(daily, /id=\{`inbox-explanation-\$\{item\.key\}`\}/);
+  assert.match(daily, /\{count === 0 \? "Al día" : `\$\{count\} pendientes`\}/);
+  assert.match(daily, /\{item\.explanation\}/);
+  assert.doesNotMatch(daily, /count === 0 \? "Al día" : item\.explanation/);
 });

@@ -36,6 +36,12 @@ test("marcar realizada exige casilla, registra operador y reprograma siete días
   assert.match(source, /UPDATE price_list_shares[\s\S]*follow_up_on/);
 });
 
+test("el servidor rechaza reprogramar una misión para hoy", () => {
+  assert.match(source, /minimumFollowupDate/);
+  assert.match(source, /input\.nextFollowupOn < minimumFollowupDate\(today\)/);
+  assert.match(source, /a partir de mañana/i);
+});
+
 test("el estado registra si hubo una compra posterior al cierre", () => {
   assert.match(source, /s\.created_at > latest\.completed_at/);
   assert.match(source, /purchase_after_completion/);

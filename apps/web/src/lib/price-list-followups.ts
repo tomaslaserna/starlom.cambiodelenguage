@@ -109,7 +109,12 @@ export async function recordPriceListShare(session: AuthSession, input: PriceLis
   });
 }
 
-export async function getPriceListFollowupSignals(session: AuthSession): Promise<PriceListFollowupSignal[]> {
+export async function getPriceListFollowupSignals(
+  session: AuthSession,
+  options: { limit?: number | null } = {},
+): Promise<PriceListFollowupSignal[]> {
+  const limit = options.limit === undefined ? 12 : options.limit;
+  const limitClause = limit === null ? "" : " LIMIT $3";
   const result = await queryWithCompanyContext<{
     id: string;
     customer_id: string | null;
@@ -128,9 +133,8 @@ export async function getPriceListFollowupSignals(session: AuthSession): Promise
        FROM price_list_shares
       WHERE empresa_id = $1 AND seller_id = $2::uuid
         AND status = 'pendiente' AND follow_up_on <= CURRENT_DATE
-      ORDER BY follow_up_on ASC, shared_at ASC
-      LIMIT 12`,
-    [session.companyId, session.userId],
+      ORDER BY follow_up_on ASC, shared_at ASC${limitClause}`,
+    limit === null ? [session.companyId, session.userId] : [session.companyId, session.userId, limit],
     { cache: false },
   );
   const accessIds = await customerAccessIds(session);
