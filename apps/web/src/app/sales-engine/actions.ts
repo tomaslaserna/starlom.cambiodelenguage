@@ -73,11 +73,17 @@ export async function dismissCustomerRecontactAction(formData: FormData) {
   (await cookies()).set(`starlim-sound-${session.companyId}-${session.userId}`, "mission", { path: "/", sameSite: "lax", maxAge: 30 });
 }
 
-export async function markProspectContactedAction(formData: FormData) {
-  const session = await requireApiSession([{ resource: "crm", action: "ver" }]);
-  if (formData.get("contacted") !== "yes") throw new ApiError(400, "Marcá el prospecto como contactado");
-  await markProspectContacted(session, String(formData.get("prospectKey") ?? ""));
-  revalidatePath("/sales-engine");
+export async function markProspectContactedAction(_state: { error?: string }, formData: FormData) {
+  try {
+    const session = await requireApiSession([{ resource: "crm", action: "ver" }]);
+    if (formData.get("contacted") !== "yes") throw new ApiError(400, "Marcá el prospecto como contactado");
+    await markProspectContacted(session, String(formData.get("prospectKey") ?? ""));
+    revalidatePath("/sales-engine");
+    return {};
+  } catch (error) {
+    if (error instanceof ApiError) return { error: error.message };
+    throw error;
+  }
 }
 
 export async function updateProspectNotesAction(formData: FormData) {

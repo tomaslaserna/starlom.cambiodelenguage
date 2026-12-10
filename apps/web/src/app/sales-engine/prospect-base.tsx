@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useActionState, useMemo, useState } from "react";
 import { AppIcon, Button, Card, Input, Select, Textarea } from "@/components/ui";
 import { formatCurrency } from "@/lib/format";
 import type { SharedProspectBase } from "@/lib/prospect-base";
@@ -17,6 +17,23 @@ const SOURCE_LABELS = {
 function formatDate(value: string | null) {
   if (!value) return "";
   return new Intl.DateTimeFormat("es-AR", { dateStyle: "short", timeStyle: "short" }).format(new Date(value));
+}
+
+function ProspectContactForm({ prospect }: { prospect: SharedProspectBase["prospects"][number] }) {
+  const [state, action] = useActionState(markProspectContactedAction, {});
+  const disabled = prospect.contacted || !prospect.canManageAssignment;
+  return (
+    <form action={action} className="grid gap-1">
+      <input name="prospectKey" type="hidden" value={prospect.sourceKey} />
+      <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-extrabold">
+        <input checked={prospect.contacted} className="h-5 w-5 accent-[#087a55]" disabled={disabled} name="contacted" onChange={(event) => event.currentTarget.form?.requestSubmit()} type="checkbox" value="yes" />
+        Contactado
+      </label>
+      {!prospect.canManageAssignment ? <span className="text-[11px] text-[#8b5e00]">Asignado a {prospect.assignedSellerName}</span> : null}
+      {prospect.contacted ? <span className="text-[11px]" title="Quién lo contactó">{prospect.contactedBy}<br />{formatDate(prospect.contactedAt)}</span> : null}
+      {state.error ? <span className="text-[11px] font-bold text-[#b42318]">{state.error}</span> : null}
+    </form>
+  );
 }
 
 export function ProspectBasePanel({ data, errorMessage = "" }: { data: SharedProspectBase; errorMessage?: string }) {
@@ -107,14 +124,7 @@ export function ProspectBasePanel({ data, errorMessage = "" }: { data: SharedPro
                   <b>{prospect.quoteCount ?? 0}</b> presupuestos
                   {prospect.lastQuoteAmount ? <span className="block">Último: {formatCurrency(prospect.lastQuoteAmount)}</span> : null}
                 </div>
-                <form action={markProspectContactedAction} className="grid gap-1">
-                  <input name="prospectKey" type="hidden" value={prospect.sourceKey} />
-                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-extrabold">
-                    <input checked={prospect.contacted} className="h-5 w-5 accent-[#087a55]" disabled={prospect.contacted} name="contacted" onChange={(event) => event.currentTarget.form?.requestSubmit()} type="checkbox" value="yes" />
-                    Contactado
-                  </label>
-                  {prospect.contacted ? <span className="text-[11px]" title="Quién lo contactó">{prospect.contactedBy}<br />{formatDate(prospect.contactedAt)}</span> : null}
-                </form>
+                <ProspectContactForm prospect={prospect} />
               </div>
               <details className="border-t border-[#edf1f6] px-4 py-2 text-xs">
                 <summary className="cursor-pointer font-extrabold text-[#075ac7]">Observaciones y acciones</summary>

@@ -305,10 +305,11 @@ async function writeAssignment(
   candidate: MergedProspectCandidate,
   seller: ProspectSellerOption,
   eventType: "claimed" | "assigned" | "transferred",
-  previous?: StateRow,
+  previousStates: StateRow[] = [],
 ) {
   const actorName = session.displayName || session.username;
   for (const sourceKey of candidate.sourceKeys) {
+    const previous = previousStates.find((state) => state.prospect_key === sourceKey);
     await client.query(
       `INSERT INTO crm_prospect_states
          (empresa_id, prospect_key, assigned_seller_id, assigned_seller_name, assigned_at, assigned_by, updated_at)
@@ -345,7 +346,7 @@ export async function claimProspect(session: AuthSession, prospectKey: string) {
     if (current?.assigned_seller_id === session.userId) {
       return { sellerId: session.userId, sellerName: current.assigned_seller_name || session.displayName };
     }
-    return writeAssignment(client, session, candidate, { id: session.userId, name: session.displayName || session.username }, "claimed");
+    return writeAssignment(client, session, candidate, { id: session.userId, name: session.displayName || session.username }, "claimed", states);
   });
 }
 
@@ -361,7 +362,7 @@ export async function transferProspect(session: AuthSession, prospectKey: string
     const canManage = !current?.assigned_seller_id || current.assigned_seller_id === session.userId || isFullAccessRole(session.role);
     if (!canManage) throw new ApiError(403, "Prospecto asignado a otro vendedor");
     if (current?.assigned_seller_id === target.id) return { sellerId: target.id, sellerName: target.name };
-    return writeAssignment(client, session, candidate, target, current ? "transferred" : "assigned", current);
+    return writeAssignment(client, session, candidate, target, current ? "transferred" : "assigned", states);
   });
 }
 
@@ -378,7 +379,7 @@ export async function markProspectContacted(session: AuthSession, prospectKey: s
       throw new ApiError(403, "Prospecto asignado a otro vendedor");
     }
     if (!assignment?.assigned_seller_id) {
-      await writeAssignment(client, session, candidate, { id: session.userId, name: session.displayName || session.username }, "claimed");
+      await writeAssignment(client, session, candidate, { id: session.userId, name: session.displayName || session.username }, "claimed", states);
     }
     await client.query(
       `INSERT INTO crm_prospect_contacts
