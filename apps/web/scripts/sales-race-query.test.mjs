@@ -14,7 +14,10 @@ test("race query counts canonical delivered VAT-inclusive adjusted sales", async
   assert.match(code, /sales_race_participants/);
   assert.match(code, /JOIN usuario_empresa ue ON ue\.id_usuario = p\.id/);
   assert.doesNotMatch(code, /\bp\.empresa_id/);
-  assert.match(code, /seller_id/);
+  assert.match(code, /JOIN clients c ON c\.id = s\.client_id AND c\.empresa_id = s\.empresa_id/);
+  assert.match(code, /c\.origin_seller_id::text/);
+  assert.match(code, /GROUP BY[\s\S]*c\.origin_seller_id/);
+  assert.doesNotMatch(code, /GROUP BY[\s\S]*s\.seller_id/);
 });
 
 test("monthly goal rolls over idempotently and updates with an audit event", async () => {

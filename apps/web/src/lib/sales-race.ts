@@ -61,18 +61,19 @@ export async function getSalesRaceSnapshot(companyId: number, requestedPeriod?: 
       ),
       client.query<DailyRow>(
         `SELECT COALESCE(s.sale_date, s.created_at::date)::text AS business_date,
-                s.seller_id::text,
+                c.origin_seller_id::text AS seller_id,
                 COALESCE(SUM(${adjustedSalesAmountSql("s.total_amount", "s")}), 0)::text AS amount,
                 COUNT(*)::text AS sales_count,
                 MAX(COALESCE(s.sale_date::timestamp, s.created_at))::text AS last_sale_at
            FROM sales s
+           JOIN clients c ON c.id = s.client_id AND c.empresa_id = s.empresa_id
           WHERE s.empresa_id = $1
             AND ${canonicalSalesSourceSql("s")}
             AND ${normalizedOrderStatusSql("s")} = 'entregado'
             AND COALESCE(s.sale_date, s.created_at::date) >= $2::date
             AND COALESCE(s.sale_date, s.created_at::date) < $3::date
-          GROUP BY COALESCE(s.sale_date, s.created_at::date), s.seller_id
-          ORDER BY business_date, s.seller_id NULLS LAST`,
+          GROUP BY COALESCE(s.sale_date, s.created_at::date), c.origin_seller_id
+          ORDER BY business_date, c.origin_seller_id NULLS LAST`,
         [companyId, range.start, range.endExclusive],
       ),
     ]);
