@@ -12,6 +12,7 @@ const participants = [
 test("builds ranking, unassigned reconciliation and cumulative daily lines", () => {
   const snapshot = buildSalesRaceSnapshot({
     period: "2026-12-01",
+    generatedAt: "2026-12-03T12:00:00-03:00",
     goal: 30_000_000,
     participants,
     dailyRows: [
@@ -46,4 +47,22 @@ test("ties use sales count then name and zero goal remains finite", () => {
   assert.deepEqual(snapshot.participants.slice(0, 2).map((item) => item.id), ["lucas", "augusto"]);
   assert.equal(snapshot.progressPercent, 0);
   assert.ok(Number.isFinite(snapshot.progressPercent));
+});
+
+test("calendar series includes every day from month start through the generated day", () => {
+  const snapshot = buildSalesRaceSnapshot({
+    period: "2026-12-01",
+    generatedAt: "2026-12-30T12:00:00-03:00",
+    goal: 1000,
+    participants,
+    dailyRows: [
+      { date: "2026-12-01", sellerId: "fran", amount: 100, salesCount: 1, lastSaleAt: null },
+      { date: "2026-12-29", sellerId: "fran", amount: 200, salesCount: 1, lastSaleAt: null },
+    ],
+  });
+  const fran = snapshot.participants.find((item) => item.id === "fran");
+  assert.equal(fran?.series.length, 30);
+  assert.equal(fran?.series[27].amount, 100);
+  assert.equal(fran?.series[28].amount, 300);
+  assert.equal(fran?.series[29].amount, 300);
 });

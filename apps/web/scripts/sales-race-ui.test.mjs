@@ -20,6 +20,14 @@ test("live race uses visibility-aware polling and preserves stale data", async (
   assert.match(live, /useVisibilityAwarePolling/);
   assert.match(live, /intervalMs:\s*15_000/);
   assert.match(live, /refreshOnFocus:\s*true/);
+  assert.match(live, /refreshOnVisible:\s*true/);
   assert.match(live, /demorado/);
   assert.match(live, /setSnapshot/);
+});
+
+test("race explains the monthly target with actionable and auditable indicators", async () => {
+  const live = await readFile(new URL("../src/app/sales-engine/vendors/sales-race-live.tsx", import.meta.url), "utf8");
+  for (const label of ["Falta para la meta", "Días restantes", "Ritmo diario requerido", "ventas sin asignar", "Aportes de vendedores"]) {
+    assert.match(live, new RegExp(label));
+  }
 });

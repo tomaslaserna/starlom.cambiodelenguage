@@ -40,6 +40,18 @@ export type SalesRaceSnapshot = {
 const money = (value: number) => Math.round((Number.isFinite(value) ? value : 0) * 100) / 100;
 const percent = (amount: number, goal: number) => goal > 0 ? Math.round((amount / goal) * 10_000) / 100 : 0;
 
+function calendarDates(period: string, generatedAt: string) {
+  const start = new Date(`${period.slice(0, 7)}-01T00:00:00Z`);
+  const generated = new Date(`${generatedAt.slice(0, 10)}T00:00:00Z`);
+  const monthEnd = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0));
+  const end = generated < start ? start : generated > monthEnd ? monthEnd : generated;
+  const dates: string[] = [];
+  for (const cursor = new Date(start); cursor <= end; cursor.setUTCDate(cursor.getUTCDate() + 1)) {
+    dates.push(cursor.toISOString().slice(0, 10));
+  }
+  return dates;
+}
+
 export function buildSalesRaceSnapshot(input: {
   period: string;
   goal: number;
@@ -47,8 +59,9 @@ export function buildSalesRaceSnapshot(input: {
   dailyRows: SalesRaceDailyRow[];
   generatedAt?: string;
 }): SalesRaceSnapshot {
+  const generatedAt = input.generatedAt ?? new Date().toISOString();
   const participantIds = new Set(input.participants.map((item) => item.id));
-  const dates = [...new Set(input.dailyRows.map((row) => row.date))].sort();
+  const dates = calendarDates(input.period, generatedAt);
   const rowsBySeller = new Map<string, SalesRaceDailyRow[]>();
   let unassignedTotal = 0;
   let unassignedSalesCount = 0;
@@ -91,7 +104,7 @@ export function buildSalesRaceSnapshot(input: {
   const teamTotal = money(assignedTotal + unassignedTotal);
   return {
     period: input.period,
-    generatedAt: input.generatedAt ?? new Date().toISOString(),
+    generatedAt,
     goal: money(input.goal),
     teamTotal,
     assignedTotal,

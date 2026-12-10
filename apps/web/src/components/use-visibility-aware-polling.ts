@@ -7,6 +7,7 @@ type VisibilityAwarePollingOptions = {
   intervalMs: number;
   runImmediately?: boolean;
   refreshOnFocus?: boolean;
+  refreshOnVisible?: boolean;
   slowAfterMs?: number;
   slowIntervalMs?: number;
 };
@@ -18,6 +19,7 @@ export function useVisibilityAwarePolling(
     intervalMs,
     runImmediately = true,
     refreshOnFocus = false,
+    refreshOnVisible = false,
     slowAfterMs,
     slowIntervalMs,
   }: VisibilityAwarePollingOptions,
@@ -71,13 +73,19 @@ export function useVisibilityAwarePolling(
     const onVisibilityChange = () => {
       clearTimer();
       if (document.visibilityState !== "visible" || running) return;
-      // Focus and visibility often change together. Reuse a fresh result until it is due.
-      if (refreshOnFocus && Date.now() < nextRunAt) schedule();
+      if (refreshOnVisible) void run();
+      else if (Date.now() < nextRunAt) schedule();
+      else void run();
+    };
+
+    const onFocus = () => {
+      if (document.visibilityState !== "visible" || running) return;
+      if (Date.now() < nextRunAt) schedule();
       else void run();
     };
 
     document.addEventListener("visibilitychange", onVisibilityChange);
-    if (refreshOnFocus) window.addEventListener("focus", onVisibilityChange);
+    if (refreshOnFocus) window.addEventListener("focus", onFocus);
     if (runImmediately) void run();
     else schedule();
 
@@ -85,7 +93,7 @@ export function useVisibilityAwarePolling(
       active = false;
       clearTimer();
       document.removeEventListener("visibilitychange", onVisibilityChange);
-      if (refreshOnFocus) window.removeEventListener("focus", onVisibilityChange);
+      if (refreshOnFocus) window.removeEventListener("focus", onFocus);
     };
-  }, [enabled, intervalMs, runImmediately, refreshOnFocus, slowAfterMs, slowIntervalMs]);
+  }, [enabled, intervalMs, runImmediately, refreshOnFocus, refreshOnVisible, slowAfterMs, slowIntervalMs]);
 }
