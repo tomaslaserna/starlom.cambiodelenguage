@@ -13,6 +13,7 @@ import { uuidParam } from "@/lib/request-body";
 import { requirePagePermission } from "@/lib/page-auth";
 import { getBreakEvenStatus } from "@/lib/profitability";
 import { localDateIso } from "@/lib/timezone";
+import { orderFormClients } from "@/lib/customer-access";
 
 type EditOrderPageProps = {
   params: Promise<{ id: string }>;
@@ -125,7 +126,7 @@ export default async function EditOrderPage({ params }: EditOrderPageProps) {
               </p>
             ) : null}
             <OrderEntryFields
-              clients={await filterCustomerAccess(session, formData.clients)}
+              clients={await orderFormClients(session, formData.clients)}
               initialValue={initialValue}
               offers={availableOffers}
               offersEnabled={breakEven.reached}
@@ -141,4 +142,3 @@ export default async function EditOrderPage({ params }: EditOrderPageProps) {
     </ModulePage>
   );
 }
-import { filterCustomerAccess } from "@/lib/customer-access";

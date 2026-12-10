@@ -25,6 +25,14 @@ export async function filterCustomerAccess<T extends { id: string }>(session: Au
   return customers.filter(customer => allowed.has(customer.id));
 }
 
+// Cargar y corregir pedidos son operaciones internas: quien tiene el permiso
+// operativo debe poder seleccionar el mismo universo de clientes en ambas
+// pantallas, aunque la cartera comercial pertenezca a otro vendedor.
+export async function orderFormClients<T extends { id: string }>(session: AuthSession, customers: T[]): Promise<T[]> {
+  if (["vendedor", "operador"].includes(normalizeRole(session.role))) return customers;
+  return filterCustomerAccess(session, customers);
+}
+
 export async function assertCustomerAccess(session: AuthSession, customerId: string) {
   const ids = await customerAccessIds(session);
   if (ids !== null && !ids.includes(customerId)) throw new ApiError(403, "Cliente fuera de tu cartera asignada");

@@ -29,6 +29,17 @@ test('seller only receives assigned clients, including an empty portfolio',async
   rows=[{id:'own'}];
   assert.deepEqual(await access.filterCustomerAccess(session,[{id:'own'},{id:'other'}]),[{id:'own'}]);
 });
+test('order creation and editing expose the same complete customer list to operational sellers',async()=>{
+  rows=[{id:'own'}];
+  const access=load();
+  assert.equal(typeof access.orderFormClients,'function','Missing shared order-form customer policy');
+  const customers=[{id:'own',name:'Asignado'},{id:'other',name:'Cliente de otro vendedor'}];
+  assert.deepEqual(await access.orderFormClients(session,customers),customers);
+  assert.deepEqual(
+    await access.orderFormClients({...session,role:'operador',userId:'fran'},customers),
+    customers,
+  );
+});
 test('Fran operator role is restricted to assigned accounts without changing his operating permissions',async()=>{
   const access=load();
   const fran={...session,userId:'fran',role:'operador',username:'Francisco Valdes',displayName:'Francisco Valdes'};
