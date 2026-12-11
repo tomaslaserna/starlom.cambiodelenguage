@@ -80,27 +80,36 @@ test("same timestamp orders by commercial number and UUID as a deterministic tie
   ]);
 });
 
-test("partial gross collection releases the same proportion of the net commission", () => {
-  assert.deepEqual(calculateCommissionAmounts({ netCurrent: 1000, grossCurrent: 1210, grossCollected: 363, rate: 10 }), {
-    total: 100,
-    available: 30,
-    pending: 70,
+test("partial collection releases the same proportion of the commission over profit", () => {
+  assert.deepEqual(calculateCommissionAmounts({ profitCurrent: 300, grossCurrent: 1210, grossCollected: 363, rate: 10 }), {
+    total: 30,
+    available: 9,
+    pending: 21,
     collectedRatio: 0.3,
   });
 });
 
 test("commission money is rounded to cents and availability is capped between zero and total", () => {
-  assert.deepEqual(calculateCommissionAmounts({ netCurrent: 333.33, grossCurrent: 403.33, grossCollected: 999, rate: 10 }), {
+  assert.deepEqual(calculateCommissionAmounts({ profitCurrent: 333.33, grossCurrent: 403.33, grossCollected: 999, rate: 10 }), {
     total: 33.33,
     available: 33.33,
     pending: 0,
     collectedRatio: 1,
   });
-  assert.deepEqual(calculateCommissionAmounts({ netCurrent: 333.33, grossCurrent: 403.33, grossCollected: -5, rate: 10 }), {
+  assert.deepEqual(calculateCommissionAmounts({ profitCurrent: 333.33, grossCurrent: 403.33, grossCollected: -5, rate: 10 }), {
     total: 33.33,
     available: 0,
     pending: 33.33,
     collectedRatio: 0,
+  });
+});
+
+test("a sale without profit never creates a negative commission", () => {
+  assert.deepEqual(calculateCommissionAmounts({ profitCurrent: -70.38, grossCurrent: 56380, grossCollected: 56380, rate: 10 }), {
+    total: 0,
+    available: 0,
+    pending: 0,
+    collectedRatio: 1,
   });
 });
 

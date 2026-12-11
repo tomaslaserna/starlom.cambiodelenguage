@@ -45,7 +45,7 @@ export function VendorCommissionTable({ rows }: { rows: VendorCommissionRow[] })
           <DataTableHeader>
             <DataTableRow>
               <DataTableHead>Fecha</DataTableHead><DataTableHead>Cliente / remito</DataTableHead>
-              <DataTableHead>Origen</DataTableHead><DataTableHead align="right">Venta neta</DataTableHead>
+              <DataTableHead>Origen</DataTableHead><DataTableHead align="right">Ganancia base</DataTableHead>
               <DataTableHead align="right">Tasa</DataTableHead><DataTableHead align="right">Cobrable / total</DataTableHead>
               <DataTableHead>Estado</DataTableHead><DataTableHead>Acciones</DataTableHead>
             </DataTableRow>
@@ -58,7 +58,7 @@ export function VendorCommissionTable({ rows }: { rows: VendorCommissionRow[] })
                   <DataTableCell>{new Date(row.deliveredAt).toLocaleDateString("es-AR")}</DataTableCell>
                   <DataTableCell><strong className="block">{row.clientName}</strong><span className="text-xs text-slate-500">{row.saleNumber || "Venta"}</span></DataTableCell>
                   <DataTableCell>{row.cycleType === "nuevo" ? "Cliente nuevo" : row.cycleType === "recuperado" ? "Recuperado" : "Continuidad"} · {row.purchaseNumber}ª</DataTableCell>
-                  <DataTableCell align="right">{formatCurrency(row.netBase)}</DataTableCell>
+                  <DataTableCell align="right">{formatCurrency(row.profitBase)}</DataTableCell>
                   <DataTableCell align="right">{row.rate.toFixed(1)}%</DataTableCell>
                   <DataTableCell align="right"><strong>{formatCurrency(row.commissionAvailable)}</strong><span className="block text-xs text-slate-500">/ {formatCurrency(row.commissionTotal)}</span></DataTableCell>
                   <DataTableCell><StatusBadge tone={row.status === "disponible" ? "success" : row.status === "revertida" ? "danger" : row.status === "parcial" ? "warning" : "neutral"}>{row.status.replaceAll("_", " ")}</StatusBadge></DataTableCell>

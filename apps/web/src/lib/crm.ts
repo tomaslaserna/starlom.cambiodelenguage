@@ -124,9 +124,9 @@ export async function getVendorProfile(session: AuthSession): Promise<VendorProf
   );
 
   const row = result.rows[0];
-  const commissionNetBase = commissionDashboard.commissionEntries.reduce((sum, entry) => sum + entry.netBase, 0);
-  const effectiveRate = commissionNetBase > 0
-    ? commissionDashboard.commission.total / commissionNetBase * 100
+  const commissionProfitBase = commissionDashboard.commissionEntries.reduce((sum, entry) => sum + entry.profitBase, 0);
+  const effectiveRate = commissionProfitBase > 0
+    ? commissionDashboard.commission.total / commissionProfitBase * 100
     : 0;
   const topClientsResult = await queryWithCompanyContext<{
     client_id: string | null;

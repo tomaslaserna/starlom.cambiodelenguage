@@ -102,7 +102,7 @@ const datasets: Record<
   usuarios: adminDataset("/employees", "id usuario nombre_completo activo"),
   profiles: adminDataset("/employees", "id full_name active username title"),
   vendor_commissions: adminDataset("/employees/vendors", "id vendor commission_rate updated_by created_at updated_at"),
-  vendor_commission_entries: adminDataset("/sales-engine/profile", "id sale_id client_id seller_id policy_id delivered_at ownership_cycle_started_at cycle_type cycle_purchase_number net_base_snapshot gross_total_snapshot rate generated_total current_net_base current_gross_total available_current status reconciled_at created_at updated_at"),
+  vendor_commission_entries: adminDataset("/sales-engine/profile", "id sale_id client_id seller_id policy_id delivered_at ownership_cycle_started_at cycle_type cycle_purchase_number net_base_snapshot profit_base_snapshot gross_total_snapshot rate generated_total current_net_base current_profit_base current_gross_total available_current status reconciled_at created_at updated_at"),
   vendor_commission_events: adminDataset("/sales-engine/profile", "id entry_id sale_id seller_id event_type previous_available new_available available_delta occurred_at"),
   vendor_commission_policies: adminDataset("/sales-engine/profile", "id effective_from recovery_days new_first_rate new_second_rate new_recurring_rate recovered_first_rate recovered_second_rate recovered_recurring_rate created_at"),
   vendor_goals: adminDataset("/employees/vendors", "id vendor period goal_sales goal_clients updated_by created_at updated_at"),

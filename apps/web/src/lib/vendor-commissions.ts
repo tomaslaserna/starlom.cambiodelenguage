@@ -29,6 +29,7 @@ type SaleRow = {
   sale_number: string;
   delivered_at: string;
   net_current: string;
+  profit_current: string;
   gross_current: string;
   gross_collected: string;
   initial_cycle_type: "nuevo" | "recuperado";
@@ -75,11 +76,42 @@ export async function reconcileVendorCommissionsTx(
   const salesResult = await client.query<SaleRow>(
     `WITH adjustment AS (
        SELECT sid.sale_id,
-              COALESCE(SUM(CASE sid.class_name WHEN 'ND' THEN sid.amount ELSE -sid.amount END), 0) AS gross_delta
+              COALESCE(SUM(CASE sid.class_name WHEN 'ND' THEN sid.amount ELSE -sid.amount END), 0) AS gross_delta,
+              COALESCE(SUM(
+                ${netSalesAmountSql("CASE sid.class_name WHEN 'ND' THEN sid.amount ELSE -sid.amount END", "s")}
+                - CASE sid.class_name WHEN 'ND' THEN note_cost.item_cost ELSE -note_cost.item_cost END
+              ), 0) AS profit_delta
          FROM sales_internal_documents sid
+         JOIN sales s ON s.id = sid.sale_id AND s.empresa_id = sid.empresa_id
+         LEFT JOIN LATERAL (
+           SELECT COALESCE(SUM((entry->>'quantity')::numeric * COALESCE(
+             NULLIF(entry->>'unitCost', '')::numeric,
+             (SELECT MAX(original.unit_cost_snapshot)
+                FROM sale_items original
+               WHERE original.sale_id = s.id
+                 AND original.empresa_id = s.empresa_id
+                 AND original.product_id = NULLIF(entry->>'id', '')::uuid),
+             product.cost,
+             0
+           )), 0) AS item_cost
+             FROM jsonb_array_elements(sid.detail_json) entry
+             LEFT JOIN products product
+               ON product.id = NULLIF(entry->>'id', '')::uuid
+              AND product.empresa_id = sid.empresa_id
+         ) note_cost ON true
         WHERE sid.empresa_id = $1
           AND (sid.fiscal = false OR sid.operational_document_id IS NULL)
         GROUP BY sid.sale_id
+     ), sale_profit AS (
+       SELECT si.sale_id,
+              COALESCE(SUM(COALESCE(
+                si.gross_profit_snapshot,
+                si.total_amount - si.quantity * COALESCE(si.unit_cost_snapshot, product.cost, 0)
+              )), 0) AS original_profit
+         FROM sale_items si
+         LEFT JOIN products product ON product.id = si.product_id AND product.empresa_id = si.empresa_id
+        WHERE si.empresa_id = $1
+        GROUP BY si.sale_id
      ), eligible_collection AS (
        SELECT movement.sale_id,
               GREATEST(COALESCE(SUM(movement.credit - movement.debit), 0), 0) AS collected
@@ -114,6 +146,13 @@ export async function reconcileVendorCommissionsTx(
               COALESCE(s.source_net_amount, ${netSalesAmountSql("COALESCE(s.total_amount, 0)", "s")})
               + ${netSalesAmountSql("COALESCE(adjustment.gross_delta, 0)", "s")}, 0
             )::text AS net_current,
+            (
+              COALESCE(
+                s.source_net_amount - s.source_cost_amount,
+                sale_profit.original_profit,
+                0
+              ) + COALESCE(adjustment.profit_delta, 0)
+            )::text AS profit_current,
             GREATEST(COALESCE(s.total_amount, 0) + COALESCE(adjustment.gross_delta, 0), 0)::text AS gross_current,
             LEAST(
               GREATEST(COALESCE(eligible_collection.collected, 0), 0),
@@ -143,6 +182,7 @@ export async function reconcileVendorCommissionsTx(
        LEFT JOIN vendor_commission_entries existing_entry
          ON existing_entry.empresa_id = s.empresa_id AND existing_entry.sale_id = s.id
        LEFT JOIN adjustment ON adjustment.sale_id = s.id
+       LEFT JOIN sale_profit ON sale_profit.sale_id = s.id
        LEFT JOIN eligible_collection ON eligible_collection.sale_id = s.id
        LEFT JOIN LATERAL (
          SELECT MIN(event.created_at) AS delivered_at
@@ -213,7 +253,7 @@ export async function reconcileVendorCommissionsTx(
     );
     await client.query(
       `UPDATE vendor_commission_entries
-          SET generated_total = 0, current_net_base = 0, current_gross_total = 0,
+          SET generated_total = 0, current_net_base = 0, current_profit_base = 0, current_gross_total = 0,
               available_current = 0, status = 'revertida', reconciled_at = now(), updated_at = now()
         WHERE empresa_id = $1 AND sale_id = ANY($2::uuid[])`,
       [companyId, zeroedSaleIds],
@@ -240,6 +280,7 @@ export async function reconcileVendorCommissionsTx(
       deliveredAt: row.delivered_at,
       saleNumber: row.sale_number,
       netCurrent: number(row.net_current),
+      profitCurrent: number(row.profit_current),
       grossCurrent: number(row.gross_current),
       initialCycleType: row.initial_cycle_type,
       ownershipCycleStartedAt: row.ownership_cycle_started_at,
@@ -252,7 +293,7 @@ export async function reconcileVendorCommissionsTx(
     if (Date.parse(sale.deliveredAt) < firstEffectiveFrom) continue;
     const policyVersion = versionForSale(sale);
     const amounts = calculateCommissionAmounts({
-      netCurrent: sale.netCurrent,
+      profitCurrent: sale.profitCurrent,
       grossCurrent: sale.grossCurrent,
       grossCollected: grossCollected.get(sale.saleId) ?? 0,
       rate: sale.rate,
@@ -272,27 +313,29 @@ export async function reconcileVendorCommissionsTx(
     const upserted = await client.query<{ id: string }>(
       `INSERT INTO vendor_commission_entries (
          empresa_id, sale_id, client_id, seller_id, policy_id, delivered_at, ownership_cycle_started_at,
-         cycle_type, cycle_purchase_number, net_base_snapshot, gross_total_snapshot,
-         rate, generated_total, current_net_base, current_gross_total, available_current, status
-       ) VALUES ($1,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::timestamptz,$7::timestamptz,$8,$9,$10,$11,$12,$13,$10,$11,$14,$15)
+         cycle_type, cycle_purchase_number, net_base_snapshot, profit_base_snapshot, gross_total_snapshot,
+         rate, generated_total, current_net_base, current_profit_base, current_gross_total, available_current, status
+       ) VALUES ($1,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::timestamptz,$7::timestamptz,$8,$9,$10,$11,$12,$13,$14,$10,$11,$12,$15,$16)
        ON CONFLICT (empresa_id, sale_id) DO UPDATE SET
          seller_id = EXCLUDED.seller_id, client_id = EXCLUDED.client_id,
          policy_id = EXCLUDED.policy_id,
          cycle_type = EXCLUDED.cycle_type, cycle_purchase_number = EXCLUDED.cycle_purchase_number,
          rate = EXCLUDED.rate, generated_total = EXCLUDED.generated_total,
-         current_net_base = EXCLUDED.current_net_base, current_gross_total = EXCLUDED.current_gross_total,
+         current_net_base = EXCLUDED.current_net_base, current_profit_base = EXCLUDED.current_profit_base,
+         current_gross_total = EXCLUDED.current_gross_total,
          available_current = EXCLUDED.available_current,
          status = CASE
            WHEN EXCLUDED.current_net_base <= 0.005 THEN 'revertida'
-           WHEN vendor_commission_entries.net_base_snapshot <> EXCLUDED.current_net_base
+           WHEN (vendor_commission_entries.net_base_snapshot <> EXCLUDED.current_net_base
+             OR vendor_commission_entries.profit_base_snapshot <> EXCLUDED.current_profit_base)
              AND EXCLUDED.status <> 'disponible' THEN 'ajustada'
            ELSE EXCLUDED.status
          END,
          reconciled_at = now(), updated_at = now()
        RETURNING id::text`,
       [companyId, sale.saleId, sale.clientId, sale.sellerId, policyVersion.row.id, sale.deliveredAt,
-        sale.ownershipCycleStartedAt, sale.cycleType, sale.cyclePurchaseNumber, sale.netCurrent, sale.grossCurrent,
-        sale.rate, amounts.total, amounts.available, status],
+        sale.ownershipCycleStartedAt, sale.cycleType, sale.cyclePurchaseNumber, sale.netCurrent, sale.profitCurrent,
+        sale.grossCurrent, sale.rate, amounts.total, amounts.available, status],
     );
     const oldAvailable = number(previous.rows[0]?.available_current);
     const availableDelta = Math.round((amounts.available - oldAvailable) * 100) / 100;

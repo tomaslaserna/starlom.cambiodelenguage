@@ -17,6 +17,7 @@ export type CommissionSale = {
   deliveredAt: string;
   saleNumber: string;
   netCurrent: number;
+  profitCurrent: number;
   grossCurrent: number;
   initialCycleType?: "nuevo" | "recuperado";
   ownershipCycleStartedAt?: string;
@@ -29,7 +30,7 @@ export type ClassifiedCommissionSale = CommissionSale & {
 };
 
 export type CommissionAmountInput = {
-  netCurrent: number;
+  profitCurrent: number;
   grossCurrent: number;
   grossCollected: number;
   rate: number;
@@ -125,11 +126,11 @@ export function classifyCommissionSalesWithPolicy(
 }
 
 export function calculateCommissionAmounts(input: CommissionAmountInput): CommissionAmounts {
-  const netCurrent = Math.max(0, Number.isFinite(input.netCurrent) ? input.netCurrent : 0);
+  const profitCurrent = Math.max(0, Number.isFinite(input.profitCurrent) ? input.profitCurrent : 0);
   const grossCurrent = Math.max(0, Number.isFinite(input.grossCurrent) ? input.grossCurrent : 0);
   const grossCollected = Math.max(0, Number.isFinite(input.grossCollected) ? input.grossCollected : 0);
   const rate = Math.max(0, Number.isFinite(input.rate) ? input.rate : 0);
-  const total = money(netCurrent * rate / 100);
+  const total = money(profitCurrent * rate / 100);
   const collectedRatio = grossCurrent > 0 ? Math.min(grossCollected / grossCurrent, 1) : 0;
   const available = money(total * collectedRatio);
   return { total, available, pending: money(total - available), collectedRatio };

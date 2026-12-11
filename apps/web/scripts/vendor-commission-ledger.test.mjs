@@ -26,6 +26,10 @@ test("commission reconciliation is tenant-scoped, idempotent and based on operat
   assert.match(source, /ownership_cycle_started_at/);
   assert.match(source, /prior_adjustment\.gross_delta/);
   assert.match(source, /source_net_amount/);
+  assert.match(source, /gross_profit_snapshot/);
+  assert.match(source, /profit_current/);
+  assert.match(source, /profitCurrent:\s*number\(row\.profit_current\)/);
+  assert.match(source, /calculateCommissionAmounts\(\{[\s\S]*profitCurrent:\s*sale\.profitCurrent/);
   assert.doesNotMatch(source, /\b(?:s|prior)\.net_amount\b/);
 });
 

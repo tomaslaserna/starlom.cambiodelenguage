@@ -25,7 +25,7 @@ export type VendorCommissionRow = {
   deliveredAt: string;
   cycleType: "nuevo" | "recuperado" | "continuidad";
   purchaseNumber: number;
-  netBase: number;
+  profitBase: number;
   grossTotal: number;
   rate: number;
   commissionTotal: number;
@@ -191,13 +191,13 @@ export async function getVendorProfileDashboard(
     queryWithCompanyContext<{
       sale_id: string; sale_number: string; client_id: string; client_name: string; client_phone: string;
       delivered_at: string; cycle_type: "nuevo" | "recuperado" | "continuidad"; cycle_purchase_number: string;
-      current_net_base: string; current_gross_total: string; rate: string; generated_total: string;
+      current_profit_base: string; current_gross_total: string; rate: string; generated_total: string;
       available_current: string; status: string;
     }>(session.companyId, `
       SELECT vce.sale_id::text, COALESCE(s.sale_number, '') AS sale_number,
              vce.client_id::text, COALESCE(c.display_name, c.legal_name, s.client_name, '') AS client_name,
              COALESCE(c.phone, '') AS client_phone, vce.delivered_at::text,
-             vce.cycle_type, vce.cycle_purchase_number::text, vce.current_net_base::text,
+             vce.cycle_type, vce.cycle_purchase_number::text, vce.current_profit_base::text,
              vce.current_gross_total::text, vce.rate::text, vce.generated_total::text,
              vce.available_current::text, vce.status
         FROM vendor_commission_entries vce
@@ -214,7 +214,7 @@ export async function getVendorProfileDashboard(
          AND COALESCE(s.sale_date, s.created_at::date) >= DATE '2026-12-01'
     `, [session.companyId]) : Promise.resolve({ rows: [{ count: "0" }] }),
     queryWithCompanyContext<{ released: string }>(session.companyId, `
-      SELECT COALESCE(SUM(GREATEST(event.available_delta, 0)), 0)::text AS released
+      SELECT GREATEST(COALESCE(SUM(event.available_delta), 0), 0)::text AS released
         FROM vendor_commission_events event
        WHERE event.empresa_id = $1 AND event.seller_id = $2::uuid
          AND event.occurred_at >= date_trunc('month', CURRENT_DATE)
@@ -237,7 +237,7 @@ export async function getVendorProfileDashboard(
     saleId: row.sale_id, saleNumber: row.sale_number, clientId: row.client_id,
     clientName: row.client_name, clientPhone: row.client_phone, deliveredAt: row.delivered_at,
     cycleType: row.cycle_type, purchaseNumber: Number(row.cycle_purchase_number),
-    netBase: Number(row.current_net_base), grossTotal: Number(row.current_gross_total), rate: Number(row.rate),
+    profitBase: Number(row.current_profit_base), grossTotal: Number(row.current_gross_total), rate: Number(row.rate),
     commissionTotal: Number(row.generated_total), commissionAvailable: Number(row.available_current), status: row.status,
   }));
   const total = commissionEntries.reduce((sum, row) => sum + row.commissionTotal, 0);

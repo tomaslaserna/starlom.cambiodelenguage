@@ -40,7 +40,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
 
         <Card className="overflow-hidden border-blue-200 bg-gradient-to-br from-blue-700 to-blue-900 text-white">
           <CardContent className="grid gap-4 p-6 sm:grid-cols-[1fr_auto] sm:items-end">
-            <div><span className="text-xs font-bold uppercase tracking-[0.18em] text-blue-100">Comisión cobrable</span><strong className="mt-2 block text-3xl font-black sm:text-4xl">{formatCurrency(commission.available)} <span className="text-xl font-semibold text-blue-200">/ {formatCurrency(commission.total)}</span></strong><p className="mt-2 text-sm text-blue-100">El primer importe ya está respaldado por cobros. El segundo es la comisión total generada por ventas vigentes.</p></div>
+            <div><span className="text-xs font-bold uppercase tracking-[0.18em] text-blue-100">Comisión cobrable</span><strong className="mt-2 block text-3xl font-black sm:text-4xl">{formatCurrency(commission.available)} <span className="text-xl font-semibold text-blue-200">/ {formatCurrency(commission.total)}</span></strong><p className="mt-2 text-sm text-blue-100">El porcentaje se aplica sobre la ganancia de cada venta. El primer importe ya está respaldado por cobros; el segundo es la comisión total generada.</p></div>
             <div className="grid grid-cols-2 gap-3 text-right text-sm"><div><span className="block text-blue-200">Generada este mes</span><strong>{formatCurrency(commission.generatedThisMonth)}</strong></div><div><span className="block text-blue-200">Cobrable este mes</span><strong>{formatCurrency(commission.releasedThisMonth)}</strong></div></div>
           </CardContent>
         </Card>
@@ -60,7 +60,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
 
         <Card id="ventas-propias"><CardContent className="grid gap-4 p-5"><div><h2 className="text-lg font-black text-slate-900">Ventas propias del mes</h2><p className="text-sm text-slate-500">Ventas entregadas de clientes cuyo cierre pertenece a {dashboard.seller.name}. El total incluye IVA, contempla notas de crédito y débito, y coincide con la Carrera de Ventas.</p></div><VendorOwnSalesTable rows={dashboard.ownSalesThisMonth} /></CardContent></Card>
 
-        <Card><CardContent className="grid gap-4 p-5"><div><h2 className="text-lg font-black text-slate-900">Detalle de comisiones</h2><p className="text-sm text-slate-500">Cada fila explica qué venta generó la comisión y cuánto ya se liberó por cobros.</p></div><VendorCommissionTable rows={dashboard.commissionEntries} /></CardContent></Card>
+        <Card><CardContent className="grid gap-4 p-5"><div><h2 className="text-lg font-black text-slate-900">Detalle de comisiones</h2><p className="text-sm text-slate-500">Cada fila muestra la ganancia usada como base, la tasa aplicada y cuánto ya se liberó por cobros.</p></div><VendorCommissionTable rows={dashboard.commissionEntries} /></CardContent></Card>
       </div>
     </ModulePage>
   );
