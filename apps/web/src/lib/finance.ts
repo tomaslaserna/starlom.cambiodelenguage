@@ -239,6 +239,20 @@ export async function getDividendSheet(companyId: number) {
   };
 }
 
+export function readEcheqReconciliationIssues(companyId: number) {
+  return queryWithCompanyContext<{
+    payment_id: string; reference: string; payment_amount: string; cheque_amount: string; difference: string;
+  }>(companyId,
+    `SELECT payment.id::text AS payment_id, COALESCE(payment.reference, '') AS reference,
+       payment.amount::text AS payment_amount, SUM(cheque.amount)::text AS cheque_amount,
+       (SUM(cheque.amount) - payment.amount)::text AS difference
+     FROM admin_echeqs cheque JOIN payments payment
+       ON payment.empresa_id=cheque.empresa_id AND payment.id=cheque.payment_id
+     WHERE cheque.empresa_id=$1 GROUP BY payment.id, payment.reference, payment.amount
+     HAVING ABS(SUM(cheque.amount) - payment.amount) >= 0.01 ORDER BY payment.payment_date, payment.id`,
+    [companyId]);
+}
+
 export async function getTreasuryBalances(companyId: number) {
   const asOf = localDateIso();
   const result = { rows: await readTreasuryAccounts(companyId, asOf) };
@@ -292,28 +306,7 @@ export async function getTreasuryBalances(companyId: number) {
         ORDER BY cheque.due_date, cheque.id`,
       [companyId],
     ),
-    queryWithCompanyContext<{
-      payment_id: string;
-      reference: string;
-      payment_amount: string;
-      cheque_amount: string;
-      difference: string;
-    }>(
-      companyId,
-      `SELECT payment.id::text AS payment_id,
-              COALESCE(payment.reference, '') AS reference,
-              payment.amount::text AS payment_amount,
-              SUM(cheque.amount)::text AS cheque_amount,
-              (SUM(cheque.amount) - payment.amount)::text AS difference
-         FROM admin_echeqs cheque
-         JOIN payments payment
-           ON payment.empresa_id = cheque.empresa_id AND payment.id = cheque.payment_id
-        WHERE cheque.empresa_id = $1
-        GROUP BY payment.id, payment.reference, payment.amount
-       HAVING ABS(SUM(cheque.amount) - payment.amount) >= 0.01
-        ORDER BY payment.payment_date, payment.id`,
-      [companyId],
-    ),
+    readEcheqReconciliationIssues(companyId),
   ]);
 
   const accounts = result.rows.map((row) => ({
@@ -387,6 +380,20 @@ export type TreasuryAccountOption = {
   name: string;
   accountType: "cash" | "bank" | "wallet" | "other";
 };
+
+export async function readTreasuryPeriodMovements(companyId: number, period: Period, asOf: string) {
+  const { currentStart, nextStart } = periodBounds(period);
+  const { rows } = await queryWithCompanyContext<{
+    id: string; accountId: string; account: string; currency: string; date: string; direction: "inflow" | "outflow";
+    cents: string; concept: string; sourceType: string; sourceId: string; reference: string;
+  }>(companyId, `SELECT m.id::text, a.id::text AS "accountId", a.name AS account, a.currency,
+      m.movement_date::text AS date, m.direction, (m.amount*100)::bigint::text AS cents,
+      m.concept, m.source_type AS "sourceType", m.source_id AS "sourceId", m.reference
+    FROM admin_treasury_movements m JOIN admin_treasury_accounts a ON a.empresa_id=m.empresa_id AND a.id=m.account_id
+    WHERE m.empresa_id=$1 AND m.movement_date >= $2::date AND m.movement_date < $3::date AND m.movement_date <= $4::date
+    ORDER BY m.movement_date DESC, m.id DESC`, [companyId,currentStart,nextStart,asOf], { cache: false });
+  return rows;
+}
 
 /** Opciones activas que pueden recibir un cobro desde Cuentas corrientes. */
 export async function getTreasuryAccountOptions(companyId: number): Promise<TreasuryAccountOption[]> {

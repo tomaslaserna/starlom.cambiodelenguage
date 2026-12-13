@@ -5,12 +5,16 @@ import { localDateIso } from '@/lib/timezone';
 export const validCustomerPaymentSql = (alias: string) => `COALESCE(${alias}.status::text, 'registrado') = 'registrado'
   AND COALESCE(${alias}.entity_type, 'cliente') = 'cliente'`;
 
-export async function readTreasuryAccounts(companyId: number, asOf = localDateIso()) {
+export async function readTreasuryAccounts(companyId: number, asOf = localDateIso(), allCurrencies = false) {
   const result = await queryWithCompanyContext<{
     account_id: string; account: string; account_type: string; balance: string;
     movements: string; statement_date: string | null; future_amount: string; operating_outflows: string;
+    currency: string; institution: string; last_activity: string | null;
   }>(companyId, `
-    SELECT account.id::text AS account_id, account.name AS account, account.account_type,
+    SELECT account.id::text AS account_id, account.name AS account, account.account_type, account.currency,
+      COALESCE(to_jsonb(account)->>'institution', '') AS institution,
+      (SELECT MAX(m.movement_date)::text FROM admin_treasury_movements m
+       WHERE m.empresa_id=account.empresa_id AND m.account_id=account.id AND m.movement_date <= $2::date) AS last_activity,
       (COALESCE(reconciliation.statement_balance, 0) + COALESCE(movements.signed_amount, 0))::text AS balance,
       COALESCE(movements.movement_count, 0)::text AS movements,
       reconciliation.statement_date::text,
@@ -36,8 +40,8 @@ export async function readTreasuryAccounts(companyId: number, asOf = localDateIs
       WHERE movement.empresa_id = account.empresa_id AND movement.account_id = account.id
         AND ${afterReconciliationSql('movement','reconciliation')}
     ) movements ON TRUE
-    WHERE account.empresa_id = $1 AND account.active = TRUE
-    ORDER BY account.account_type, account.name`, [companyId, asOf]);
+    WHERE account.empresa_id = $1 AND account.active = TRUE AND ($3::boolean OR account.currency='ARS')
+    ORDER BY account.currency, account.account_type, account.name, account.id`, [companyId, asOf, allCurrencies]);
   return result.rows;
 }
 

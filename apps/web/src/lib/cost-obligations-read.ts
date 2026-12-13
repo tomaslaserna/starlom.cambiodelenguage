@@ -4,6 +4,21 @@ import { readCostObligations, type CostSql } from "./cost-obligations-core.ts";
 
 import type { ErpCostState } from "./monthly-cost-erp-domain.ts";
 
+/** Supplemental VAT and settlement details accompany the recognized cost in the monthly ledger. */
+export async function readOccasionalExpenses(tx: CostSql, companyId: number, month: string) {
+  const { rows } = await tx.query<{
+    costId: string; detail: string; date: string; gross: string; recognized: string; vatCredit: string;
+    settlement: "paid" | "pending"; obligationId: string | null; movementId: string | null;
+  }>(`SELECT cost_id AS "costId", detail, expense_date::text AS date, gross_cents::text AS gross,
+      (CASE WHEN vat_recoverable THEN net_cents ELSE gross_cents END)::text AS recognized,
+      (CASE WHEN vat_recoverable THEN vat_cents ELSE 0 END)::text AS "vatCredit",
+      settlement_state AS settlement, obligation_id::text AS "obligationId", movement_id::text AS "movementId"
+    FROM admin_occasional_expenses WHERE empresa_id=$1 AND expense_date >= ($2||'-01')::date
+      AND expense_date < ($2||'-01')::date + interval '1 month' ORDER BY expense_date DESC, request_id`,
+    [companyId, month]);
+  return rows;
+}
+
 export async function readCostPaymentWorkspace(
   tx: CostSql,
   companyId: number,

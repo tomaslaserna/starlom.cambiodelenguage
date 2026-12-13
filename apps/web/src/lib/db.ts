@@ -1,8 +1,22 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
 import { envValue, getDatabaseEnv } from "@/lib/env";
 import { BUSINESS_TIME_ZONE } from "@/lib/timezone";
 
 let pool: Pool | null = null;
+let readSnapshot: AsyncLocalStorage<{ companyId: number; client: PoolClient }> | undefined;
+
+function snapshotClient(companyId: number) {
+  const snapshot = readSnapshot?.getStore();
+  if (snapshot && snapshot.companyId !== companyId) throw Error("Empresa distinta en la lectura");
+  return snapshot?.client;
+}
+
+// Composed financial readers must see the same committed payments and balances.
+export function withCompanyReadSnapshot<T>(companyId: number, read: () => Promise<T>) {
+  const storage = readSnapshot ??= new AsyncLocalStorage();
+  return withCompanyContext(companyId, client => storage.run({ companyId, client }, read), true);
+}
 
 const READ_CACHE_TTL_MS = 90_000;
 const READ_QUERY_RETRY_DELAY_MS = 250;
@@ -133,6 +147,8 @@ export async function queryWithCompanyContext<T extends QueryResultRow>(
   params: unknown[] = [],
   options: { cache?: boolean } = {},
 ) {
+  const snapshot = snapshotClient(companyId);
+  if (snapshot) return snapshot.query<T>(sql, params);
   const readOnly = isCacheableRead(sql);
   const stockRead = /\bstock_movements\b/i.test(sql);
   const cacheable = options.cache !== false && readOnly && !stockRead;
@@ -187,7 +203,10 @@ export async function queryWithCompanyContext<T extends QueryResultRow>(
 export async function withCompanyContext<T>(
   companyId: number,
   callback: (client: PoolClient) => Promise<T>,
+  readOnlySnapshot = false,
 ) {
+  const snapshot = snapshotClient(companyId);
+  if (snapshot) return callback(snapshot);
   const client = await getDbPool().connect();
   const originalQuery = client.query.bind(client) as PoolClient["query"];
   const mutatedTables = new Set<string>();
@@ -200,7 +219,7 @@ export async function withCompanyContext<T>(
   }) as PoolClient["query"];
 
   try {
-    await originalQuery("BEGIN");
+    await originalQuery(readOnlySnapshot ? "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" : "BEGIN");
     await originalQuery("SELECT set_config('app.current_empresa_id', $1, true)", [
       String(companyId),
     ]);
