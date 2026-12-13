@@ -13,6 +13,7 @@ import { canonicalSalesSourceSql } from "@/lib/sales-source-sql";
 import { netSalesAmountSql } from "@/lib/sales-vat";
 import { payrollDuplicateEmployeeSql } from "@/lib/operating-cost-source";
 import { monthlyCostAdjustment, monthlyPayrollPayables } from "@/lib/monthly-cost-ledger";
+import { openSupplierPurchaseSql, supplierBalanceSql } from "@/lib/supplier-payments-core";
 
 function monthBounds(date = new Date()) {
   const month = currentMonth(date);
@@ -59,6 +60,7 @@ export async function getAdminMetrics(companyId: number, period?: Period): Promi
 }
 
 async function loadAdminMetrics(companyId: number, bounds = monthBounds()): Promise<AdminMetrics> {
+  const adjustment = await monthlyCostAdjustment(companyId, bounds.currentStart, bounds.nextStart);
   const result = await queryWithCompanyContext<{
     sales_current: string;
     sales_previous: string;
@@ -137,14 +139,20 @@ async function loadAdminMetrics(companyId: number, bounds = monthBounds()): Prom
           COALESCE(SUM(cost_amount) FILTER (WHERE event_date >= $1 AND event_date < $2), 0) AS gross_cost_previous
         FROM sales_events
       ),
-      open_sales AS (
-        SELECT GREATEST(COALESCE(SUM(cam.debit - cam.credit), 0), 0) AS open_sales_total
+      customer_balances AS (
+        SELECT cam.client_id, COALESCE(SUM(cam.debit),0) - COALESCE(SUM(cam.credit),0) AS balance
         FROM current_account_movements cam
         LEFT JOIN sales account_sale
           ON account_sale.id = cam.sale_id AND account_sale.empresa_id = cam.empresa_id
         WHERE cam.empresa_id = $4
           AND cam.entity_type = 'cliente'
+          AND cam.client_id IS NOT NULL
           AND ${activeAccountMovementWhereSql("cam", "account_sale")}
+        GROUP BY cam.client_id
+      ),
+      open_sales AS (
+        SELECT COALESCE(SUM(ROUND(balance,2)) FILTER (WHERE balance > 0.005),0) AS open_sales_total
+        FROM customer_balances
       ),
       payments_summary AS (
         SELECT
@@ -214,22 +222,21 @@ async function loadAdminMetrics(companyId: number, bounds = monthBounds()): Prom
              collections_current::text, collections_previous::text,
              ROUND(gross_cost_current::numeric,2)::text AS gross_cost_current, ROUND(gross_cost_previous::numeric,2)::text AS gross_cost_previous,
              ROUND(stock_value::numeric,2)::text AS stock_value, stock_units::text, stock_products::text, stock_missing_costs::text, missing_cost_sales::text,
-             (operating_costs_current + salaries_current)::text AS operating_costs_current,
-             operating_costs_current::text AS scheduled_costs_current,
-             salaries_current::text AS payroll_costs_current,
+             ROUND(operating_costs_current + salaries_current + $5::numeric + $6::numeric,2)::text AS operating_costs_current,
+             ROUND(operating_costs_current + $5::numeric,2)::text AS scheduled_costs_current,
+             ROUND(salaries_current + $6::numeric,2)::text AS payroll_costs_current,
              purchases_current::text,
              ROUND(open_sales_total::numeric,2)::text AS open_sales_total, open_purchases_total::text
       FROM sales_summary, open_sales, payments_summary, stock, operating, salaries, purchases
     `,
-    [bounds.previousStart, bounds.currentStart, bounds.nextStart, companyId],
+    [bounds.previousStart, bounds.currentStart, bounds.nextStart, companyId, adjustment.expenses, adjustment.salaries],
   );
 
   const row = result.rows[0];
   const salesCurrent = Number(row.sales_current);
   const salesPrevious = Number(row.sales_previous);
   const grossCostCurrent = Number(row.gross_cost_current);
-  const costAdjustment = await monthlyCostAdjustment(companyId,bounds.currentStart,bounds.nextStart);
-  const operatingCosts = Number(row.operating_costs_current)+costAdjustment.total;
+  const operatingCosts = Number(row.operating_costs_current);
 
   return {
     period: bounds,
@@ -250,8 +257,8 @@ async function loadAdminMetrics(companyId: number, bounds = monthBounds()): Prom
       grossCost: grossCostCurrent,
       grossProfit: salesCurrent - grossCostCurrent,
       operatingCosts,
-      scheduledCosts: Number(row.scheduled_costs_current ?? 0)+costAdjustment.expenses,
-      payrollCosts: Number(row.payroll_costs_current ?? 0)+costAdjustment.salaries,
+      scheduledCosts: Number(row.scheduled_costs_current),
+      payrollCosts: Number(row.payroll_costs_current),
       operatingResult: salesCurrent - grossCostCurrent - operatingCosts,
     },
     stock: {
@@ -518,6 +525,8 @@ type PayableSourceRow = {
 };
 
 export async function getAccountsPayable(companyId: number, today = localDateIso(), dailyCosts?: CostObligation[]) {
+  const schedules = await queryWithCompanyContext<{available: boolean}>(companyId,
+    "SELECT to_regclass('public.admin_supplier_payment_operations') IS NOT NULL AS available", [], {cache:false});
   const purchases = await queryWithCompanyContext<{
     id: string;
     provider: string;
@@ -537,7 +546,7 @@ export async function getAccountsPayable(companyId: number, today = localDateIso
              COALESCE(p.description, 'Compra pendiente') AS concept,
              p.total_amount::text AS total,
              COALESCE(p.paid_amount, 0)::text AS paid,
-             GREATEST(p.total_amount - COALESCE(p.paid_amount, 0), 0)::text AS balance,
+             (${supplierBalanceSql})::text AS balance,
              CASE WHEN $2::boolean THEN p.due_date ELSE COALESCE(p.due_date, p.purchase_date) END::text AS date,
              p.status AS status,
              COALESCE(scheduled.scheduled_amount, 0)::text AS scheduled_amount,
@@ -549,14 +558,13 @@ export async function getAccountsPayable(companyId: number, today = localDateIso
  SELECT COALESCE(NULLIF(req.metadata->>'amount','')::numeric,req.monto,0) AS amount,NULLIF(req.metadata->>'date','') AS date
  FROM app_solicitudes req WHERE req.empresa_id=p.empresa_id AND req.estado='pendiente'
  AND req.metadata->>'action'='supplier_payment' AND req.metadata->>'purchaseId'=p.id::text
- ${process.env.UNIFIED_PAYMENTS_ENABLED === 'true' ? `UNION ALL
+ ${schedules.rows[0].available ? `UNION ALL
  SELECT (o.amount_cents-o.paid_cents)::numeric/100,o.due_date::text FROM admin_supplier_payment_operations o
  WHERE o.empresa_id=p.empresa_id AND o.purchase_id=p.id AND o.intent='schedule' AND o.paid_cents<o.amount_cents` : ''}
  ) plans
  ) scheduled ON true
       WHERE p.empresa_id = $1
-        AND p.status = 'recibida'
-        AND GREATEST(p.total_amount - COALESCE(p.paid_amount, 0), 0) > 0
+        AND ${openSupplierPurchaseSql}
       ORDER BY COALESCE(p.due_date, p.purchase_date) ASC NULLS LAST, p.created_at ASC
     `,
     [companyId, dailyCosts !== undefined],
@@ -636,13 +644,13 @@ export async function getAccountsPayable(companyId: number, today = localDateIso
       SELECT id,
              'AFIP / Contador' AS provider,
              impuesto || ' - periodo ' || periodo::text AS concept,
-             monto_estimado::text AS balance,
+             NULLIF(monto_estimado,0)::text AS balance,
              vencimiento::text AS date,
              estado AS status
       FROM admin_obligaciones_fiscales
       WHERE empresa_id = $1
         AND estado IN ('pendiente','vencido','revisar')
-        AND (monto_estimado > 0 OR ($2::boolean AND monto_estimado IS NULL))
+        AND (monto_estimado > 0 OR ($2::boolean AND COALESCE(monto_estimado,0)=0))
       ORDER BY vencimiento ASC, id ASC
     `,
     [companyId, dailyCosts !== undefined],
@@ -687,10 +695,10 @@ export async function getAccountsPayable(companyId: number, today = localDateIso
   const expenseObligations = (dailyCosts ?? await readMonthlyExpenseObligations(companyId)).filter(o => !o.cancelled);
   const versionedPayroll = await monthlyPayrollPayables(companyId,currentStart.slice(0,7),expenseObligations);
   const data: PayableSourceRow[] = [
-    ...expenseObligations.filter(o => dailyCosts || o.balanceCents > 0).map(o => ({
+    ...(dailyCosts ?? expenseObligations.filter(o => o.balanceCents > 0)).map(o => ({
       id: o.id, provider: o.concept, concept: `Costo de ${o.month}`, total: o.amountCents / 100,
       paid: o.paidCents / 100, balance: o.balanceCents / 100, date: o.dueDate,
-      status: o.instrumented ? "instrumented" : o.balanceCents === 0 ? "paid" : o.paidCents ? "partial" : "pendiente",
+      status: o.cancelled ? "cancelled" : o.instrumented ? "instrumented" : o.balanceCents === 0 ? "paid" : o.paidCents ? "partial" : "pendiente",
       costId: o.costId, scheduledAmount: 0, scheduledDate: null, source: "costo_mensual",
     })),
     ...issuedCheques.rows.map((row) => ({

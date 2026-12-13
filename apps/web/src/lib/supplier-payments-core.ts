@@ -1,4 +1,6 @@
 import type {CostSql} from './cost-obligations-core.ts';
+export const supplierBalanceSql = "p.total_amount - COALESCE(p.paid_amount, 0)";
+export const openSupplierPurchaseSql = `p.status <> 'cancelada' AND (${supplierBalanceSql}) > 0.005`;
 export type SupplierInput={intent:'schedule'|'pay';purchaseId:string;requestId:string;accountId?:string;date:string;amountCents:number;expectedPaidCents:number};
 const uuid=(v:string)=>typeof v==='string'&&/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(v);
 export async function writeSupplierPayment(tx:CostSql,companyId:number,actor:string,b:SupplierInput,today:string){
@@ -34,7 +36,19 @@ export async function writeSupplierPayment(tx:CostSql,companyId:number,actor:str
  return {id:b.requestId};
 }
 export async function readSupplierPayments(tx:CostSql,companyId:number){
- const rows=await tx.query<{id:string;name:string;number:string;balanceCents:string;paidCents:string;scheduledDate:string|null;scheduledCents:string;legacy:boolean}>(`SELECT p.id,coalesce(s.display_name,'Proveedor') name,coalesce(p.purchase_number,p.id::text) number,((p.total_amount-coalesce(p.paid_amount,0))*100)::bigint::text "balanceCents",(coalesce(p.paid_amount,0)*100)::bigint::text "paidCents",o.due_date::text "scheduledDate",coalesce(o.amount_cents-o.paid_cents,0)::text "scheduledCents",EXISTS(SELECT 1 FROM app_solicitudes r WHERE r.empresa_id=p.empresa_id AND r.estado='pendiente' AND r.metadata->>'action'='supplier_payment' AND r.metadata->>'purchaseId'=p.id::text) legacy FROM purchases p LEFT JOIN suppliers s ON s.id=p.supplier_id AND s.empresa_id=p.empresa_id LEFT JOIN admin_supplier_payment_operations o ON o.empresa_id=p.empresa_id AND o.purchase_id=p.id AND o.intent='schedule' AND o.paid_cents<o.amount_cents WHERE p.empresa_id=$1 AND p.status<>'cancelada' AND p.total_amount-coalesce(p.paid_amount,0)>0.005 ORDER BY p.due_date NULLS LAST,p.id`,[companyId]);
+ const rows=await tx.query<{
+   id:string; name:string; number:string; balanceCents:string; paidCents:string;
+   scheduledDate:string|null; scheduledCents:string; legacy:boolean;
+ }>(`SELECT p.id, COALESCE(s.display_name,'Proveedor') AS name, COALESCE(p.purchase_number,p.id::text) AS number,
+      ((${supplierBalanceSql}) * 100)::bigint::text AS "balanceCents",
+      (COALESCE(p.paid_amount,0) * 100)::bigint::text AS "paidCents", o.due_date::text AS "scheduledDate",
+      COALESCE(o.amount_cents-o.paid_cents,0)::text AS "scheduledCents",
+      EXISTS (SELECT 1 FROM app_solicitudes r WHERE r.empresa_id=p.empresa_id AND r.estado='pendiente'
+        AND r.metadata->>'action'='supplier_payment' AND r.metadata->>'purchaseId'=p.id::text) AS legacy
+    FROM purchases p LEFT JOIN suppliers s ON s.id=p.supplier_id AND s.empresa_id=p.empresa_id
+    LEFT JOIN admin_supplier_payment_operations o ON o.empresa_id=p.empresa_id AND o.purchase_id=p.id
+      AND o.intent='schedule' AND o.paid_cents<o.amount_cents
+    WHERE p.empresa_id=$1 AND ${openSupplierPurchaseSql} ORDER BY p.due_date NULLS LAST,p.id`,[companyId]);
  return rows.rows.map(r=>({...r,balanceCents:Number(r.balanceCents),paidCents:Number(r.paidCents),scheduledCents:Number(r.scheduledCents)}));
 }
 export type SupplierRow=Awaited<ReturnType<typeof readSupplierPayments>>[number];

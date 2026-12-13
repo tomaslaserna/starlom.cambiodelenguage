@@ -10,7 +10,8 @@ import {
 } from "./finance";
 import { shiftMonthKey } from "./month-range";
 import { readMonthlyCostLedger } from "./monthly-cost-ledger";
-import { readCostMonth } from "./monthly-costs";
+import { readCostMonth, type CostMonthRow } from "./monthly-costs";
+import { listScheduledOperatingCosts } from "./profitability";
 import type { Period } from "./period-range";
 import { localDateIso } from "./timezone";
 import { readTreasuryAccounts } from "./treasury-read";
@@ -36,6 +37,7 @@ async function resultPeriod(companyId: number, month: string, hasExpenses: boole
   const metrics = await getAdminMetrics(companyId, { kind: "month", key: month });
   const ledger = await readMonthlyCostLedger(companyId);
   const costs = ledger && month >= ledger.state.baselineMonth ? readCostMonth(ledger.state, month) : null;
+  const legacyCosts = costs ? [] : await listScheduledOperatingCosts(companyId, month);
   const expenses = hasExpenses
     ? await withCompanyContext(companyId, (tx) => readOccasionalExpenses(tx, companyId, month))
     : [];
@@ -67,20 +69,37 @@ async function resultPeriod(companyId: number, month: string, hasExpenses: boole
   }));
   const occasional = sumCents(expenses.map((e) => Number(e.recognized)));
   const expenseIds = new Set(expenses.map((e) => e.costId));
-  const recurringItems =
-    costs?.rows
-      .filter((r) => !expenseIds.has(r.id) && r.status !== "expired")
-      .map((r) => ({
-        ...r,
-        sourceLabel: r.source === "salary" ? "Sueldos" : "Costos mensuales",
-        href: href + "&cost=" + encodeURIComponent(r.id),
-      })) ?? [];
+  const legacyRows = legacyCosts
+    .filter((cost) => !cost.payrollEmployee)
+    .map(
+      (cost): CostMonthRow => ({
+        id: "expense:" + cost.id,
+        name: cost.concept,
+        source: "expense",
+        versionFrom: cost.startMonth,
+        amountCents: cents(cost.amount),
+        provisionCents: 0,
+        chargesCents: 0,
+        totalCents: cost.included ? cents(cost.amount) : 0,
+        status: cost.included ? "included" : cost.overrideIncluded === false ? "suspended" : "pending",
+      }),
+    );
+  const recurringItems = (costs?.rows ?? legacyRows)
+    .filter((r) => !expenseIds.has(r.id) && r.status !== "expired")
+    .map((r) => ({
+      ...r,
+      sourceLabel: r.source === "salary" ? "Sueldos" : "Costos mensuales",
+      href: href + "&cost=" + encodeURIComponent(r.id),
+    }));
   const net = cents(metrics.sales.current);
   const cogs = metrics.missingCostSales ? null : cents(metrics.margin.grossCost);
   const gross = cogs === null ? null : net - cogs;
   // The monthly cost ledger already recognizes every occasional expense once.
   const operating = cents(metrics.margin.operatingCosts);
-  const pendingCosts = costs?.pending ?? 0;
+  const pendingCosts =
+    costs?.pending ??
+    legacyCosts.filter((cost) => cost.durationMonths === null && !cost.included && !cost.payrollEmployee)
+      .length;
   const result = gross === null || pendingCosts ? null : (gross - operating) / 100;
   return {
     metrics,
@@ -91,6 +110,7 @@ async function resultPeriod(companyId: number, month: string, hasExpenses: boole
       grossMargin: gross === null ? null : gross / 100,
       marginPercent: gross === null || !net ? null : (gross / net) * 100,
       recurringCosts: hasExpenses ? (operating - occasional) / 100 : null,
+      payrollCosts: metrics.margin.payrollCosts,
       occasionalCosts: hasExpenses ? occasional / 100 : null,
       vatCredit: hasExpenses ? sumCents(expenses.map((e) => Number(e.vatCredit))) / 100 : null,
       result,

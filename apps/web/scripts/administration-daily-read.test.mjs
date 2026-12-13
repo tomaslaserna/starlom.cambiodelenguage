@@ -10,7 +10,8 @@ import {
   createOccasionalExpense,
   instrumentObligationWithEcheq,
 } from "../src/lib/administration-daily-core.ts";
-import { payCostObligation } from "../src/lib/cost-obligations-core.ts";
+import { cancelCostObligation, payCostObligation } from "../src/lib/cost-obligations-core.ts";
+import { readSupplierPayments } from "../src/lib/supplier-payments-core.ts";
 
 const require = createRequire(import.meta.url);
 const lib = new URL("../src/lib/", import.meta.url);
@@ -57,7 +58,11 @@ function readers(db) {
     );
     return compiled.exports;
   }
-  return { ...load("administration-daily-read"), db: load("db") };
+  return {
+    ...load("administration-daily-read"),
+    db: load("db"),
+    customerAccounts: load("customer-accounts").listOpenCustomerAccounts,
+  };
 }
 
 async function fixture(db) {
@@ -86,16 +91,20 @@ async function fixture(db) {
       fiscal boolean,operational_document_id uuid,detail_json jsonb);
     CREATE TABLE products(empresa_id bigint,id uuid,cost numeric,active boolean);
     CREATE TABLE stock_movements(empresa_id bigint,product_id uuid,movement_type text,quantity numeric);
-    CREATE TABLE current_account_movements(empresa_id bigint,entity_type text,sale_id uuid,debit numeric,credit numeric);
+    CREATE TABLE clients(id uuid PRIMARY KEY,empresa_id bigint,display_name text,seller_name text,tax_id text,payment_term_days int);
+    ALTER TABLE sales ADD client_id uuid, ADD source_payment_term_days int, ADD payment_condition text, ADD created_at timestamptz DEFAULT now();
+    CREATE TABLE current_account_movements(empresa_id bigint,entity_type text,sale_id uuid,debit numeric(14,2),credit numeric(14,2),
+      client_id uuid REFERENCES clients(id),entity_name text,movement_date date DEFAULT DATE '2026-11-24');
     CREATE TABLE payments(empresa_id bigint,id uuid PRIMARY KEY,payment_date date,amount numeric,entity_type text,status text,reference text);
-    CREATE TABLE purchases(id uuid,empresa_id bigint,purchase_date date,due_date date,supplier_id uuid,description text,
-      total_amount numeric,paid_amount numeric,status text,created_at timestamptz);
+    CREATE TABLE purchases(id uuid PRIMARY KEY,empresa_id bigint,purchase_date date,due_date date,supplier_id uuid,description text,
+      total_amount numeric(16,2),paid_amount numeric(16,2),status text,created_at timestamptz,purchase_number text);
     CREATE TABLE suppliers(id uuid,empresa_id bigint,display_name text);
     CREATE TABLE app_solicitudes(empresa_id bigint,estado text,metadata jsonb,monto numeric);
-    CREATE TABLE admin_supplier_payment_operations(empresa_id bigint,purchase_id uuid,amount_cents bigint,paid_cents bigint,intent text,due_date date);
-    CREATE TABLE costos_operativos(id bigint,empresa_id bigint,concepto text,fecha date,monto numeric,categoria text,active boolean,start_month date,duration_months int);
+    CREATE TABLE costos_operativos(id bigint,empresa_id bigint,concepto text,fecha date,monto numeric(14,2),categoria text,active boolean,start_month date,duration_months int,cost_type text DEFAULT 'fijo');
     CREATE TABLE admin_operating_cost_month_status(empresa_id bigint,cost_id bigint,month date,included boolean);
-    CREATE TABLE admin_obligaciones_fiscales(id bigint,empresa_id bigint,impuesto text,periodo date,monto_estimado numeric,vencimiento date,estado text);
+    CREATE TABLE admin_obligaciones_fiscales(id bigserial PRIMARY KEY,empresa_id bigint NOT NULL DEFAULT 1,impuesto text NOT NULL,
+      periodo date NOT NULL,vencimiento date NOT NULL,monto_estimado numeric(14,2) NOT NULL DEFAULT 0,
+      estado text NOT NULL DEFAULT 'pendiente' CHECK (estado IN ('pendiente','pagado','vencido','revisar')));
     CREATE TABLE admin_bank_accounts(id bigint,empresa_id bigint,activo boolean);
     CREATE TABLE admin_bank_statement_lines(id bigint,empresa_id bigint,status text,fecha date,amount numeric,created_at timestamptz);
     CREATE TABLE admin_bank_reconciliation_matches(empresa_id bigint,statement_line_id bigint,matched_amount numeric,status text);
@@ -105,9 +114,10 @@ async function fixture(db) {
       (gen_random_uuid(),1,'2026-11-03','cancelado',99999,1),(gen_random_uuid(),2,'2026-11-03','entregado',99999,1);
     INSERT INTO products VALUES(1,'00000000-0000-4000-8000-000000000012',10,true);
     INSERT INTO stock_movements SELECT 1,id,'entrada_compra',4 FROM products;
-    INSERT INTO current_account_movements VALUES(1,'cliente',null,300,0),(2,'cliente',null,999,0);
+    INSERT INTO clients VALUES('a0000000-0000-4000-8000-000000000001',1,'Deudor',null,null,0),('a0000000-0000-4000-8000-000000000002',1,'Acreedor',null,null,0);
+    INSERT INTO current_account_movements VALUES(1,'cliente',null,300,0,'a0000000-0000-4000-8000-000000000001'),(2,'cliente',null,999,0,null);
     INSERT INTO purchases VALUES(gen_random_uuid(),1,'2026-11-01','2026-11-24',null,'Mercadería',30,10,'recibida',now());
-    INSERT INTO admin_obligaciones_fiscales VALUES(1,1,'Tasa', '2026-11-01',7,'2026-12-01','pendiente');
+    INSERT INTO admin_obligaciones_fiscales VALUES(1,1,'Tasa', '2026-11-01','2026-12-01',7,'pendiente');
     INSERT INTO costos_operativos VALUES(8,1,'Servicio','2026-11-28',5,'servicio',true,'2026-12-01',1);
     UPDATE admin_treasury_accounts SET currency='USD' WHERE id=4;
     INSERT INTO admin_treasury_reconciliations(empresa_id,account_id,statement_date,statement_balance,reconciled_at)
@@ -118,6 +128,7 @@ async function fixture(db) {
       VALUES('${manual}',1,'expense:new:ajuste','2026-11','Otra obligación',8000,'2026-11-22',0);
     GRANT SELECT ON ALL TABLES IN SCHEMA public TO starlim_app;
   `);
+  await db.exec(readFileSync(new URL("20261125184912_unified_supplier_payments.sql", migrations), "utf8"));
   const source = {
     companyId: 1,
     capturedAt: today,
@@ -309,6 +320,93 @@ test("daily readers reconcile real payments, costs, currencies and due dates in 
       }
     },
   );
+  await t.test(
+    "receivables agree with the customer page for independent debit and credit balances",
+    async () => {
+      await db.exec("RESET ROLE");
+      await db.exec(`INSERT INTO current_account_movements VALUES(1,'cliente',null,0,100,'a0000000-0000-4000-8000-000000000002'),
+      (1,'cliente',null,10,0,null)`);
+      await db.exec("SET ROLE starlim_app");
+      const customerSource = await api.customerAccounts(1);
+      assert.equal(
+        customerSource.accounts.reduce((sum, a) => sum + Math.max(a.balance, 0), 0),
+        300,
+      );
+      assert.equal((await api.readAdministrationOverview(1, month, today)).receivables, 300);
+    },
+  );
+
+  await t.test("a partially paid purchase keeps its recorded schedule with writes disabled", async () => {
+    await db.exec("RESET ROLE");
+    await db.exec(`INSERT INTO purchases VALUES('10000000-0000-4000-8000-000000000077',2,'2026-11-01','2026-11-26',null,'Compra pendiente',105.81,40.11,'pendiente',now());
+      INSERT INTO admin_supplier_payment_operations (id,empresa_id,purchase_id,intent,request_payload,amount_cents,paid_cents,due_date,created_by)
+      VALUES(gen_random_uuid(),2,'10000000-0000-4000-8000-000000000077','schedule','{}',6000,4011,'2026-11-25','${actor}');`);
+    await db.exec("SET ROLE starlim_app");
+    const previous = process.env.UNIFIED_PAYMENTS_ENABLED;
+    process.env.UNIFIED_PAYMENTS_ENABLED = "false";
+    try {
+      const canonical = await api.db.withCompanyContext(2, (tx) => readSupplierPayments(tx, 2));
+      assert.deepEqual([canonical[0].balanceCents, canonical[0].scheduledCents], [6570, 1989]);
+      const debts = await api.readUnifiedObligations(2, today);
+      const row = debts.rows.find((r) => r.kind === "supplier");
+      assert.deepEqual(
+        [row?.original, row?.paid, row?.balance, row?.scheduledAmount, row?.scheduledDate],
+        [105.81, 40.11, 65.7, 19.89, "2026-11-25"],
+      );
+    } finally {
+      if (previous === undefined) delete process.env.UNIFIED_PAYMENTS_ENABLED;
+      else process.env.UNIFIED_PAYMENTS_ENABLED = previous;
+    }
+  });
+  await t.test("the source of a returned instrument stays visible after cancellation", async () => {
+    await db.transaction((tx) =>
+      cancelCostObligation(tx, 1, actor, { obligationId: manual, reason: "Original anulado" }, today),
+    );
+    const debts = await api.readUnifiedObligations(1, today);
+    const link = debts.rows.find((r) => r.kind === "echeq" && r.id === cheque);
+    const original = debts.rows.find((r) => r.id === link.sourceObligationId);
+    assert.deepEqual(
+      [original?.status, original?.bucket, original?.balance, debts.total],
+      ["cancelled", "closed", 0, 182],
+    );
+  });
+  for (const [companyId, scenario] of [
+    [1, "before ledger baseline"],
+    [2, "without a ledger"],
+  ]) {
+    await t.test("legacy monthly decisions " + scenario, async () => {
+      await db.exec("RESET ROLE");
+      await db.query(
+        `INSERT INTO costos_operativos VALUES(56,$1,'Suscripción','2026-08-01',25,'fijo',true,'2026-08-01',null)`,
+        [companyId],
+      );
+      await db.exec("SET ROLE starlim_app");
+      const pending = await api.readManagerialResults(companyId, "2026-09");
+      const item = pending.recurringItems.find((r) => r.name === "Suscripción");
+      assert.deepEqual(
+        [pending.pendingCosts, pending.result, item?.status, item?.amountCents],
+        [1, null, "pending", 2500],
+      );
+      await db.exec("RESET ROLE");
+      await db.query("INSERT INTO admin_operating_cost_month_status VALUES($1,56,'2026-09-01',true)", [
+        companyId,
+      ]);
+      await db.exec("SET ROLE starlim_app");
+      const confirmed = await api.readManagerialResults(companyId, "2026-09");
+      assert.equal(confirmed.pendingCosts, 0);
+      assert.equal(confirmed.recurringItems.find((r) => r.name === "Suscripción").totalCents, 2500);
+    });
+  }
+  await t.test("legacy salary charges round after numeric aggregation", async () => {
+    await db.exec("RESET ROLE");
+    await db.exec(
+      "INSERT INTO admin_sueldos_config(id,empresa_id,sueldo_mensual,cargas_pct) VALUES(77,2,500000.50,13)",
+    );
+    await db.exec("SET ROLE starlim_app");
+    const results = await api.readManagerialResults(2, "2026-07");
+    assert.equal(results.recurringCosts, 565000.57);
+    assert.equal(results.result, -565000.57);
+  });
   await t.test("missing opening balances and line costs remain unavailable", async () => {
     await db.exec("RESET ROLE");
     await db.exec(`UPDATE products SET cost=null; UPDATE sales SET source_cost_amount=null WHERE sale_date='2026-11-03';
@@ -348,13 +446,15 @@ test("daily readers reconcile real payments, costs, currencies and due dates in 
       await db.exec("RESET ROLE");
       await db.exec(`INSERT INTO purchases VALUES(gen_random_uuid(),1,'2026-10-01',null,null,'Sin vencimiento',40,0,'recibida',now());
     INSERT INTO costos_operativos VALUES(33,1,'Flete histórico','2026-11-21',13,'cuenta_por_pagar',true,'2026-11-01',1);
-    INSERT INTO admin_obligaciones_fiscales VALUES(22,1,'A determinar','2026-11-01',null,'2026-11-24','revisar');
+    INSERT INTO admin_obligaciones_fiscales(id,impuesto,periodo,vencimiento,estado) VALUES
+      (22,'A determinar','2026-11-01','2026-11-24','revisar'),(23,'Otro impuesto','2026-11-01','2026-11-24','pendiente');
     INSERT INTO payments VALUES(1,'00000000-0000-4000-8000-000000000044','2026-11-03',90,'cliente','registrado','R1');
     INSERT INTO admin_echeqs(empresa_id,id,payment_id,amount) VALUES(1,34,'00000000-0000-4000-8000-000000000044',80);`);
       await db.exec("SET ROLE starlim_app");
       const unknownTax = await api.readUnifiedObligations(1, today);
       assert.deepEqual([unknownTax.total, unknownTax.dueToday], [null, null]);
       assert.equal(unknownTax.rows.find((r) => r.id === "22").balance, null);
+      assert.equal(unknownTax.rows.find((r) => r.id === "23").original, null);
       assert.equal(unknownTax.rows.find((r) => r.concept === "Sin vencimiento")?.bucket, "undated");
       const legacyManual = unknownTax.rows.find((r) => r.id === "33");
       assert.deepEqual(
