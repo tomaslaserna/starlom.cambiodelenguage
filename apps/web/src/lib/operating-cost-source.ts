@@ -30,3 +30,19 @@ export function salaryCostSql(costId: string, hasLedger: boolean) {
     WHERE ledger.empresa_id = $1` : ""}
   ))`;
 }
+
+/** Exact legacy operating-cost boundary used by the unified Obligations reader
+ * and by its authoritative projected-payment command. Keep both paths on this
+ * predicate so a crafted payment cannot widen the set shown to operators.
+ */
+export function projectedOperatingCostSql(costAlias: string) {
+  return `(
+    ${costAlias}.categoria ILIKE '%servicio%'
+    OR ${costAlias}.categoria ILIKE '%cuenta_por_pagar%'
+    OR ${costAlias}.concepto ILIKE '%servicio%'
+    OR ${costAlias}.concepto ILIKE '%alquiler%'
+    OR ${costAlias}.concepto ILIKE '%luz%'
+    OR ${costAlias}.concepto ILIKE '%gas%'
+    OR ${costAlias}.concepto ILIKE '%internet%'
+  )`;
+}

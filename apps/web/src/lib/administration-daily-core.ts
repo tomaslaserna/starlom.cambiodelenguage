@@ -23,6 +23,7 @@ import {
 } from "./cost-obligations-core.ts";
 import { createMonthlyCost } from "./monthly-costs.ts";
 import type { ErpCostState } from "./monthly-cost-erp-domain.ts";
+import { projectedOperatingCostSql, salaryCostSql } from "./operating-cost-source.ts";
 import { localDateIso } from "./timezone.ts";
 import { assertTreasuryFunds, lockTreasuryAccounts } from "./treasury-funds.ts";
 
@@ -284,15 +285,28 @@ export async function payProjectedObligation(
         totalCents = Number(source.total_cents);
         concept = source.concept;
       } else {
-        const { rows } = await tx.query<{ total_cents: string; concept: string; manual: boolean; active: boolean }>(
+        const { rows } = await tx.query<{
+          total_cents: string;
+          concept: string;
+          manual: boolean;
+          active: boolean;
+          eligible: boolean;
+          salary_sensitive: boolean;
+          source_date: string;
+        }>(
           `SELECT ROUND(monto*100)::bigint::text AS total_cents, concepto AS concept,
-                  categoria='cuenta_por_pagar' AS manual, active
-             FROM costos_operativos
-            WHERE empresa_id=$1 AND id=$2 FOR UPDATE`,
+                  categoria='cuenta_por_pagar' AS manual, active,
+                  ${projectedOperatingCostSql("service")} AS eligible,
+                  ${salaryCostSql("'expense:' || service.id::text", true)} AS salary_sensitive,
+                  fecha::text AS source_date
+             FROM costos_operativos service
+            WHERE service.empresa_id=$1 AND service.id=$2 FOR UPDATE`,
           [companyId, input.sourceId],
         );
         const source = rows[0];
-        if (!source || !source.active || (input.source === "manual") !== source.manual)
+        if (!source || !source.active || !source.eligible || source.salary_sensitive
+          || (!source.manual && source.source_date < today)
+          || (input.source === "manual") !== source.manual)
           throw Error("Obligación no encontrada");
         totalCents = Number(source.total_cents);
         concept = source.concept;

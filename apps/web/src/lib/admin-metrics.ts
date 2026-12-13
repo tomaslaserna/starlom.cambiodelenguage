@@ -11,7 +11,7 @@ import { normalizedOrderStatusSql } from "@/lib/order-status";
 import { periodBounds, type Period } from "@/lib/period-range";
 import { canonicalSalesSourceSql } from "@/lib/sales-source-sql";
 import { netSalesAmountSql } from "@/lib/sales-vat";
-import { payrollDuplicateEmployeeSql, salaryCostSql } from "@/lib/operating-cost-source";
+import { payrollDuplicateEmployeeSql, projectedOperatingCostSql, salaryCostSql } from "@/lib/operating-cost-source";
 import { readMonthlyCostAdjustment } from "@/lib/monthly-cost-aggregates";
 import { monthlyCostAdjustment, monthlyPayrollPayables } from "@/lib/monthly-cost-ledger";
 import { openSupplierPurchaseSql, supplierBalanceSql } from "@/lib/supplier-payments-core";
@@ -761,15 +761,7 @@ export async function getAccountsPayable(
         AND (NOT $3::boolean OR active)
         AND monto-COALESCE(paid.amount,0) > 0
         ${includeSalaries ? "" : `AND NOT ${salaryCostSql("'expense:' || service.id::text", hasLedger)}`}
-        AND (
-          categoria ILIKE '%servicio%'
-          OR categoria ILIKE '%cuenta_por_pagar%'
-          OR concepto ILIKE '%servicio%'
-          OR concepto ILIKE '%alquiler%'
-          OR concepto ILIKE '%luz%'
-          OR concepto ILIKE '%gas%'
-          OR concepto ILIKE '%internet%'
-        )
+        AND ${projectedOperatingCostSql("service")}
       ORDER BY fecha ASC, id ASC
     `,
     [companyId, today, dailyCosts !== undefined],

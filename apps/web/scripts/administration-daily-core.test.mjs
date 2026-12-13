@@ -265,6 +265,36 @@ test("projected tax payments are partial, concurrent, idempotent and close the s
   ]);
 });
 
+test("projected service payments reject arbitrary, salary and cross-company operating costs", async (t) => {
+  const db = await setup(t);
+  await db.exec(`RESET ROLE;
+    CREATE TABLE costos_operativos(id bigserial PRIMARY KEY,empresa_id bigint NOT NULL,concepto text NOT NULL,fecha date NOT NULL,
+      monto numeric(14,2) NOT NULL,categoria text NOT NULL,active boolean NOT NULL DEFAULT true);
+    INSERT INTO costos_operativos(id,empresa_id,concepto,fecha,monto,categoria,active) VALUES
+      (13,1,'Internet principal','2026-11-24',80,'servicio',true),
+      (14,1,'Papelería administrativa','2026-11-24',90,'oficina',true),
+      (15,1,'Sueldo Juan','2026-11-24',100,'servicio',true),
+      (16,2,'Internet de otra empresa','2026-11-24',110,'servicio',true),
+      (17,1,'Internet histórico','2026-10-24',120,'servicio',true);
+    GRANT SELECT ON costos_operativos TO starlim_app;
+    SET ROLE starlim_app; SELECT set_config('app.current_empresa_id','1',false);`);
+  const base = { source: "servicio", requestId: crypto.randomUUID(), accountId: "1", date,
+    amountCents: 1000, expectedPaidCents: 0, allowNegativeConfirmed: true, reference: "Pago parcial" };
+  const save = (sourceId, changes = {}) => db.transaction((tx) => payProjectedObligation(tx, 1, actor, {
+    ...base, sourceId, requestId: crypto.randomUUID(), ...changes,
+  }, date));
+
+  await assert.rejects(save("14"), /obligación no encontrada/i);
+  await assert.rejects(save("15"), /obligación no encontrada/i);
+  await assert.rejects(save("16"), /obligación no encontrada/i);
+  await assert.rejects(save("17"), /obligación no encontrada/i);
+  assert.equal((await rows(db, "SELECT id FROM admin_treasury_movements WHERE source_type='servicio_payment'")).length, 0);
+
+  const valid = await save("13");
+  assert.equal(valid.paidCents, 1000);
+  assert.equal((await rows(db, "SELECT id FROM admin_treasury_movements WHERE source_type='servicio_payment'")).length, 1);
+});
+
 test("account requests persist institution and editable metadata without changing its balance or rewriting history", async (t) => {
   const db = await setup(t);
   const input = {
