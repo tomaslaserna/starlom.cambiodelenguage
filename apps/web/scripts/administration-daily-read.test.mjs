@@ -589,12 +589,40 @@ test("daily readers reconcile real payments, costs, currencies and due dates in 
       [1008, 300, 40, 262, 1086, 129],
     );
     assert.deepEqual(
-      overview.foreignBalances.map((g) => [g.currency, g.balance]),
-      [["USD", 100]],
+      overview.foreignPositions.map((g) => [g.currency, g.assets, g.obligations, g.net]),
+      [["USD", 100, 0, 100]],
     );
+    assert.equal(overview.salaryComplete, true);
     assert.equal(overview.estimatedObligations, 62);
     assert.ok(overview.priorities.every((item) => item.href.startsWith("/") && item.sourceLabel));
     assert.equal(overview.priorities[0].kind, "overdue");
+  });
+  await t.test("overview keeps hidden salaries out of patrimony and reports foreign obligations", async () => {
+    await db.exec(`RESET ROLE;
+      INSERT INTO admin_outgoing_echeqs(empresa_id,cheque_number,beneficiary,account_id,due_date,amount)
+      VALUES(1,'990011','Proveedor USD',4,'2026-11-27',30);
+      SET ROLE starlim_app;`);
+    try {
+      const restricted = await api.readAdministrationOverview(1, "2026-10", today, { includeSalaries: false });
+      assert.equal(restricted.salaryComplete, false);
+      assert.equal(restricted.patrimony, null);
+      assert.equal(restricted.availability.obligations, "salaries-hidden");
+      assert.equal(restricted.availability.patrimony, "salaries-hidden");
+      assert.deepEqual(
+        restricted.foreignPositions.map((g) => [g.currency, g.assets, g.obligations, g.net]),
+        [["USD", 100, 30, null]],
+      );
+      assert.ok(restricted.sources.obligations.includes("month=2026-11"));
+      assert.ok(
+        restricted.priorities
+          .filter((priority) => priority.href.startsWith("/administration/obligations"))
+          .every((priority) => priority.href.includes("month=2026-11")),
+      );
+    } finally {
+      await db.exec(`RESET ROLE;
+        DELETE FROM admin_outgoing_echeqs WHERE empresa_id=1 AND cheque_number='990011';
+        SET ROLE starlim_app;`);
+    }
   });
   await t.test(
     "cleared cheques discharge the source and cancelled or returned cheques release it",
@@ -713,6 +741,7 @@ test("daily readers reconcile real payments, costs, currencies and due dates in 
       [uncertain.available, uncertain.stock, uncertain.patrimony, uncertain.result],
       [null, null, null, null],
     );
+    assert.equal(uncertain.availability.available, "missing-opening-balance");
     assert.ok(
       ["opening", "stockCost", "salesCost"].every((kind) =>
         uncertain.priorities.some((p) => p.kind === kind),
@@ -760,7 +789,7 @@ test("daily readers reconcile real payments, costs, currencies and due dates in 
       assert.ok(
         issues.priorities.some((p) => p.kind === "echeqDifference" && p.href.includes("month=2026-10")),
       );
-      assert.ok(issues.sources.obligations.includes("month=2026-10"));
+      assert.ok(issues.sources.obligations.includes("month=2026-11"));
     },
   );
 

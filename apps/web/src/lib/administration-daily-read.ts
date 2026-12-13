@@ -406,13 +406,48 @@ export function readAdministrationOverview(
   return withCompanyReadSnapshot(companyId, async () => {
     const { metrics, results } = await managerial(companyId, month);
     const treasury = await treasuryWorkspace(companyId, { kind: "month", key: month }, today);
-    const debts = await unifiedObligations(companyId, today, month, includeSalaries);
-    const available = treasury.byCurrency.find((g) => g.currency === "ARS")?.balance ?? null;
+    const currentMonth = today.slice(0, 7);
+    const debts = await unifiedObligations(companyId, today, currentMonth, includeSalaries);
+    const arsTreasury = treasury.byCurrency.find((g) => g.currency === "ARS");
+    const available = arsTreasury?.balance ?? null;
     const stock = metrics.stock.missingCosts ? null : cents(metrics.stock.value) / 100;
     const receivables = cents(metrics.receivables.openTotal) / 100;
     const obligations = debts.total;
+    const salaryComplete = includeSalaries;
+    const missingObligationRegister = debts.qualityIssues.some((issue) => issue.kind === "costObligations");
+    const openDebtRows = debts.rows.filter((row) => row.bucket !== "closed");
+    const availability = {
+      available: !arsTreasury
+        ? ("no-ars-account" as const)
+        : arsTreasury.balance === null
+          ? ("missing-opening-balance" as const)
+          : null,
+      obligations: !salaryComplete
+        ? ("salaries-hidden" as const)
+        : missingObligationRegister
+          ? ("missing-obligation-register" as const)
+          : openDebtRows.some((row) => row.currency === null)
+            ? ("missing-obligation-currency" as const)
+            : openDebtRows.some((row) => row.balance === null)
+              ? ("missing-obligation-amount" as const)
+              : null,
+      stock: stock === null ? ("missing-stock-cost" as const) : null,
+      patrimony: !salaryComplete
+        ? ("salaries-hidden" as const)
+        : available === null
+          ? (!arsTreasury ? ("no-ars-account" as const) : ("missing-opening-balance" as const))
+          : stock === null
+            ? ("missing-stock-cost" as const)
+            : obligations === null
+              ? missingObligationRegister
+                ? ("missing-obligation-register" as const)
+                : openDebtRows.some((row) => row.currency === null)
+                  ? ("missing-obligation-currency" as const)
+                  : ("missing-obligation-amount" as const)
+              : null,
+    };
     const patrimony =
-      available === null || stock === null || obligations === null
+      !salaryComplete || available === null || stock === null || obligations === null
         ? null
         : sumCents([cents(available), cents(receivables), cents(stock), -cents(obligations)]) / 100;
     const priorities: Priority[] = [];
@@ -485,6 +520,29 @@ export function readAdministrationOverview(
         href: results.href,
       });
     priorities.push(...results.qualityIssues, ...debts.qualityIssues);
+    const foreignCurrencies = [
+      ...new Set([
+        ...treasury.byCurrency.map((group) => group.currency),
+        ...debts.byCurrency.map((group) => group.currency),
+      ]),
+    ]
+      .filter((currency) => currency !== "ARS")
+      .sort();
+    const foreignPositions = foreignCurrencies.map((currency) => {
+      const treasuryGroup = treasury.byCurrency.find((group) => group.currency === currency);
+      const debtGroup = debts.byCurrency.find((group) => group.currency === currency);
+      const assets = treasuryGroup?.balance ?? (treasuryGroup ? null : 0);
+      const foreignObligations = debtGroup?.balance ?? (debtGroup ? null : 0);
+      return {
+        currency,
+        assets,
+        obligations: foreignObligations,
+        net:
+          salaryComplete && assets !== null && foreignObligations !== null
+            ? sumCents([cents(assets), -cents(foreignObligations)]) / 100
+            : null,
+      };
+    });
     return {
       month,
       asOf: today,
@@ -495,7 +553,10 @@ export function readAdministrationOverview(
       estimatedObligations: debts.estimated,
       patrimony,
       result: results.result,
+      salaryComplete,
+      availability,
       foreignBalances: treasury.byCurrency.filter((g) => g.currency !== "ARS"),
+      foreignPositions,
       priorities,
       sources: {
         available: treasury.href,

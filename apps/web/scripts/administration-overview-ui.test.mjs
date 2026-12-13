@@ -46,7 +46,10 @@ const data = {
   estimatedObligations: 50000,
   patrimony: 2295000,
   result: 240000,
+  salaryComplete: true,
+  availability: { available: null, obligations: null, stock: null, patrimony: null },
   foreignBalances: [{ currency: "USD", balance: 1500 }],
+  foreignPositions: [{ currency: "USD", assets: 1500, obligations: 400, net: 1100 }],
   priorities: [
     { kind: "salesCost", label: "2 ventas con costo incompleto", sourceLabel: "Resultado gerencial", href: "/administration/results?month=2026-11" },
     { kind: "reconciliation", label: "3 líneas de extracto por conciliar", sourceLabel: "Cuentas de tesorería", href: "/administration/treasury?month=2026-11" },
@@ -112,6 +115,13 @@ test("Overview hides unauthorized sections and explains unavailable permitted va
       obligations: null,
       patrimony: null,
       result: null,
+      availability: {
+        ...data.availability,
+        available: "missing-opening-balance",
+        stock: "missing-stock-cost",
+        obligations: "missing-obligation-amount",
+        patrimony: "missing-opening-balance",
+      },
       priorities: [
         { kind: "opening", label: "Falta el saldo inicial de Caja", sourceLabel: "Caja", href: data.sources.available },
         { kind: "stockCost", label: "4 productos con stock sin costo", sourceLabel: "Stock valorizado", href: data.sources.stock },
@@ -121,7 +131,7 @@ test("Overview hides unauthorized sections and explains unavailable permitted va
     visibility: { results: false, treasury: true, obligations: false },
   }));
 
-  assert.match(html, /Disponible en cuentas[^]*No disponible[^]*Falta completar saldos iniciales/);
+  assert.match(html, /Disponible en cuentas[^]*No disponible[^]*Falta completar el saldo inicial/);
   assert.match(html, /Stock valorizado[^]*No disponible[^]*Hay productos con stock sin costo/);
   assert.doesNotMatch(html, /Obligaciones pendientes|Resultado gerencial del mes/);
   assert.doesNotMatch(html, /Tasa vencida|ventas con costo incompleto/);
@@ -132,7 +142,9 @@ test("Overview hides unauthorized sections and explains unavailable permitted va
     month: "2026-11",
     visibility: { results: true, treasury: false, obligations: true },
   }));
-  assert.doesNotMatch(treasuryPrivate, /USD|Saldos en otras monedas|Disponible en cuentas/);
+  assert.doesNotMatch(treasuryPrivate, /Disponible en cuentas/);
+  assert.match(treasuryPrivate, /USD[^]*Obligaciones[^]*400/);
+  assert.doesNotMatch(treasuryPrivate, /USD[^]*Disponible[^]*1[\s.]?500/);
 });
 
 test("Overview shows a useful clean state instead of an empty priorities card", () => {
@@ -143,6 +155,43 @@ test("Overview shows a useful clean state instead of an empty priorities card", 
     visibility,
   }));
   assert.match(html, /No hay intervenciones pendientes con la información disponible/);
+});
+
+test("Overview makes hidden salaries and foreign liabilities explicit without inventing patrimony", () => {
+  const { OverviewWorkspace } = loadWebModule(resolve(webRoot, "src/app/administration/overview-workspace"));
+  const html = renderToStaticMarkup(createElement(OverviewWorkspace, {
+    data: {
+      ...data,
+      salaryComplete: false,
+      patrimony: 999999999,
+      availability: { ...data.availability, obligations: "salaries-hidden", patrimony: "salaries-hidden" },
+      foreignPositions: data.foreignPositions.map((group) => ({ ...group, net: null })),
+    },
+    month: "2026-11",
+    visibility,
+  }));
+  assert.match(html, /Obligaciones visibles, sin sueldos/);
+  assert.match(html, /Patrimonio neto observable[^]*No disponible[^]*permiso para ver sueldos/);
+  assert.doesNotMatch(html, /999\.999\.999/);
+  assert.match(html, /USD[^]*Disponible[^]*1[\s.]?500[^]*Obligaciones visibles, sin sueldos[^]*400[^]*Posición neta[^]*No disponible/);
+});
+
+test("Overview explains the authoritative unavailable cause", () => {
+  const { OverviewWorkspace } = loadWebModule(resolve(webRoot, "src/app/administration/overview-workspace"));
+  const noAccount = renderToStaticMarkup(createElement(OverviewWorkspace, {
+    data: { ...data, available: null, availability: { ...data.availability, available: "no-ars-account" } },
+    month: "2026-11",
+    visibility,
+  }));
+  assert.match(noAccount, /No hay una cuenta activa en pesos/);
+  assert.doesNotMatch(noAccount, /Falta completar saldos iniciales/);
+
+  const missingStructure = renderToStaticMarkup(createElement(OverviewWorkspace, {
+    data: { ...data, obligations: null, availability: { ...data.availability, obligations: "missing-obligation-register" } },
+    month: "2026-11",
+    visibility,
+  }));
+  assert.match(missingStructure, /registro estructural de obligaciones no está disponible/);
 });
 
 test("Overview page reads the unified model and applies section permissions before rendering", () => {

@@ -161,7 +161,9 @@ function financialReads() {
     ["@/lib/administration-daily-read", {
       readAdministrationOverview: record("daily overview", {
         month: "2026-11", asOf: "2026-11-24", available: 100, receivables: 60, stock: 80,
-        obligations: 0, estimatedObligations: 0, patrimony: 240, result: 30, foreignBalances: [], priorities: [],
+        obligations: 0, estimatedObligations: 0, patrimony: 240, result: 30, salaryComplete: true,
+        availability: { available: null, obligations: null, stock: null, patrimony: null },
+        foreignBalances: [], foreignPositions: [], priorities: [],
         sources: { available: "#", receivables: "#", stock: "#", obligations: "#", patrimony: "#", result: "#" },
       }),
       readManagerialResults: record("daily results", {

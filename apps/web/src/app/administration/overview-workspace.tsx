@@ -51,6 +51,23 @@ function tone(kind: string) {
   return "border-[color:var(--border)] bg-[color:var(--panel)] text-[color:var(--foreground)]";
 }
 
+function unavailableMessage(
+  metric: "available" | "obligations" | "stock" | "patrimony",
+  reason: AdministrationOverview["availability"][typeof metric],
+) {
+  if (reason === "no-ars-account") return "No hay una cuenta activa en pesos en Tesorería.";
+  if (reason === "missing-opening-balance") return "Falta completar el saldo inicial de una cuenta en pesos.";
+  if (reason === "missing-obligation-register") return "El registro estructural de obligaciones no está disponible.";
+  if (reason === "missing-obligation-currency") return "Hay obligaciones abiertas sin moneda confirmada.";
+  if (reason === "missing-obligation-amount") return "Hay obligaciones abiertas sin importe confirmado.";
+  if (reason === "missing-stock-cost") return "Hay productos con stock sin costo; revisalos para completar la valuación.";
+  if (reason === "salaries-hidden")
+    return metric === "obligations"
+      ? "Obligaciones visibles, sin sueldos por falta de permiso."
+      : "No disponible sin permiso para ver sueldos; no se muestra una cifra patrimonial parcial.";
+  return "La fuente necesaria no está disponible.";
+}
+
 export function OverviewWorkspace({
   data,
   month,
@@ -67,7 +84,7 @@ export function OverviewWorkspace({
       label: "Disponible en cuentas",
       value: data.available,
       detail: "Saldos registrados en cuentas activas en ARS.",
-      unavailable: "Falta completar saldos iniciales en Tesorería.",
+      unavailable: unavailableMessage("available", data.availability.available),
       visible: visibility.treasury,
     },
     {
@@ -83,24 +100,26 @@ export function OverviewWorkspace({
       label: "Stock valorizado",
       value: data.stock,
       detail: "Existencias valorizadas con costo comprobable.",
-      unavailable: "Hay productos con stock sin costo; revisalos para completar la valuación.",
+      unavailable: unavailableMessage("stock", data.availability.stock),
       visible: true,
     },
     {
       key: "obligations",
       label: "Obligaciones pendientes",
       value: data.obligations,
-      detail: "Pasivos abiertos registrados, sin duplicar obligaciones instrumentadas.",
-      unavailable: "Hay obligaciones sin importe o moneda confirmados.",
+      detail: data.salaryComplete
+        ? "Pasivos abiertos registrados, sin duplicar obligaciones instrumentadas."
+        : "Obligaciones visibles, sin sueldos por falta de permiso.",
+      unavailable: unavailableMessage("obligations", data.availability.obligations),
       visible: visibility.obligations,
     },
     {
       key: "patrimony",
       label: "Patrimonio neto observable",
-      value: patrimonyPermission ? data.patrimony : null,
+      value: patrimonyPermission && data.salaryComplete ? data.patrimony : null,
       detail: "Disponible + créditos + stock − obligaciones registradas.",
       unavailable: patrimonyPermission
-        ? "Falta completar alguna de las fuentes que integran la posición observable."
+        ? unavailableMessage("patrimony", data.availability.patrimony)
         : "El patrimonio requiere completar Tesorería y Obligaciones; no se muestra una cifra parcial.",
       visible: true,
     },
@@ -185,19 +204,36 @@ export function OverviewWorkspace({
           <CardHeader><CardTitle>Lectura patrimonial</CardTitle></CardHeader>
           <CardContent className="grid gap-4 text-sm">
             <p>La posición principal considera únicamente activos y pasivos observables en ARS. No reconstruye patrimonio histórico.</p>
-            {visibility.treasury && data.foreignBalances.length ? (
+            {(visibility.treasury || visibility.obligations) && data.foreignPositions.length ? (
               <div className="grid gap-2 border-t border-[color:var(--border)] pt-4">
-                <strong>Saldos en otras monedas</strong>
-                {data.foreignBalances.map((group) => (
-                  <div className="flex items-center justify-between gap-4" key={group.currency}>
-                    <span>{group.currency}</span>
-                    <span className="font-mono font-bold tabular-nums">{foreignAmount(group.currency, group.balance)}</span>
+                <strong>Posición en otras monedas</strong>
+                {data.foreignPositions.map((group) => (
+                  <div className="grid gap-2 rounded-xl border border-[color:var(--border)] p-3" key={group.currency}>
+                    <strong>{group.currency}</strong>
+                    {visibility.treasury ? (
+                      <div className="flex items-center justify-between gap-4">
+                        <span>Disponible</span>
+                        <span className="font-mono font-bold tabular-nums">{foreignAmount(group.currency, group.assets)}</span>
+                      </div>
+                    ) : null}
+                    {visibility.obligations ? (
+                      <div className="flex items-center justify-between gap-4">
+                        <span>Obligaciones{data.salaryComplete ? "" : " visibles, sin sueldos"}</span>
+                        <span className="font-mono font-bold tabular-nums">{foreignAmount(group.currency, group.obligations)}</span>
+                      </div>
+                    ) : null}
+                    {visibility.treasury && visibility.obligations ? (
+                      <div className="flex items-center justify-between gap-4 border-t border-[color:var(--border)] pt-2">
+                        <span>Posición neta</span>
+                        <span className="font-mono font-bold tabular-nums">{foreignAmount(group.currency, group.net)}</span>
+                      </div>
+                    ) : null}
                   </div>
                 ))}
                 <p className="text-xs text-[color:var(--muted)]">No se convierte ni se suma al patrimonio principal en ARS.</p>
               </div>
-            ) : visibility.treasury ? (
-              <p className="border-t border-[color:var(--border)] pt-4 text-[color:var(--muted)]">No hay saldos visibles en otras monedas.</p>
+            ) : visibility.treasury || visibility.obligations ? (
+              <p className="border-t border-[color:var(--border)] pt-4 text-[color:var(--muted)]">No hay activos ni obligaciones visibles en otras monedas.</p>
             ) : null}
           </CardContent>
         </Card>
