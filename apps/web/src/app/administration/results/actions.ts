@@ -5,10 +5,15 @@ import { ZodError } from "zod";
 import { createOccasionalExpense } from "@/lib/administration-daily-core";
 import { occasionalExpenseInput, type OccasionalExpenseInput } from "@/lib/administration-daily-inputs";
 import { withCompanyContext } from "@/lib/db";
-import { mutateMonthlyCostLedger, readMonthlyCostLedger } from "@/lib/monthly-cost-ledger";
+import {
+  initializeMonthlyCostLedger,
+  mutateMonthlyCostLedger,
+  readMonthlyCostLedger,
+} from "@/lib/monthly-cost-ledger";
 import {
   ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION,
   ADMIN_METRICS_WRITE_PERMISSION,
+  ADMIN_SALARIES_WRITE_PERMISSION,
   ADMIN_TREASURY_WRITE_PERMISSION,
   requireApiSession,
   requireSessionPermission,
@@ -36,6 +41,9 @@ const SAFE_ERRORS = [
   /^La fecha del gasto no puede ser futura$/,
   /^La fecha debe pertenecer al período seleccionado$/,
   /^Primero iniciá los costos mensuales$/,
+  /^La integración mensual todavía no está habilitada$/,
+  /^La integración ya fue iniciada\./,
+  /^El inicio debe ser posterior a los meses ya cerrados$/,
   /^Elegí una cuenta en pesos$/,
   /^Seleccioná una cuenta activa de esta empresa$/,
   /^Saldo insuficiente\./,
@@ -165,11 +173,21 @@ export async function manageRecurringCostAction(
   _previousState: RecurringCostActionState,
   formData: FormData,
 ): Promise<RecurringCostActionState> {
+  let successMessage = "Gasto recurrente actualizado";
   try {
     const session = await requireApiSession([ADMIN_METRICS_WRITE_PERMISSION]);
     const selectedMonth = validAdministrationMonth(String(formData.get("selectedMonth") ?? ""));
+    if (!selectedMonth) throw Error("Revisá el mes seleccionado");
+    const intent = String(formData.get("intent") ?? "");
+    if (intent === "initialize") {
+      await requireSessionPermission(session, [ADMIN_SALARIES_WRITE_PERMISSION]);
+      await initializeMonthlyCostLedger(session.companyId, session.userId, selectedMonth);
+      successMessage = "Gestión mensual iniciada";
+      revalidateAdministration();
+      return { status: "success", message: successMessage };
+    }
     const submittedEffectiveMonth = validAdministrationMonth(String(formData.get("effectiveMonth") ?? ""));
-    if (!selectedMonth || !submittedEffectiveMonth) throw Error("Revisá el mes seleccionado");
+    if (!submittedEffectiveMonth) throw Error("Revisá el mes seleccionado");
     const expectedRevision = Number(formData.get("expectedRevision"));
     if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw Error("La información cambió. Actualizá antes de guardar");
     const costId = String(formData.get("costId") ?? "");
@@ -183,7 +201,6 @@ export async function manageRecurringCostAction(
     if (!cost || cost.source !== "expense" || cost.id.startsWith("expense:occasional:")) {
       throw Error("El gasto recurrente seleccionado no es editable");
     }
-    const intent = String(formData.get("intent") ?? "");
     if (intent === "decide") {
       if (effectiveMonth !== selectedMonth || cost.durationMonths !== null) {
         throw Error("El costo no admite confirmación en esta vigencia");
@@ -214,5 +231,5 @@ export async function manageRecurringCostAction(
     return { status: "error", message: "No se pudo actualizar el gasto recurrente. Intentá nuevamente." };
   }
   revalidateAdministration();
-  return { status: "success", message: "Gasto recurrente actualizado" };
+  return { status: "success", message: successMessage };
 }

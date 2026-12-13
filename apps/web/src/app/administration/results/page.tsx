@@ -10,6 +10,7 @@ import {
   ADMIN_METRICS_READ_PERMISSION,
   ADMIN_METRICS_WRITE_PERMISSION,
   ADMIN_SALARIES_READ_PERMISSION,
+  ADMIN_SALARIES_WRITE_PERMISSION,
   ADMIN_TREASURY_WRITE_PERMISSION,
   sessionAllows,
 } from "@/lib/route-auth";
@@ -29,11 +30,12 @@ export default async function AdministrationResultsPage({ searchParams }: { sear
   const month = validAdministrationMonth(params.month ?? params.period) ?? currentMonth();
   const session = await requireStaffSession();
   await requirePagePermission(session, [ADMIN_METRICS_READ_PERMISSION]);
-  const [canCreateExpense, canPayNow, canLeavePending, canReadSalaries] = await Promise.all([
+  const [canCreateExpense, canPayNow, canLeavePending, canReadSalaries, canInitializeCosts] = await Promise.all([
     sessionAllows(session, [ADMIN_METRICS_WRITE_PERMISSION]),
     sessionAllows(session, [ADMIN_TREASURY_WRITE_PERMISSION]),
     sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION]),
     sessionAllows(session, [ADMIN_SALARIES_READ_PERMISSION]),
+    sessionAllows(session, [ADMIN_SALARIES_WRITE_PERMISSION]),
   ]);
   const today = localDateIso();
   const [data, accounts, costLedger] = await Promise.all([
@@ -47,6 +49,7 @@ export default async function AdministrationResultsPage({ searchParams }: { sear
   const lastProtectedMonth = costLedger ? Object.keys(costLedger.state.snapshots).sort().at(-1) : undefined;
   const effectiveMonth = lastProtectedMonth && month <= lastProtectedMonth ? nextMonth(lastProtectedMonth) : month;
   const recurringManagement = costLedger && costDetail ? {
+    canInitialize: false,
     initialized: true,
     revision: costLedger.state.revision,
     selectedMonth: month,
@@ -64,6 +67,14 @@ export default async function AdministrationResultsPage({ searchParams }: { sear
         durationMonths: cost.durationMonths,
       }];
     }),
+  } : !costLedger && canCreateExpense ? {
+    canInitialize: canInitializeCosts,
+    initialized: false,
+    revision: 0,
+    selectedMonth: month,
+    effectiveMonth: month,
+    locked: false,
+    items: [],
   } : null;
   return (
     <ResultsWorkspace

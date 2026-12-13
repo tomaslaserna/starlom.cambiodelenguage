@@ -9,6 +9,7 @@ import {
 } from "./actions";
 
 export type RecurringCostManagement = {
+  canInitialize: boolean;
   initialized: boolean;
   revision: number;
   selectedMonth: string;
@@ -52,9 +53,21 @@ export function RecurringCostsPanel({ management }: { management: RecurringCostM
         </p>
       </div>
       {!management.initialized ? (
-        <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
-          Primero iniciá los costos mensuales para editar sin alterar históricos.
-        </p>
+        <div className="grid gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+          <p>Primero iniciá los costos mensuales para editar sin alterar históricos.</p>
+          {management.canInitialize ? (
+            <form action={action}>
+              <input name="selectedMonth" type="hidden" value={management.selectedMonth} />
+              <input name="effectiveMonth" type="hidden" value={management.effectiveMonth} />
+              <input name="expectedRevision" type="hidden" value="0" />
+              <Button disabled={pending} name="intent" size="sm" type="submit" value="initialize">
+                Iniciar gestión mensual
+              </Button>
+            </form>
+          ) : (
+            <p className="text-xs">Solicitá la inicialización a un usuario con permiso de sueldos.</p>
+          )}
+        </div>
       ) : null}
       {state.status !== "idle" ? (
         <p

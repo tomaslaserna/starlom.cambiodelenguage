@@ -117,13 +117,20 @@ export function ResultsWorkspace({
       <div className="grid gap-5 xl:grid-cols-2">
         <Card>
           <CardHeader><CardTitle>Gastos operativos recurrentes</CardTitle></CardHeader>
-          <CardContent className="grid gap-2">
-            {recurringManagement ? <RecurringCostsPanel management={recurringManagement} /> : data.recurringItems.length ? data.recurringItems.map((item) => (
-              <div className="flex items-center justify-between gap-4 rounded-xl border border-[color:var(--border)] px-4 py-3" key={item.id}>
-                <div><strong>{item.name}</strong><p className="mt-0.5 text-xs text-[color:var(--muted)]">{item.sourceLabel} · {item.status}</p></div>
-                <strong className="whitespace-nowrap font-mono">{formatCurrency(item.totalCents / 100)}</strong>
+          <CardContent className="grid gap-4">
+            <div className="grid gap-2">
+              {data.recurringItems.length ? data.recurringItems.map((item) => (
+                <div className="flex items-center justify-between gap-4 rounded-xl border border-[color:var(--border)] px-4 py-3" key={item.id}>
+                  <div><strong>{item.name}</strong><p className="mt-0.5 text-xs text-[color:var(--muted)]">{item.sourceLabel} · {item.status}</p></div>
+                  <strong className="whitespace-nowrap font-mono">{formatCurrency(item.totalCents / 100)}</strong>
+                </div>
+              )) : <p className="text-sm text-[color:var(--muted)]">No hay gastos recurrentes registrados para el período.</p>}
+            </div>
+            {recurringManagement ? (
+              <div className="border-t border-[color:var(--border)] pt-4">
+                <RecurringCostsPanel management={recurringManagement} />
               </div>
-            )) : <p className="text-sm text-[color:var(--muted)]">No hay gastos recurrentes registrados para el período.</p>}
+            ) : null}
           </CardContent>
         </Card>
         <Card>

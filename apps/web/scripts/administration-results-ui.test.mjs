@@ -86,7 +86,21 @@ test("Results renders the six-step managerial waterfall and the complete inline 
     canCreateExpense: true,
     canLeavePending: true,
     canPayNow: true,
-    data: results,
+    data: {
+      ...results,
+      recurringItems: [
+        ...results.recurringItems,
+        {
+          id: "salary:1",
+          name: "Sueldo · Persona autorizada",
+          source: "salary",
+          status: "included",
+          totalCents: 5000000,
+          sourceLabel: "Sueldos mensuales",
+          href: "/administration/results?month=2026-11&cost=salary%3A1",
+        },
+      ],
+    },
     month: "2026-11",
     requestId: "11111111-1111-4111-8111-111111111111",
     today: "2026-12-24",
@@ -134,11 +148,39 @@ test("Results renders the six-step managerial waterfall and the complete inline 
   assert.match(html, /min="2026-11-01"/);
   assert.match(html, /max="2026-11-30"/);
   assert.match(html, /Administrar gastos recurrentes/);
+  assert.match(html, /Sueldo · Persona autorizada/);
   assert.match(html, /Editar importe/);
   assert.match(html, /Suspender en noviembre/);
   assert.match(html, /Archivar desde noviembre/);
   assert.doesNotMatch(html, /Condiciones de cierre/);
   assert.doesNotMatch(html, /href="\/(?:cash|balance|rentabilidad|treasury\/accounts-payable)/);
+});
+
+test("Results offers inline monthly-cost initialization before recurring expenses become editable", () => {
+  const { ResultsWorkspace } = loadWebModule(resolve(webRoot, "src/app/administration/results/results-workspace"));
+  const html = renderToStaticMarkup(createElement(ResultsWorkspace, {
+    accounts: [],
+    canCreateExpense: true,
+    canLeavePending: false,
+    canPayNow: false,
+    data: results,
+    month: "2026-11",
+    requestId: "11111111-1111-4111-8111-111111111111",
+    today: "2026-11-24",
+    recurringManagement: {
+      canInitialize: true,
+      initialized: false,
+      revision: 0,
+      effectiveMonth: "2026-11",
+      selectedMonth: "2026-11",
+      locked: false,
+      items: [],
+    },
+  }));
+  assert.match(html, /Iniciar gestión mensual/);
+  assert.match(html, /name="selectedMonth" value="2026-11"/);
+  assert.match(html, /name="intent"/);
+  assert.match(html, /value="initialize"/);
 });
 
 test("Results explains authoritative quality issues instead of showing only zero counters", () => {
@@ -363,4 +405,51 @@ test("recurring expense management rejects salary ids and sends expense commands
     "/administration/treasury",
     "/administration/obligations",
   ]);
+});
+
+test("recurring expense management initializes the authoritative ledger inline with salary-write permission", async () => {
+  const initialized = [];
+  const permissions = {
+    metrics: { resource: "admin.metricas", action: "editar" },
+    salaries: { resource: "admin.sueldos", action: "editar" },
+  };
+  const substitutes = new Map([
+    ["next/cache", { revalidatePath: () => {} }],
+    ["@/lib/route-auth", {
+      ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION: {},
+      ADMIN_METRICS_WRITE_PERMISSION: permissions.metrics,
+      ADMIN_SALARIES_WRITE_PERMISSION: permissions.salaries,
+      ADMIN_TREASURY_WRITE_PERMISSION: {},
+      requireApiSession: async (required) => {
+        assert.deepEqual(required, [permissions.metrics]);
+        return { companyId: 1, userId: "22222222-2222-4222-8222-222222222222" };
+      },
+      requireSessionPermission: async (_session, required) => {
+        assert.deepEqual(required, [permissions.salaries]);
+      },
+    }],
+    ["@/lib/monthly-cost-ledger", {
+      initializeMonthlyCostLedger: async (companyId, userId, month) => {
+        initialized.push({ companyId, userId, month });
+        return { companyId, revision: 0 };
+      },
+      readMonthlyCostLedger: async () => null,
+      mutateMonthlyCostLedger: async () => { throw new Error("unexpected mutation"); },
+    }],
+    ["@/lib/db", { withCompanyContext: async () => {} }],
+    ["@/lib/administration-daily-core", { createOccasionalExpense: async () => {} }],
+    ["@/lib/timezone", { localDateIso: () => "2026-11-24" }],
+  ]);
+  const { manageRecurringCostAction, initialRecurringCostState } = loadWebModule(
+    resolve(webRoot, "src/app/administration/results/actions"),
+    substitutes,
+  );
+  const form = new FormData();
+  form.set("selectedMonth", "2026-11");
+  form.set("effectiveMonth", "2026-11");
+  form.set("expectedRevision", "0");
+  form.set("intent", "initialize");
+  const state = await manageRecurringCostAction(initialRecurringCostState, form);
+  assert.deepEqual(state, { status: "success", message: "Gestión mensual iniciada" });
+  assert.deepEqual(initialized, [{ companyId: 1, userId: "22222222-2222-4222-8222-222222222222", month: "2026-11" }]);
 });
