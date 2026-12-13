@@ -10,11 +10,40 @@ import {
 } from "@/lib/administration-daily-core";
 import { withCompanyContext } from "@/lib/db";
 import { ADMIN_TREASURY_WRITE_PERMISSION, requireApiSession } from "@/lib/route-auth";
+import {
+  issueTreasuryOverdraftChallenge,
+  verifyTreasuryOverdraftChallenge,
+  type TreasuryOverdraftBinding,
+} from "@/lib/treasury-overdraft-challenge.server";
 import { administrationPaths, validAdministrationMonth } from "../administration-routes";
+
+export type ManualOutflowDraft = {
+  operation: "outflow";
+  month: string;
+  requestId: string;
+  accountId: string;
+  date: string;
+  amount: string;
+  concept: string;
+  notes: string;
+};
+
+export type TreasuryTransferDraft = {
+  operation: "transfer";
+  month: string;
+  requestId: string;
+  fromAccountId: string;
+  toAccountId: string;
+  date: string;
+  amount: string;
+  concept: string;
+};
 
 export type TreasuryActionState = {
   status: "idle" | "error" | "confirm-negative" | "success";
   message: string;
+  confirmationToken?: string;
+  values?: ManualOutflowDraft | TreasuryTransferDraft;
 };
 
 export const initialTreasuryActionState: TreasuryActionState = { status: "idle", message: "" };
@@ -111,38 +140,141 @@ export async function createManualOutflowAction(
   state: TreasuryActionState,
   formData: FormData,
 ): Promise<TreasuryActionState> {
-  return run("No se pudo registrar el egreso", async (session) => {
+  const label = "No se pudo registrar el egreso";
+  try {
+    const session = await requireApiSession([ADMIN_TREASURY_WRITE_PERMISSION]);
     const month = selectedMonth(formData);
     const date = dateInMonth(formData, month);
-    await withCompanyContext(session.companyId, (tx) => recordTreasuryMovement(tx, session.companyId, session.userId, {
+    const draft: ManualOutflowDraft = {
+      operation: "outflow",
+      month,
       requestId: String(formData.get("requestId") ?? ""),
       accountId: String(formData.get("accountId") ?? ""),
       date,
-      direction: "outflow",
-      amountCents: moneyCents(formData.get("amount")),
+      amount: String(formData.get("amount") ?? ""),
       concept: String(formData.get("concept") ?? ""),
       notes: String(formData.get("notes") ?? ""),
-      allowNegativeConfirmed: state.status === "confirm-negative" && formData.get("allowNegativeConfirmed") === "on",
+    };
+    const amountCents = moneyCents(formData.get("amount"));
+    const binding: TreasuryOverdraftBinding = {
+      companyId: session.companyId,
+      userId: session.userId,
+      requestId: draft.requestId,
+      operation: "outflow",
+      values: { month, accountId: draft.accountId, date, amountCents, concept: draft.concept, notes: draft.notes },
+    };
+    const allowNegativeConfirmed = state.status === "confirm-negative"
+      && formData.get("allowNegativeConfirmed") === "on"
+      && Boolean(state.confirmationToken)
+      && verifyTreasuryOverdraftChallenge(state.confirmationToken!, binding);
+    await withCompanyContext(session.companyId, (tx) => recordTreasuryMovement(tx, session.companyId, session.userId, {
+      requestId: draft.requestId,
+      accountId: draft.accountId,
+      date,
+      direction: "outflow",
+      amountCents,
+      concept: draft.concept,
+      notes: draft.notes,
+      allowNegativeConfirmed,
     }));
-  }, "Egreso registrado");
+    revalidateAdministration();
+    return { status: "success", message: "Egreso registrado" };
+  } catch (error) {
+    const safe = safeMessage(error);
+    if (safe === "Saldo insuficiente. Confirmá para dejar el saldo negativo.") {
+      try {
+        const session = await requireApiSession([ADMIN_TREASURY_WRITE_PERMISSION]);
+        const month = selectedMonth(formData);
+        const date = dateInMonth(formData, month);
+        const draft: ManualOutflowDraft = {
+          operation: "outflow", month,
+          requestId: String(formData.get("requestId") ?? ""),
+          accountId: String(formData.get("accountId") ?? ""), date,
+          amount: String(formData.get("amount") ?? ""),
+          concept: String(formData.get("concept") ?? ""),
+          notes: String(formData.get("notes") ?? ""),
+        };
+        const binding: TreasuryOverdraftBinding = {
+          companyId: session.companyId, userId: session.userId, requestId: draft.requestId, operation: "outflow",
+          values: { month, accountId: draft.accountId, date, amountCents: moneyCents(formData.get("amount")), concept: draft.concept, notes: draft.notes },
+        };
+        return { status: "confirm-negative", message: safe, confirmationToken: issueTreasuryOverdraftChallenge(binding), values: draft };
+      } catch (challengeError) {
+        console.error(label, challengeError);
+        return { status: "error", message: `${label}. Intentá nuevamente.` };
+      }
+    }
+    if (safe) return { status: "error", message: safe };
+    console.error(label, error);
+    return { status: "error", message: `${label}. Intentá nuevamente.` };
+  }
 }
 
 export async function transferTreasuryFundsAction(
   state: TreasuryActionState,
   formData: FormData,
 ): Promise<TreasuryActionState> {
-  return run("No se pudo transferir", async (session) => {
+  const label = "No se pudo transferir";
+  try {
+    const session = await requireApiSession([ADMIN_TREASURY_WRITE_PERMISSION]);
     const month = selectedMonth(formData);
     const date = dateInMonth(formData, month);
-    await withCompanyContext(session.companyId, (tx) => transferTreasuryFunds(tx, session.companyId, session.userId, {
+    const draft: TreasuryTransferDraft = {
+      operation: "transfer", month,
       requestId: String(formData.get("requestId") ?? ""),
       fromAccountId: String(formData.get("fromAccountId") ?? ""),
-      toAccountId: String(formData.get("toAccountId") ?? ""),
-      date,
-      amountCents: moneyCents(formData.get("amount")),
+      toAccountId: String(formData.get("toAccountId") ?? ""), date,
+      amount: String(formData.get("amount") ?? ""),
       concept: String(formData.get("concept") ?? "Transferencia entre cuentas"),
-      allowNegativeConfirmed: state.status === "confirm-negative" && formData.get("allowNegativeConfirmed") === "on",
+    };
+    const amountCents = moneyCents(formData.get("amount"));
+    const binding: TreasuryOverdraftBinding = {
+      companyId: session.companyId, userId: session.userId, requestId: draft.requestId, operation: "transfer",
+      values: { month, fromAccountId: draft.fromAccountId, toAccountId: draft.toAccountId, date, amountCents, concept: draft.concept },
+    };
+    const allowNegativeConfirmed = state.status === "confirm-negative"
+      && formData.get("allowNegativeConfirmed") === "on"
+      && Boolean(state.confirmationToken)
+      && verifyTreasuryOverdraftChallenge(state.confirmationToken!, binding);
+    await withCompanyContext(session.companyId, (tx) => transferTreasuryFunds(tx, session.companyId, session.userId, {
+      requestId: draft.requestId,
+      fromAccountId: draft.fromAccountId,
+      toAccountId: draft.toAccountId,
+      date,
+      amountCents,
+      concept: draft.concept,
+      allowNegativeConfirmed,
     }));
-  }, "Transferencia registrada");
+    revalidateAdministration();
+    return { status: "success", message: "Transferencia registrada" };
+  } catch (error) {
+    const safe = safeMessage(error);
+    if (safe === "Saldo insuficiente. Confirmá para dejar el saldo negativo.") {
+      try {
+        const session = await requireApiSession([ADMIN_TREASURY_WRITE_PERMISSION]);
+        const month = selectedMonth(formData);
+        const date = dateInMonth(formData, month);
+        const draft: TreasuryTransferDraft = {
+          operation: "transfer", month,
+          requestId: String(formData.get("requestId") ?? ""),
+          fromAccountId: String(formData.get("fromAccountId") ?? ""),
+          toAccountId: String(formData.get("toAccountId") ?? ""), date,
+          amount: String(formData.get("amount") ?? ""),
+          concept: String(formData.get("concept") ?? "Transferencia entre cuentas"),
+        };
+        const binding: TreasuryOverdraftBinding = {
+          companyId: session.companyId, userId: session.userId, requestId: draft.requestId, operation: "transfer",
+          values: { month, fromAccountId: draft.fromAccountId, toAccountId: draft.toAccountId, date, amountCents: moneyCents(formData.get("amount")), concept: draft.concept },
+        };
+        return { status: "confirm-negative", message: safe, confirmationToken: issueTreasuryOverdraftChallenge(binding), values: draft };
+      } catch (challengeError) {
+        console.error(label, challengeError);
+        return { status: "error", message: `${label}. Intentá nuevamente.` };
+      }
+    }
+    if (safe) return { status: "error", message: safe };
+    console.error(label, error);
+    return { status: "error", message: `${label}. Intentá nuevamente.` };
+  }
 }
 

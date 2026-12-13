@@ -130,6 +130,17 @@ test("Treasury actions use authoritative commands, preserve the selected month, 
   const warning = await actions.createManualOutflowAction(actions.initialTreasuryActionState, movement);
   assert.equal(warning.status, "confirm-negative");
   assert.match(warning.message, /saldo negativo/i);
+  assert.ok(warning.confirmationToken, "The server must issue a signed confirmation challenge");
+  assert.deepEqual(warning.values, {
+    operation: "outflow",
+    month: "2026-11",
+    requestId: "22222222-2222-4222-8222-222222222222",
+    accountId: "1",
+    date: "2026-11-24",
+    amount: "20.000,00",
+    concept: "Flete",
+    notes: "Viaje especial",
+  });
   assert.deepEqual(calls, []);
   assert.deepEqual(revalidated, []);
 
@@ -179,6 +190,45 @@ test("Treasury actions use authoritative commands, preserve the selected month, 
   assert.equal(transferSaved.status, "success");
   assert.equal(calls[1][0], "transfer");
   assert.equal(calls[1].at(-1).allowNegativeConfirmed, true);
+
+  const forgedState = { status: "confirm-negative", message: "forged", confirmationToken: "forged.token", values: warning.values };
+  const forged = await actions.createManualOutflowAction(forgedState, movement);
+  assert.equal(forged.status, "confirm-negative");
+  assert.notEqual(forged.confirmationToken, "forged.token");
+  assert.equal(calls.length, 2, "A forged previous state must not authorize a negative balance");
+
+  const changed = new FormData();
+  for (const [key, value] of movement.entries()) changed.set(key, value);
+  changed.set("amount", "20.001,00");
+  const changedWarning = await actions.createManualOutflowAction(warning, changed);
+  assert.equal(changedWarning.status, "confirm-negative");
+  assert.notEqual(changedWarning.confirmationToken, warning.confirmationToken);
+  assert.equal(calls.length, 2, "A challenge must be bound to the submitted values");
+});
+
+test("overdraft challenge is signed, short-lived and bound to tenant, user, request and canonical values", () => {
+  const previousSecret = process.env.STARLIM_SESSION_SECRET;
+  process.env.STARLIM_SESSION_SECRET = "treasury-test-secret";
+  try {
+    const challenge = loadWebModule(resolve(webRoot, "src/lib/treasury-overdraft-challenge.server"));
+    const binding = {
+      companyId: 1,
+      userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      requestId: "22222222-2222-4222-8222-222222222222",
+      operation: "outflow",
+      values: { accountId: "1", amountCents: 2000000, concept: "Flete", date: "2026-11-24", notes: "Viaje especial" },
+    };
+    const token = challenge.issueTreasuryOverdraftChallenge(binding, 1_700_000_000_000);
+    assert.equal(challenge.verifyTreasuryOverdraftChallenge(token, binding, 1_700_000_001_000), true);
+    assert.equal(challenge.verifyTreasuryOverdraftChallenge(token, { ...binding, companyId: 2 }, 1_700_000_001_000), false);
+    assert.equal(challenge.verifyTreasuryOverdraftChallenge(token, { ...binding, userId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }, 1_700_000_001_000), false);
+    assert.equal(challenge.verifyTreasuryOverdraftChallenge(token, { ...binding, requestId: "33333333-3333-4333-8333-333333333333" }, 1_700_000_001_000), false);
+    assert.equal(challenge.verifyTreasuryOverdraftChallenge(token, { ...binding, values: { ...binding.values, amountCents: 2000100 } }, 1_700_000_001_000), false);
+    assert.equal(challenge.verifyTreasuryOverdraftChallenge(token, binding, 1_700_000_301_000), false);
+  } finally {
+    if (previousSecret === undefined) delete process.env.STARLIM_SESSION_SECRET;
+    else process.env.STARLIM_SESSION_SECRET = previousSecret;
+  }
 });
 
 test("account metadata action cannot accept a free balance and transfers keep one currency", async () => {
@@ -189,4 +239,14 @@ test("account metadata action cannot accept a free balance and transfers keep on
   assert.doesNotMatch(source, /formData\.get\(["']balance["']\)/);
   assert.match(source, /No se pudo transferir/);
   assert.match(source, /La transferencia requiere cuentas de la misma moneda/);
+});
+
+test("negative-balance retry forms remount with server-preserved values", () => {
+  const movementSource = readFileSync(resolve(webRoot, "src/app/administration/treasury/movement-panel.tsx"), "utf8");
+  const transferSource = readFileSync(resolve(webRoot, "src/app/administration/treasury/transfer-panel.tsx"), "utf8");
+  for (const source of [movementSource, transferSource]) {
+    assert.match(source, /state\.values/);
+    assert.match(source, /state\.confirmationToken/);
+    assert.match(source, /key=\{state\.confirmationToken/);
+  }
 });
