@@ -46,6 +46,7 @@ test("daily administration persistence contract", async (t) => {
   const db = new PGlite();
   t.after(() => db.close());
   await db.exec(obligationFixtureSql);
+  await db.exec(migration("20260801200352_harden_node_runtime_tenant_isolation.sql"));
   await db.exec(migration("20261016130345_outgoing_echeqs.sql"));
   await db.exec(migration("20261124195400_monthly_cost_obligations.sql"));
   await db.exec(migration("20261125164631_administration_payment_lifecycle.sql"));
@@ -141,6 +142,7 @@ test("daily administration persistence contract", async (t) => {
     await assert.rejects(db.exec("DELETE FROM admin_occasional_expenses"), { code: "42501" });
     await assert.rejects(db.exec("UPDATE admin_outgoing_echeqs SET source_id = NULL"), { code: "42501" });
     await assert.rejects(db.exec("DELETE FROM admin_outgoing_echeqs"), { code: "42501" });
+    await assert.rejects(db.exec("TRUNCATE admin_outgoing_echeqs"), { code: "42501" });
     await db.exec(`
       UPDATE admin_outgoing_echeqs SET status = 'cleared', cleared_on = '2026-11-28', updated_at = now()
       WHERE cheque_number = '100';

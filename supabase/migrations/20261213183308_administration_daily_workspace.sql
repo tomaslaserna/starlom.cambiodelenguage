@@ -73,7 +73,9 @@ CREATE POLICY admin_outgoing_echeqs_source_actor
   ON public.admin_outgoing_echeqs AS RESTRICTIVE FOR INSERT TO starlim_app
   WITH CHECK (source_id IS NULL OR created_by IS NOT NULL);
 
-REVOKE UPDATE ON TABLE public.admin_outgoing_echeqs FROM starlim_app;
+-- Replace the table's default runtime grants with only the operations this workflow uses.
+REVOKE ALL ON TABLE public.admin_outgoing_echeqs FROM starlim_app;
+GRANT SELECT, INSERT ON TABLE public.admin_outgoing_echeqs TO starlim_app;
 GRANT UPDATE (status, cleared_on, updated_at) ON TABLE public.admin_outgoing_echeqs TO starlim_app;
 
 COMMENT ON TABLE public.admin_occasional_expenses IS
