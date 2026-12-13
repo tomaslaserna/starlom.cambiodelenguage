@@ -80,6 +80,7 @@ async function setup(t) {
   };
   dependencies["@/lib/api-response"] = load("lib/api-response.ts", dependencies);
   dependencies["@/lib/storage"] = load("lib/storage.ts", dependencies);
+  dependencies["./administration-routes"] = load("app/administration/administration-routes.ts", dependencies);
   dependencies["@/lib/finance"] = {
     ...load("lib/finance.ts", dependencies),
     getTreasuryBalances: async () => ({

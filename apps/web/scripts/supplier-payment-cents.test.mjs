@@ -5,7 +5,7 @@ import ts from 'typescript';
 const compiled = {exports:{}};
 const format = readFileSync(new URL('../src/lib/format.ts', import.meta.url),'utf8');
 Function('module','exports',ts.transpileModule(format,{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText)(compiled,compiled.exports);
-const page = readFileSync(new URL('../src/app/administration/page.tsx', import.meta.url), 'utf8');
+const page = readFileSync(new URL('../src/app/administration/legacy-workspace.tsx', import.meta.url), 'utf8');
 const expression = page.match(/<MoneyInput defaultValue=\{([^}]+)\} id=\{`admin-payable-/)?.[1];
 assert.ok(expression, 'supplier payment amount input exists');
 const suggested = Function('item', `return (${expression});`);

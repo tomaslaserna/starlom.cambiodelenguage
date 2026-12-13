@@ -37,14 +37,14 @@ test("closing a month requires complete evidence and stores an immutable snapsho
 
 test("legacy administration routes redirect reversibly to the unified module", () => {
   const config = read("next.config.ts");
-  for (const [source, view] of [
+  for (const [source, destination] of [
     ["/balance", "results"],
     ["/cash", "treasury"],
     ["/rentabilidad", "results"],
     ["/treasury/cash-flow", "treasury"],
     ["/treasury/accounts-payable", "obligations"],
   ]) {
-    assert.match(config, new RegExp(`source: "${source}"[\\s\\S]*?view=${view}[\\s\\S]*?permanent: false`));
+    assert.match(config, new RegExp(`source: "${source}", destination: "/administration/${destination}", permanent: false`));
   }
 });
 
@@ -54,18 +54,18 @@ test("navigation exposes one administration module and keeps operations and coll
   const humanResourcesStart = navigation.indexOf('label: "RR.HH."');
   const administration = navigation.slice(administrationStart, humanResourcesStart);
 
-  assert.match(administration, /view=control/);
-  assert.match(administration, /view=results/);
-  assert.match(administration, /view=treasury/);
-  assert.match(administration, /view=obligations/);
-  assert.match(administration, /view=equity/);
+  assert.match(administration, /href: "\/administration"/);
+  assert.match(administration, /href: "\/administration\/results"/);
+  assert.match(administration, /href: "\/administration\/treasury"/);
+  assert.match(administration, /href: "\/administration\/obligations"/);
+  assert.doesNotMatch(administration, /label: "(?:Control|Patrimonio)"/);
   assert.doesNotMatch(administration, /href: "\/(balance|cash|rentabilidad|treasury\/cash-flow|treasury\/accounts-payable)"/);
   assert.match(navigation, /href: "\/payments\/accounts"/);
   assert.match(navigation, /label: "Operaciones"/);
 });
 
 test("administration stays operational and reads financial metrics without migration copy or stale cache", () => {
-  const page = read("src/app/administration/page.tsx");
+  const page = read("src/app/administration/legacy-workspace.tsx");
   const demo = read("src/app/administration/administration-demo.tsx");
   const metrics = read("src/lib/admin-metrics.ts");
 

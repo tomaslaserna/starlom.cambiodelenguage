@@ -32,20 +32,22 @@ import {
   requireApiSession,
 } from "@/lib/route-auth";
 import { stringFieldsFromFormData } from "@/lib/storage";
+import { administrationPaths, validAdministrationMonth, type AdministrationView } from "./administration-routes";
 
-type AdministrationView = "results" | "treasury" | "obligations";
+type AdministrationActionView = Exclude<AdministrationView, "overview">;
 
 function selectedMonth(formData: FormData) {
   const month = String(formData.get("month") ?? "");
-  return /^\d{4}-\d{2}$/.test(month) ? month : new Date().toISOString().slice(0, 7);
+  return validAdministrationMonth(month) ?? new Date().toISOString().slice(0, 7);
 }
 
-function administrationUrl(view: AdministrationView, month: string, notice: string) {
-  return `/administration?view=${view}&month=${month}&notice=${encodeURIComponent(notice)}`;
+function administrationUrl(view: AdministrationActionView, month: string, notice: string) {
+  const query = new URLSearchParams({ month, notice });
+  return `${administrationPaths[view]}?${query}`;
 }
 
 function refreshAdministration() {
-  revalidatePath("/administration");
+  revalidatePath(administrationPaths.overview, "layout");
   revalidatePath("/balance");
   revalidatePath("/cash");
   revalidatePath("/rentabilidad");

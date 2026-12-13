@@ -5,6 +5,7 @@ import {SupplierPayments} from "./supplier-payments";
 import { PaymentCorrections } from "./payment-corrections";
 import type { CostObligation } from "@/lib/cost-obligations-core";
 import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeader, DataTableRow } from "@/components/ui";
+import { administrationHref, administrationPaths } from "../administration-routes";
 const money = (n: number) =>
   new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS" }).format(
     n / 100,
@@ -21,16 +22,18 @@ const cents = (s: string) =>
     : NaN;
 export function CostObligationsWorkspace({
   endpoint,
+  initialMonth = "",
   local = false,
   unified = false,
 }: {
   endpoint: string;
+  initialMonth?: string;
   local?: boolean;
   unified?: boolean;
 }) {
   const [section,setSection]=useState(local||unified?"suppliers":"costs");
   const [data, setData] = useState<CostPaymentWorkspace | null>(null),
-    [month, setMonth] = useState(local ? "2026-11" : ""),
+    [month, setMonth] = useState(local ? "2026-11" : initialMonth),
     [error, setError] = useState(""),
     [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false),
@@ -114,9 +117,10 @@ export function CostObligationsWorkspace({
     setError("");
     request.current = crypto.randomUUID();
   }
-  if(section==="suppliers") return <SupplierPayments local={local} onCosts={()=>setSection("costs")}/>;
+  const Container = local ? "main" : "div";
+  if(section==="suppliers") return <SupplierPayments local={local} month={month} onCosts={()=>setSection("costs")}/>;
   if (!data)
-    return <main className="p-8">{error || "Cargando obligaciones…"}</main>;
+    return <Container className="p-8">{error || "Cargando obligaciones…"}</Container>;
   const selectedMonth = month || data.month,
     rows = data.obligations.filter((o) => o.month === selectedMonth),
     visible = rows.filter((o) => showPaid || (!o.cancelled && o.balanceCents > 0));
@@ -132,7 +136,7 @@ export function CostObligationsWorkspace({
       m.amountCents <= (paying?.balanceCents ?? 0),
   );
   return (
-    <main className="min-h-screen bg-[#f3f6fb] p-5 text-slate-900 sm:p-8">
+    <Container className="min-h-screen bg-[#f3f6fb] p-5 text-slate-900 sm:p-8">
       <div className="mx-auto max-w-6xl space-y-5">
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div>
@@ -170,7 +174,7 @@ export function CostObligationsWorkspace({
         ) : (
           <a
             className="text-sm text-blue-600"
-            href="/administration?view=obligations"
+            href={administrationHref(administrationPaths.obligations, selectedMonth)}
           >
             Volver a Administración
           </a>
@@ -188,7 +192,7 @@ export function CostObligationsWorkspace({
             {message}
           </p>
         ) : null}
-        {!local ? <a className="inline-block text-sm text-blue-600" href="/administration/costs">Editar costos y sueldos por mes</a> : null}
+        {!local ? <a className="inline-block text-sm text-blue-600" href={administrationHref("/administration/costs", selectedMonth)}>Editar costos y sueldos por mes</a> : null}
         {data.legacySalaries.length ? <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm"><strong>Sueldos con pagos anteriores para conciliar</strong>{data.legacySalaries.map(p=><p key={p.costId}>{data.costs.find(c=>c.id===p.costId)?.name ?? p.costId}: {money(p.amountCents)} registrados. Revisar su correspondencia antes de programar un nuevo pago.</p>)}</div> : null}
         <section className="grid gap-4 sm:grid-cols-3">
           {[
@@ -569,6 +573,6 @@ export function CostObligationsWorkspace({
           ))}
         </details>
       </div>
-    </main>
+    </Container>
   );
 }

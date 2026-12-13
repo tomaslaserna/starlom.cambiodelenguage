@@ -25,19 +25,17 @@ import {
 } from "@/components/ui";
 import { formatCurrency } from "@/lib/format";
 import { periodLabel, type Period } from "@/lib/period-range";
-
-type DemoView = "control" | "results" | "treasury" | "obligations" | "equity";
+import { administrationHref, administrationPaths, type AdministrationView } from "./administration-routes";
 
 const demoViews: Array<{
-  key: DemoView;
+  key: AdministrationView;
   label: string;
   icon: "chart" | "trend" | "wallet" | "receipt" | "money";
 }> = [
-  { key: "control", label: "Control", icon: "chart" },
+  { key: "overview", label: "Administración", icon: "chart" },
   { key: "results", label: "Resultados", icon: "trend" },
   { key: "treasury", label: "Tesorería", icon: "wallet" },
   { key: "obligations", label: "Obligaciones", icon: "receipt" },
-  { key: "equity", label: "Patrimonio", icon: "money" },
 ];
 
 const demo = {
@@ -200,7 +198,7 @@ function displayMonth(value: string) {
   return new Intl.DateTimeFormat("es-AR", { month: "short", year: "numeric" }).format(new Date(year, month - 1, 1));
 }
 
-export function AdministrationDemo({ month, view }: { month: string; view: DemoView }) {
+export function AdministrationDemo({ month, view }: { month: string; view: AdministrationView }) {
   const [demoObligations, setDemoObligations] = useState(initialObligations);
   const [treasuryAccounts, setTreasuryAccounts] = useState(initialAccounts);
   const [treasuryMovements, setTreasuryMovements] = useState(initialTreasuryMovements);
@@ -502,8 +500,7 @@ export function AdministrationDemo({ month, view }: { month: string; view: DemoV
               </div>
             </div>
           </div>
-          <form action="/administration" className="flex items-end gap-2">
-            <input name="view" type="hidden" value={view} />
+          <form action={administrationPaths[view]} className="flex items-end gap-2">
             <Field htmlFor="demo-month" label="Período">
               <Input defaultValue={month} id="demo-month" name="month" type="month" />
             </Field>
@@ -511,11 +508,12 @@ export function AdministrationDemo({ month, view }: { month: string; view: DemoV
           </form>
         </header>
 
-        <nav aria-label="Áreas de Administración" className="grid gap-2 rounded-2xl border border-[#dbe3ec] bg-white p-2 shadow-[var(--shadow-sm)] sm:grid-cols-2 xl:grid-cols-5">
+        <nav aria-label="Áreas de Administración" className="grid gap-2 rounded-2xl border border-[#dbe3ec] bg-white p-2 shadow-[var(--shadow-sm)] sm:grid-cols-2 xl:grid-cols-4">
           {demoViews.map((item) => (
             <Link
               className={cn("flex min-h-14 items-center gap-3 rounded-xl px-3 py-2 font-bold", view === item.key ? "bg-[#0b63d8] text-white" : "text-[#334155] hover:bg-[#f1f5f9]")}
-              href={`/administration?view=${item.key}&month=${month}`}
+              aria-current={view === item.key ? "page" : undefined}
+              href={administrationHref(administrationPaths[item.key], month)}
               key={item.key}
             >
               <AppIcon className="h-5 w-5" name={item.icon} />{item.label}
@@ -528,7 +526,7 @@ export function AdministrationDemo({ month, view }: { month: string; view: DemoV
           <p className="mt-1 text-sm text-[#64748b]">Cada cifra conserva su contexto: resultado, liquidez, obligación o patrimonio.</p>
         </div>
 
-        {view === "control" ? (
+        {view === "overview" ? (
           <div className="grid gap-5">
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
               <StatCard detail="Suma de cuentas operativas" label="Caja operativa" tone="accent" value={formatCurrency(treasuryTotal)} />
@@ -540,10 +538,10 @@ export function AdministrationDemo({ month, view }: { month: string; view: DemoV
               <Card>
                 <CardHeader><CardTitle>Prioridades de hoy</CardTitle></CardHeader>
                 <CardContent className="grid gap-3">
-                  {obligationSummary.overdue > 0 ? <Link className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3" href={`/administration?view=obligations&month=${month}`}><span><strong className="block text-red-900">Obligaciones vencidas</strong><small className="text-red-700">Requieren programación o pago.</small></span><strong className="text-red-900">{formatCurrency(obligationSummary.overdue)}</strong></Link> : <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-900"><strong>No hay obligaciones vencidas.</strong></div>}
-                  {obligationSummary.upcoming > 0 ? <Link className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3" href={`/administration?view=obligations&month=${month}`}><span><strong className="block text-amber-950">Pagos dentro de 7 días</strong><small className="text-amber-800">Validar fecha y cuenta de salida.</small></span><strong>{formatCurrency(obligationSummary.upcoming)}</strong></Link> : null}
-                  {treasuryDifference !== 0 ? <Link className="flex items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3" href={`/administration?view=treasury&month=${month}`}><span><strong className="block text-sky-950">Diferencia de conciliación</strong><small className="text-sky-800">El saldo informado no coincide con el operativo.</small></span><strong>{formatCurrency(treasuryDifference)}</strong></Link> : null}
-                  {demoCosts.filter((cost) => cost.durationMonths === null && !costAppliesToMonth(cost, month)).length > 0 ? <Link className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3" href={`/administration?view=results&month=${month}`}><span><strong className="block">Costos fijos sin confirmar</strong><small className="text-[#64748b]">Definir si permanecen este mes.</small></span><StatusBadge tone="warning">Revisar</StatusBadge></Link> : null}
+                  {obligationSummary.overdue > 0 ? <Link className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3" href={administrationHref(administrationPaths.obligations, month)}><span><strong className="block text-red-900">Obligaciones vencidas</strong><small className="text-red-700">Requieren programación o pago.</small></span><strong className="text-red-900">{formatCurrency(obligationSummary.overdue)}</strong></Link> : <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-900"><strong>No hay obligaciones vencidas.</strong></div>}
+                  {obligationSummary.upcoming > 0 ? <Link className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3" href={administrationHref(administrationPaths.obligations, month)}><span><strong className="block text-amber-950">Pagos dentro de 7 días</strong><small className="text-amber-800">Validar fecha y cuenta de salida.</small></span><strong>{formatCurrency(obligationSummary.upcoming)}</strong></Link> : null}
+                  {treasuryDifference !== 0 ? <Link className="flex items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3" href={administrationHref(administrationPaths.treasury, month)}><span><strong className="block text-sky-950">Diferencia de conciliación</strong><small className="text-sky-800">El saldo informado no coincide con el operativo.</small></span><strong>{formatCurrency(treasuryDifference)}</strong></Link> : null}
+                  {demoCosts.filter((cost) => cost.durationMonths === null && !costAppliesToMonth(cost, month)).length > 0 ? <Link className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3" href={administrationHref(administrationPaths.results, month)}><span><strong className="block">Costos fijos sin confirmar</strong><small className="text-[#64748b]">Definir si permanecen este mes.</small></span><StatusBadge tone="warning">Revisar</StatusBadge></Link> : null}
                 </CardContent>
               </Card>
               <Card>
@@ -803,7 +801,7 @@ export function AdministrationDemo({ month, view }: { month: string; view: DemoV
           </div>
         ) : null}
 
-        {view === "equity" ? (
+        {view === "overview" ? (
           <div className="grid gap-5">
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950"><strong>Estimación patrimonial operativa.</strong> No representa una valuación comercial ni un balance contable certificado.</div>
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4"><StatCard detail="Caja + créditos + stock" label="Activos observables" tone="accent" value={formatCurrency(assets)} /><StatCard detail={`${demoObligations.filter((item) => remainingAmount(item) > 0).length} obligaciones abiertas`} label="Pasivos observables" tone="warning" value={formatCurrency(obligationSummary.pending)} /><StatCard detail="Activos menos obligaciones" label="Patrimonio neto estimado" tone={equity >= 0 ? "success" : "danger"} value={formatCurrency(equity)} /><StatCard detail="Caja + créditos frente a pasivos" label="Cobertura líquida" tone={treasuryTotal + demo.receivables >= obligationSummary.pending ? "success" : "danger"} value={`${obligationSummary.pending > 0 ? ((treasuryTotal + demo.receivables) / obligationSummary.pending).toLocaleString("es-AR", { maximumFractionDigits: 2 }) : "—"}×`} /></div>

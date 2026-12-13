@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
+import { AdministrationNavLink } from "@/app/administration/administration-nav";
 import { AppIcon, cn } from "@/components/ui";
 import type {
   NavigationBadgeKey,
@@ -119,9 +120,10 @@ function NavigationItemLink({
 }) {
   const itemCurrent = activeGroup && hrefMatchesCurrent(item.href, current, competingHrefs);
   const itemBadge = badgeValue(item.badge, indicators);
+  const ItemLink = item.active === "administration" ? AdministrationNavLink : Link;
 
   return (
-    <Link
+    <ItemLink
       aria-current={itemCurrent ? "page" : undefined}
       className={cn(
         "erp-display-font erp-text-body-sm flex min-h-9 items-center gap-2 rounded-[8px] px-2.5 py-1.5 font-medium transition-colors lg:min-h-8",
@@ -133,7 +135,7 @@ function NavigationItemLink({
     >
       <span className="min-w-0 flex-1 truncate">{item.label}</span>
       <Badge active={itemCurrent} value={itemBadge} />
-    </Link>
+    </ItemLink>
   );
 }
 

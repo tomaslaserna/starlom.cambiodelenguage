@@ -76,10 +76,10 @@ test("current, accumulated and break-even totals use the same source guard; clos
   assert.match(metrics, /scheduled_costs_current/); assert.match(metrics, /payroll_costs_current/);
   assert.equal((profitability.match(/payrollDuplicateEmployeeSql\("c"\)/g) ?? []).length, 2);
   assert.match(profitability, /FROM admin_sueldos_config WHERE empresa_id = \$1 AND activo = true/);
-  for (const file of ["src/lib/administration-closure.ts", "src/app/administration/page.tsx"]) assert.match(read(file), /!cost\.included && !cost\.payrollEmployee/);
+  for (const file of ["src/lib/administration-closure.ts", "src/app/administration/legacy-workspace.tsx"]) assert.match(read(file), /!cost\.included && !cost\.payrollEmployee/);
 });
 test("controls wrap without fixed six-column widths; summaries have compact cards and explicit cost breakdown", () => {
-  const page = read("src/app/administration/page.tsx");
+  const page = read("src/app/administration/legacy-workspace.tsx");
   assert.match(page, /grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4/);
   assert.doesNotMatch(page, /minmax\(220px,1\.4fr\)_160px/);
   assert.match(page, /repeat\(auto-fit,minmax\(min\(100%,250px\),1fr\)\)/);

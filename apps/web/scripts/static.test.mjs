@@ -331,8 +331,8 @@ test("orders lifecycle delivers loaded orders directly and opens collection only
   );
   assert.match(navigation, /href: "\/billing",\s*label: "Fiscal"/);
   assert.doesNotMatch(navigation, /href: "\/metrics", label: "Metricas"/);
-  assert.match(navigation, /href: "\/administration\?view=results",[\s\S]*label: "Resultados"/);
-  assert.match(navigation, /href: "\/administration\?view=treasury",[\s\S]*label: "Tesorería"/);
+  assert.match(navigation, /href: "\/administration\/results",[\s\S]*label: "Resultados"/);
+  assert.match(navigation, /href: "\/administration\/treasury",[\s\S]*label: "Tesorería"/);
   assert.match(read("apps/web/src/app/balance/page.tsx"), /active="balance"/);
   assert.match(read("apps/web/src/app/balance/remunerations/page.tsx"), /active="balance-remunerations"/);
   assert.match(read("apps/web/src/app/balance/salaries/page.tsx"), /redirect\("\/balance\/remunerations"\)/);
@@ -768,11 +768,11 @@ test("Escritorio is listed first in the Inicio menu and links to the home page",
 
 test("Caja is unified into the Treasury view without deleting the rollback screen", () => {
   const navigation = read("apps/web/src/lib/navigation.ts");
-  assert.match(navigation, /href: "\/administration\?view=treasury",\s*label: "Tesorería",\s*active: "administration"/);
+  assert.match(navigation, /href: "\/administration\/treasury",\s*label: "Tesorería",\s*active: "administration"/);
   assert.doesNotMatch(navigation, /href: "\/cash",\s*label: "Caja"/);
 
   const nextConfig = read("apps/web/next.config.ts");
-  assert.match(nextConfig, /source: "\/cash", destination: "\/administration\?view=treasury", permanent: false/);
+  assert.match(nextConfig, /source: "\/cash", destination: "\/administration\/treasury", permanent: false/);
 
   const cashPage = read("apps/web/src/app/cash/page.tsx");
   assert.match(cashPage, /title="Caja"/);
