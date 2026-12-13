@@ -78,7 +78,8 @@ test("Treasury keeps currencies separate and exposes all daily actions inline", 
   assert.match(html, /Transferir fondos/);
   assert.match(html, /Cobro de cliente/);
   assert.match(html, /automático/i);
-  assert.match(html, /Confirmo.*saldo negativo/s);
+  assert.doesNotMatch(html, /name="allowNegativeConfirmed"/);
+  assert.doesNotMatch(html, /Confirmo.*saldo negativo/s);
   assert.match(html, /Conciliación/);
   assert.match(html, /<details/);
   assert.match(html, /name="month" value="2026-11"/);
@@ -104,10 +105,15 @@ test("Treasury actions use authoritative commands, preserve the selected month, 
       updateTreasuryAccount: async (...args) => calls.push(["updateAccount", ...args]),
       recordTreasuryMovement: async (...args) => {
         const input = args.at(-1);
+        if (input.date > "2026-11-24") throw Error("La fecha del movimiento no puede ser futura");
         if (!input.allowNegativeConfirmed) throw Error("Saldo insuficiente. Confirmá para dejar el saldo negativo.");
         calls.push(["movement", ...args]);
       },
-      transferTreasuryFunds: async (...args) => calls.push(["transfer", ...args]),
+      transferTreasuryFunds: async (...args) => {
+        const input = args.at(-1);
+        if (!input.allowNegativeConfirmed) throw Error("Saldo insuficiente. Confirmá para dejar el saldo negativo.");
+        calls.push(["transfer", ...args]);
+      },
     }],
   ]);
   const actions = loadWebModule(resolve(webRoot, "src/app/administration/treasury/actions"), substitutes);
@@ -120,13 +126,13 @@ test("Treasury actions use authoritative commands, preserve the selected month, 
   movement.set("amount", "20.000,00");
   movement.set("concept", "Flete");
   movement.set("notes", "Viaje especial");
+  movement.set("allowNegativeConfirmed", "on");
   const warning = await actions.createManualOutflowAction(actions.initialTreasuryActionState, movement);
   assert.equal(warning.status, "confirm-negative");
   assert.match(warning.message, /saldo negativo/i);
   assert.deepEqual(calls, []);
   assert.deepEqual(revalidated, []);
 
-  movement.set("allowNegativeConfirmed", "on");
   const saved = await actions.createManualOutflowAction(warning, movement);
   assert.equal(saved.status, "success");
   assert.deepEqual(calls[0].at(-1), {
@@ -148,6 +154,31 @@ test("Treasury actions use authoritative commands, preserve the selected month, 
   assert.equal(rejected.status, "error");
   assert.match(rejected.message, /período seleccionado/i);
   assert.equal(calls.length, 1);
+
+  const future = new FormData();
+  for (const [key, value] of movement.entries()) future.set(key, value);
+  future.set("date", "2026-11-25");
+  const futureRejected = await actions.createManualOutflowAction(actions.initialTreasuryActionState, future);
+  assert.equal(futureRejected.status, "error");
+  assert.match(futureRejected.message, /fecha del movimiento no puede ser futura/i);
+  assert.equal(calls.length, 1);
+
+  const transfer = new FormData();
+  transfer.set("month", "2026-11");
+  transfer.set("requestId", "33333333-3333-4333-8333-333333333333");
+  transfer.set("fromAccountId", "1");
+  transfer.set("toAccountId", "2");
+  transfer.set("date", "2026-11-24");
+  transfer.set("amount", "3.000,00");
+  transfer.set("concept", "Caja chica");
+  transfer.set("allowNegativeConfirmed", "on");
+  const transferWarning = await actions.transferTreasuryFundsAction(actions.initialTreasuryActionState, transfer);
+  assert.equal(transferWarning.status, "confirm-negative");
+  assert.equal(calls.length, 1);
+  const transferSaved = await actions.transferTreasuryFundsAction(transferWarning, transfer);
+  assert.equal(transferSaved.status, "success");
+  assert.equal(calls[1][0], "transfer");
+  assert.equal(calls[1].at(-1).allowNegativeConfirmed, true);
 });
 
 test("account metadata action cannot accept a free balance and transfers keep one currency", async () => {

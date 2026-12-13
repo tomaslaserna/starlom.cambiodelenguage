@@ -193,6 +193,7 @@ export async function recordTreasuryMovement(
     "admin_treasury_movements",
     input,
     async () => {
+      if (input.date > localDateIso()) throw Error("La fecha del movimiento no puede ser futura");
       await assertAdministrationWrite(tx, companyId, input.date.slice(0, 7));
       await lockTreasuryAccounts(tx, companyId, [input.accountId]);
       if (input.direction === "outflow")

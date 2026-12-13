@@ -216,6 +216,28 @@ test("manual movement debits require confirmation and retry once", async (t) => 
   );
 });
 
+test("manual treasury movements reject future dates before changing balances", async (t) => {
+  const db = await setup(t);
+  const request = {
+    requestId: crypto.randomUUID(),
+    accountId: "1",
+    date: "2099-01-01",
+    direction: "outflow",
+    amountCents: 120,
+    concept: "Compromiso futuro",
+    notes: "Debe registrarse como obligación",
+    allowNegativeConfirmed: true,
+  };
+  await assert.rejects(
+    db.transaction((tx) => recordTreasuryMovement(tx, 1, actor, request)),
+    /fecha del movimiento no puede ser futura/i,
+  );
+  assert.equal(
+    (await rows(db, "SELECT id FROM admin_treasury_movements WHERE source_id=$1", [request.requestId])).length,
+    0,
+  );
+});
+
 test("account requests persist institution and editable metadata without changing its balance or rewriting history", async (t) => {
   const db = await setup(t);
   const input = {

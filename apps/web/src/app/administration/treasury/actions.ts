@@ -26,6 +26,7 @@ const SAFE_ERRORS = [
   /^Seleccioná una cuenta activa de esta empresa$/,
   /^La moneda de una cuenta con historial se conserva$/,
   /^La fecha de transferencia no puede ser futura$/,
+  /^La fecha del movimiento no puede ser futura$/,
   /^El mes está cerrado$/,
   /^El período ya está protegido/,
   /^El cambio afectaría un mes cerrado\./,
@@ -107,7 +108,7 @@ export async function saveTreasuryAccountAction(
 }
 
 export async function createManualOutflowAction(
-  _state: TreasuryActionState,
+  state: TreasuryActionState,
   formData: FormData,
 ): Promise<TreasuryActionState> {
   return run("No se pudo registrar el egreso", async (session) => {
@@ -121,13 +122,13 @@ export async function createManualOutflowAction(
       amountCents: moneyCents(formData.get("amount")),
       concept: String(formData.get("concept") ?? ""),
       notes: String(formData.get("notes") ?? ""),
-      allowNegativeConfirmed: formData.get("allowNegativeConfirmed") === "on",
+      allowNegativeConfirmed: state.status === "confirm-negative" && formData.get("allowNegativeConfirmed") === "on",
     }));
   }, "Egreso registrado");
 }
 
 export async function transferTreasuryFundsAction(
-  _state: TreasuryActionState,
+  state: TreasuryActionState,
   formData: FormData,
 ): Promise<TreasuryActionState> {
   return run("No se pudo transferir", async (session) => {
@@ -140,7 +141,7 @@ export async function transferTreasuryFundsAction(
       date,
       amountCents: moneyCents(formData.get("amount")),
       concept: String(formData.get("concept") ?? "Transferencia entre cuentas"),
-      allowNegativeConfirmed: formData.get("allowNegativeConfirmed") === "on",
+      allowNegativeConfirmed: state.status === "confirm-negative" && formData.get("allowNegativeConfirmed") === "on",
     }));
   }, "Transferencia registrada");
 }
