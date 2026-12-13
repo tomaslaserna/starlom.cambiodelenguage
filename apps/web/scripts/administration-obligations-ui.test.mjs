@@ -51,6 +51,12 @@ const obligations = {
   ],
 };
 
+const projectedRows = [
+  { key: "impuesto:12", id: "12", kind: "tax", costId: null, source: "impuesto", sourceLabel: "Obligación fiscal", concept: "IVA noviembre", beneficiary: "ARCA / Contador", original: 150000, paid: 25000, balance: 125000, currency: "ARS", dueDate: "2026-11-24", bucket: "today", status: "partial", accountId: null, instrumentId: null, sourceObligationId: null, estimated: true, scheduledAmount: 0, scheduledDate: null, href: "#" },
+  { key: "servicio:13", id: "13", kind: "service", costId: null, source: "servicio", sourceLabel: "Servicio", concept: "Internet", beneficiary: "Servicio / gasto operativo", original: 80000, paid: 0, balance: 80000, currency: "ARS", dueDate: "2026-11-24", bucket: "today", status: "proyectado", accountId: null, instrumentId: null, sourceObligationId: null, estimated: true, scheduledAmount: 0, scheduledDate: null, href: "#" },
+  { key: "manual:14", id: "14", kind: "manual", costId: null, source: "manual", sourceLabel: "Obligación manual", concept: "Reparación", beneficiary: "Servicio / gasto operativo", original: 90000, paid: 0, balance: 90000, currency: "ARS", dueDate: "2026-11-24", bucket: "today", status: "proyectado", accountId: null, instrumentId: null, sourceObligationId: null, estimated: false, scheduledAmount: 0, scheduledDate: null, href: "#" },
+];
+
 test("Obligations renders unified buckets, linked instruments, filters and inline payment", () => {
   const { ObligationsWorkspace } = loadWebModule(resolve(webRoot, "src/app/administration/obligations/obligations-workspace"));
   const html = renderToStaticMarkup(createElement(ObligationsWorkspace, {
@@ -131,4 +137,88 @@ test("negative obligation payment requires a signed retry and preserves values",
   assert.equal(warning.values.amount, "25.000,00");
   const saved = await actions.payObligationAction(warning, data);
   assert.equal(saved.status, "success");
+});
+
+test("taxes, services and manual obligations are payable inline and historical months are read-only", () => {
+  const { ObligationsWorkspace } = loadWebModule(resolve(webRoot, "src/app/administration/obligations/obligations-workspace"));
+  const current = { ...obligations, rows: projectedRows, next: projectedRows[0] };
+  const html = renderToStaticMarkup(createElement(ObligationsWorkspace, {
+    accounts: [{ id: "1", name: "Santander", currency: "ARS" }], canWrite: true, canWriteSalaries: false,
+    data: current, filters: {}, month: "2026-11", requestIds: Object.fromEntries(projectedRows.map((row, index) => [row.key, `${index + 7}1111111-1111-4111-8111-111111111111`.slice(0, 36)])), today: "2026-11-24",
+  }));
+  assert.equal((html.match(/<summary[^>]*>Pagar<\/summary>/g) ?? []).length, 3);
+  assert.doesNotMatch(html, /requiere confirmación en su circuito de origen/);
+  const historical = renderToStaticMarkup(createElement(ObligationsWorkspace, {
+    accounts: [], canWrite: false, canWriteSalaries: false, data: current, filters: {}, month: "2026-10",
+    requestIds: {}, today: "2026-11-24", readOnlyReason: "historical",
+  }));
+  assert.match(historical, /período anterior es sólo de consulta/i);
+  assert.doesNotMatch(historical, /<summary[^>]*>Pagar<\/summary>/);
+});
+
+test("the next commitment and payment panel use the row currency", () => {
+  const { ObligationsWorkspace } = loadWebModule(resolve(webRoot, "src/app/administration/obligations/obligations-workspace"));
+  const usd = { ...obligations.rows[2], currency: "USD", original: 300, balance: 300 };
+  const html = renderToStaticMarkup(createElement(ObligationsWorkspace, {
+    accounts: [{ id: "1", name: "Cuenta USD", currency: "USD" }], canWrite: true, canWriteSalaries: false,
+    data: { ...obligations, total: 0, next: usd, rows: [usd], byCurrency: [{ currency: "USD", balance: 300 }] }, filters: {}, month: "2026-11", requestIds: { [usd.key]: "91111111-1111-4111-8111-111111111111" }, today: "2026-11-24",
+  }));
+  assert.match(html, /US\$|USD/);
+  assert.doesNotMatch(html, /Pendiente actual:\s*\$\s*300/);
+  assert.doesNotMatch(html, /Saldo restante:<\/strong>\s*\$\s*0/);
+});
+
+test("projected obligations dispatch through an authoritative typed command", async () => {
+  const calls = [];
+  const substitutes = new Map([
+    ["next/cache", { revalidatePath: () => {} }],
+    ["@/lib/route-auth", { ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION: {}, ADMIN_TREASURY_WRITE_PERMISSION: {}, ADMIN_SALARIES_WRITE_PERMISSION: {}, requireApiSession: async () => ({ companyId: 1, userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }), requireSessionPermission: async () => {} }],
+    ["@/lib/db", { withCompanyContext: async (_id, operation) => operation({ query: async () => ({ rows: [] }) }) }],
+    ["@/lib/administration-daily-core", { payProjectedObligation: async (...args) => calls.push(args) }],
+    ["@/lib/cost-obligations-core", { payCostObligation: async () => {} }],
+    ["@/lib/supplier-payments-core", { writeSupplierPayment: async () => {} }],
+    ["@/lib/finance", { settleOutgoingEcheq: async () => {} }],
+    ["@/lib/timezone", { localDateIso: () => "2026-11-24" }],
+  ]);
+  const actions = loadWebModule(resolve(webRoot, "src/app/administration/obligations/actions"), substitutes);
+  const data = new FormData();
+  for (const [key, value] of Object.entries({ kind: "projected", source: "impuesto", obligationId: "12", requestId: "71111111-1111-4111-8111-111111111111", month: "2026-11", accountId: "1", date: "2026-11-24", amount: "25.000,00", expectedPaidCents: "2500000", reference: "Pago parcial" })) data.set(key, value);
+  const result = await actions.payObligationAction(actions.initialObligationPaymentState, data);
+  assert.equal(result.status, "success");
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].at(-2), { source: "impuesto", sourceId: "12", requestId: "71111111-1111-4111-8111-111111111111", accountId: "1", date: "2026-11-24", amountCents: 2500000, expectedPaidCents: 2500000, allowNegativeConfirmed: false, reference: "Pago parcial" });
+});
+
+test("a salary-linked E-cheq requires salary write permission", async () => {
+  const permissions = [];
+  const salaryPermission = {};
+  const substitutes = new Map([
+    ["next/cache", { revalidatePath: () => {} }],
+    ["@/lib/route-auth", { ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION: {}, ADMIN_TREASURY_WRITE_PERMISSION: {}, ADMIN_SALARIES_WRITE_PERMISSION: salaryPermission, requireApiSession: async () => ({ companyId: 1, userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }), requireSessionPermission: async (_session, required) => permissions.push(required) }],
+    ["@/lib/db", { withCompanyContext: async (_id, operation) => operation({ query: async () => ({ rows: [{ amount_cents: "27000000", account_id: "1", status: "issued", source_cost_id: "salary:9" }] }) }) }],
+    ["@/lib/administration-daily-core", { payProjectedObligation: async () => {} }],
+    ["@/lib/cost-obligations-core", { payCostObligation: async () => {} }],
+    ["@/lib/supplier-payments-core", { writeSupplierPayment: async () => {} }],
+    ["@/lib/finance", { settleOutgoingEcheq: async () => {} }],
+    ["@/lib/timezone", { localDateIso: () => "2026-11-24" }],
+  ]);
+  const actions = loadWebModule(resolve(webRoot, "src/app/administration/obligations/actions"), substitutes);
+  const data = new FormData();
+  for (const [key, value] of Object.entries({ kind: "echeq", obligationId: "91", requestId: "81111111-1111-4111-8111-111111111111", month: "2026-11", accountId: "1", date: "2026-11-24", amount: "270.000,00", expectedPaidCents: "0", reference: "" })) data.set(key, value);
+  const result = await actions.payObligationAction(actions.initialObligationPaymentState, data);
+  assert.equal(result.status, "success");
+  assert.ok(permissions.some((required) => required.includes(salaryPermission)));
+});
+
+test("a salary-linked E-cheq remains visible but hides payment without salary write", () => {
+  const { ObligationsWorkspace } = loadWebModule(resolve(webRoot, "src/app/administration/obligations/obligations-workspace"));
+  const cheque = { ...obligations.rows[2], costId: "salary:9" };
+  const html = renderToStaticMarkup(createElement(ObligationsWorkspace, {
+    accounts: [{ id: "1", name: "Santander", currency: "ARS" }], canWrite: true, canWriteSalaries: false,
+    data: { ...obligations, rows: [cheque], next: cheque }, filters: {}, month: "2026-11",
+    requestIds: { [cheque.key]: "91111111-1111-4111-8111-111111111111" }, today: "2026-11-24",
+  }));
+  assert.match(html, /E-cheq emitido/);
+  assert.match(html, /Requiere permiso para pagar sueldos/);
+  assert.doesNotMatch(html, /<summary[^>]*>Pagar<\/summary>/);
 });

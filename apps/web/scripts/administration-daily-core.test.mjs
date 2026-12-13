@@ -18,6 +18,7 @@ import {
   instrumentObligationWithEcheq,
   recordTreasuryMovement,
   clearOutgoingEcheq,
+  payProjectedObligation,
 } from "../src/lib/administration-daily-core.ts";
 
 const actor = "11111111-1111-4111-8111-111111111111";
@@ -236,6 +237,32 @@ test("manual treasury movements reject future dates before changing balances", a
     (await rows(db, "SELECT id FROM admin_treasury_movements WHERE source_id=$1", [request.requestId])).length,
     0,
   );
+});
+
+test("projected tax payments are partial, concurrent, idempotent and close the source once", async (t) => {
+  const db = await setup(t);
+  await db.exec(`RESET ROLE;
+    CREATE TABLE admin_obligaciones_fiscales(id bigserial PRIMARY KEY,empresa_id bigint NOT NULL,impuesto text NOT NULL,
+      periodo date NOT NULL,vencimiento date NOT NULL,monto_estimado numeric(14,2) NOT NULL,estado text NOT NULL);
+    CREATE TABLE costos_operativos(id bigserial PRIMARY KEY,empresa_id bigint NOT NULL,concepto text NOT NULL,fecha date NOT NULL,
+      monto numeric(14,2) NOT NULL,categoria text NOT NULL,active boolean NOT NULL DEFAULT true);
+    INSERT INTO admin_obligaciones_fiscales(id,empresa_id,impuesto,periodo,vencimiento,monto_estimado,estado)
+      VALUES(12,1,'IVA','2026-11-01','2026-11-24',100,'pendiente');
+    GRANT SELECT,UPDATE ON admin_obligaciones_fiscales TO starlim_app;
+    GRANT SELECT ON costos_operativos TO starlim_app;
+    SET ROLE starlim_app; SELECT set_config('app.current_empresa_id','1',false);`);
+  const base = { source: "impuesto", sourceId: "12", requestId: crypto.randomUUID(), accountId: "1", date,
+    amountCents: 4000, expectedPaidCents: 0, allowNegativeConfirmed: true, reference: "Primer pago" };
+  const save = (changes = {}) => db.transaction((tx) => payProjectedObligation(tx, 1, actor, { ...base, ...changes }, date));
+  const first = await save();
+  assert.deepEqual(await save(), first);
+  await assert.rejects(save({ requestId: crypto.randomUUID(), expectedPaidCents: 0 }), /pendiente cambió/i);
+  const second = await save({ requestId: crypto.randomUUID(), expectedPaidCents: 4000, amountCents: 6000 });
+  assert.equal(second.paidCents, 10000);
+  assert.equal((await rows(db, "SELECT estado FROM admin_obligaciones_fiscales WHERE id=12"))[0].estado, "pagado");
+  assert.deepEqual(await rows(db, "SELECT amount,source_type FROM admin_treasury_movements WHERE source_type='impuesto_payment' ORDER BY id"), [
+    { amount: "40.00", source_type: "impuesto_payment" }, { amount: "60.00", source_type: "impuesto_payment" },
+  ]);
 });
 
 test("account requests persist institution and editable metadata without changing its balance or rewriting history", async (t) => {

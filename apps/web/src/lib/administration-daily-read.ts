@@ -290,6 +290,7 @@ async function unifiedObligations(
       .filter((r) => r.sourceObligationId && ["issued", "accepted", "cleared"].includes(r.status))
       .map((r) => [r.sourceObligationId, String(r.id)]),
   );
+  const linkedCostIds = new Map(costs.map((cost) => [String(cost.id), cost.costId]));
   const end = new Date(today + "T12:00:00Z");
   end.setUTCDate(end.getUTCDate() + 7);
   const limit = end.toISOString().slice(0, 10);
@@ -319,8 +320,9 @@ async function unifiedObligations(
   const rows = data
     .map((r) => {
       let kind = kinds[r.source] ?? "manual";
-      if (r.costId?.startsWith("salary:")) kind = "salary";
-      if (r.costId?.startsWith("expense:occasional:")) kind = "occasional";
+      const costId = r.costId ?? (r.sourceObligationId ? linkedCostIds.get(String(r.sourceObligationId)) : null);
+      if (r.source !== "echeq" && costId?.startsWith("salary:")) kind = "salary";
+      if (r.source !== "echeq" && costId?.startsWith("expense:occasional:")) kind = "occasional";
       const id = String(r.id);
       const balance = r.amountUnknown ? null : cents(r.balance) / 100;
       const bucket = dueBucket(r.date, balance === null || balance > 0, today, limit);
@@ -331,7 +333,7 @@ async function unifiedObligations(
         key,
         id,
         kind,
-        costId: r.costId ?? null,
+        costId: costId ?? null,
         source: r.source,
         sourceLabel: obligationLabels[kind],
         concept: r.concept,

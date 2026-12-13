@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { payCostObligation } from "@/lib/cost-obligations-core";
+import { payProjectedObligation } from "@/lib/administration-daily-core";
 import { withCompanyContext } from "@/lib/db";
 import { settleOutgoingEcheq } from "@/lib/finance";
 import {
@@ -20,9 +21,10 @@ import {
 } from "@/lib/treasury-overdraft-challenge.server";
 import { administrationPaths, validAdministrationMonth } from "../administration-routes";
 
-type PaymentKind = "cost" | "supplier" | "echeq";
+type PaymentKind = "cost" | "supplier" | "echeq" | "projected";
 export type ObligationPaymentDraft = {
   kind: PaymentKind;
+  source: "" | "impuesto" | "servicio" | "manual";
   obligationId: string;
   requestId: string;
   month: string;
@@ -47,13 +49,17 @@ const SAFE_ERRORS = [
   /^El importe supera el pendiente/,
   /^El importe supera el pendiente de la obligación/,
   /^La fecha de pago debe estar/,
+  /^La fecha de pago no puede ser futura$/,
   /^El débito no puede tener fecha futura$/,
   /^El mes de pago está cerrado$/,
   /^Período cerrado$/,
+  /^Los períodos anteriores son sólo de consulta$/,
   /^El E-cheq ya fue procesado o no existe$/,
   /^La cuenta del E-cheq no pertenece/,
   /^Seleccioná una cuenta/,
   /^Obligación no encontrada$/,
+  /^El importe de la obligación no está confirmado$/,
+  /^Elegí una cuenta en pesos$/,
   /^La obligación ya está instrumentada/,
   /^El reintento tiene datos diferentes$/,
   /^Este intento ya se registró con otros datos$/,
@@ -80,13 +86,16 @@ function nonnegativeInteger(value: FormDataEntryValue | null, label: string) {
 }
 function parseDraft(formData: FormData): ObligationPaymentDraft {
   const kind = String(formData.get("kind") ?? "") as PaymentKind;
-  if (!(["cost", "supplier", "echeq"] as string[]).includes(kind)) throw Error("Tipo de obligación inválido");
+  if (!(["cost", "supplier", "echeq", "projected"] as string[]).includes(kind)) throw Error("Tipo de obligación inválido");
+  const source = String(formData.get("source") ?? "") as ObligationPaymentDraft["source"];
+  if (kind === "projected" && !["impuesto", "servicio", "manual"].includes(source)) throw Error("Tipo de obligación inválido");
   const month = validAdministrationMonth(String(formData.get("month") ?? ""));
   if (!month) throw Error("Revisá el mes seleccionado");
   const date = String(formData.get("date") ?? "");
   if (date.slice(0, 7) !== month) throw Error("La fecha debe pertenecer al período seleccionado");
   return {
     kind,
+    source,
     obligationId: String(formData.get("obligationId") ?? ""),
     requestId: String(formData.get("requestId") ?? ""),
     month,
@@ -122,6 +131,7 @@ function binding(
       amountCents,
       expectedPaidCents,
       reference: draft.reference,
+      source: draft.source,
     },
   };
 }
@@ -137,6 +147,9 @@ export async function payObligationAction(
     const session = await requireApiSession([ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION]);
     await requireSessionPermission(session, [ADMIN_TREASURY_WRITE_PERMISSION]);
     draft = parseDraft(formData);
+    const today = localDateIso();
+    if (draft.month !== today.slice(0, 7)) throw Error("Los períodos anteriores son sólo de consulta");
+    if (draft.date > today) throw Error("La fecha de pago no puede ser futura");
     const amountCents = cents(formData.get("amount"));
     const expectedPaidCents = nonnegativeInteger(formData.get("expectedPaidCents"), "Saldo esperado");
     challenge = binding(session.companyId, session.userId, draft, amountCents, expectedPaidCents);
@@ -161,7 +174,7 @@ export async function payObligationAction(
           expectedPaidCents,
           allowNegativeConfirmed,
           reference: draft!.reference,
-        }, localDateIso());
+        }, today);
       });
     } else if (draft.kind === "supplier") {
       await withCompanyContext(session.companyId, (tx) => writeSupplierPayment(tx, session.companyId, session.userId, {
@@ -174,17 +187,35 @@ export async function payObligationAction(
         expectedPaidCents,
         allowNegativeConfirmed,
         reference: draft!.reference,
-      }, localDateIso()));
+      }, today));
+    } else if (draft.kind === "projected") {
+      await withCompanyContext(session.companyId, (tx) => payProjectedObligation(tx, session.companyId, session.userId, {
+        source: draft!.source as "impuesto" | "servicio" | "manual",
+        sourceId: draft!.obligationId,
+        requestId: draft!.requestId,
+        accountId: draft!.accountId,
+        date: draft!.date,
+        amountCents,
+        expectedPaidCents,
+        allowNegativeConfirmed,
+        reference: draft!.reference,
+      }, today));
     } else {
       const instrument = await withCompanyContext(session.companyId, (tx) => tx.query<{
-        amount_cents: string; account_id: string; status: string;
-      }>(`SELECT (amount*100)::bigint::text AS amount_cents,account_id::text,status
-          FROM admin_outgoing_echeqs WHERE empresa_id=$1 AND id=$2`, [session.companyId, draft!.obligationId]));
+        amount_cents: string; account_id: string; status: string; source_cost_id: string | null;
+      }>(`SELECT (cheque.amount*100)::bigint::text AS amount_cents,cheque.account_id::text,cheque.status,
+                 linked.cost_id AS source_cost_id
+          FROM admin_outgoing_echeqs cheque
+          LEFT JOIN admin_cost_obligations linked
+            ON linked.empresa_id=cheque.empresa_id AND linked.id=cheque.source_id
+         WHERE cheque.empresa_id=$1 AND cheque.id=$2`, [session.companyId, draft!.obligationId]));
       const current = instrument.rows[0];
       if (!current || !["issued", "accepted"].includes(current.status))
         throw Error("El E-cheq ya fue procesado o no existe");
       if (Number(current.amount_cents) !== amountCents || current.account_id !== draft.accountId || expectedPaidCents !== 0)
         throw Error("El pendiente cambió. Actualizá antes de pagar");
+      if (current.source_cost_id?.startsWith("salary:"))
+        await requireSessionPermission(session, [ADMIN_SALARIES_WRITE_PERMISSION]);
       await settleOutgoingEcheq(session, {
         echeqId: draft.obligationId,
         settlementDate: draft.date,

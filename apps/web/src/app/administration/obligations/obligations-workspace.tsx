@@ -13,13 +13,15 @@ function money(value: number | null, currency = "ARS") {
 }
 const bucketLabels: Record<string, string> = { overdue: "Vencida", today: "Vence hoy", sevenDays: "Próximos 7 días", later: "Próxima", undated: "Sin vencimiento", closed: "Cerrada / reemplazada" };
 
-export function ObligationsWorkspace({ accounts, canWrite, data, filters = {}, month, notice, requestIds, today }: {
+export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = false, data, filters = {}, month, notice, readOnlyReason, requestIds, today }: {
   accounts: Account[];
   canWrite: boolean;
+  canWriteSalaries?: boolean;
   data: UnifiedObligationsData;
   filters?: Filters;
   month: string;
   notice?: string;
+  readOnlyReason?: "historical";
   requestIds: Record<string, string>;
   today: string;
 }) {
@@ -30,10 +32,13 @@ export function ObligationsWorkspace({ accounts, canWrite, data, filters = {}, m
     (!filters.account || row.accountId === filters.account),
   );
   const supported = (row: UnifiedObligationsData["rows"][number]) =>
-    row.bucket !== "closed" && row.balance !== null && row.balance > 0 && ["costo_mensual", "compra", "echeq"].includes(row.source);
+    row.bucket !== "closed" && row.balance !== null && row.balance > 0
+    && ["costo_mensual", "compra", "echeq", "impuesto", "servicio", "manual"].includes(row.source)
+    && (!row.costId?.startsWith("salary:") || canWriteSalaries);
 
   return <div className="grid gap-5">
     {notice ? <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900" role="status">{notice}</p> : null}
+    {readOnlyReason === "historical" ? <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950" role="status">Este período anterior es sólo de consulta. La agenda se calcula al día de hoy y los pagos se registran únicamente desde el mes actual.</p> : null}
     <div className="flex flex-wrap items-end justify-between gap-4">
       <div><StatusBadge tone="accent">Agenda de pagos</StatusBadge><h2 className="mt-3 text-2xl font-black tracking-[-0.03em]">Obligaciones</h2><p className="mt-1 text-sm text-[color:var(--muted)]">Sueldos, proveedores, gastos y E-cheqs en una sola lista operativa.</p></div>
       <form action={administrationPaths.obligations} className="flex items-end gap-2"><label className="grid gap-1 text-sm font-bold">Período<input className="h-10 rounded-lg border border-[color:var(--border)] bg-[color:var(--panel)] px-3" defaultValue={month} name="month" type="month" /></label><button className="h-10 rounded-lg bg-[color:var(--accent)] px-4 text-sm font-bold text-white" type="submit">Ver</button></form>
@@ -41,8 +46,8 @@ export function ObligationsWorkspace({ accounts, canWrite, data, filters = {}, m
 
     <section aria-label="Resumen de obligaciones" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
       {[
-        ["Total pendiente", data.total], ["Vencido", data.overdue], ["Vence hoy", data.dueToday], ["Próximos 7 días", data.dueSevenDays], ["Próximo compromiso", data.next?.balance ?? null],
-      ].map(([label, value]) => <Card key={String(label)}><CardHeader><CardTitle>{label}</CardTitle></CardHeader><CardContent><strong className="text-xl tabular-nums">{money(value as number | null)}</strong>{label === "Próximo compromiso" && data.next ? <p className="mt-1 text-xs text-[color:var(--muted)]">{data.next.beneficiary} · {data.next.dueDate ? formatDate(data.next.dueDate) : "sin fecha"}</p> : null}</CardContent></Card>)}
+        ["Total pendiente", data.total, "ARS"], ["Vencido", data.overdue, "ARS"], ["Vence hoy", data.dueToday, "ARS"], ["Próximos 7 días", data.dueSevenDays, "ARS"], ["Próximo compromiso", data.next?.balance ?? null, data.next?.currency ?? "ARS"],
+      ].map(([label, value, currency]) => <Card key={String(label)}><CardHeader><CardTitle>{label}</CardTitle></CardHeader><CardContent><strong className="text-xl tabular-nums">{money(value as number | null, String(currency))}</strong>{label === "Próximo compromiso" && data.next ? <p className="mt-1 text-xs text-[color:var(--muted)]">{data.next.beneficiary} · {data.next.dueDate ? formatDate(data.next.dueDate) : "sin fecha"}</p> : null}</CardContent></Card>)}
     </section>
     {data.byCurrency.filter((entry) => entry.currency !== "ARS").map((entry) => <p className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm" key={entry.currency}>Pendiente en {entry.currency}: <strong>{money(entry.balance, entry.currency)}</strong>. No se convierte ni suma al total ARS.</p>)}
     {data.qualityIssues.map((issue) => <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950" key={`${issue.kind}:${issue.label}`}>{issue.label}</p>)}
@@ -66,7 +71,7 @@ export function ObligationsWorkspace({ accounts, canWrite, data, filters = {}, m
           {row.instrumentId ? <p className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm"><strong>Instrumentada con E-cheq #{row.instrumentId}.</strong> El pasivo se cuenta una sola vez; el E-cheq representa ahora el compromiso a cubrir.</p> : null}
           {row.sourceObligationId ? <p className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">Este E-cheq reemplaza la obligación original #{row.sourceObligationId}; ambos quedan visibles para trazabilidad.</p> : null}
         </div>
-        <div className="w-full lg:w-80">{canWrite && supported(row) ? <PaymentPanel accounts={accounts} month={month} requestId={requestIds[row.key]} row={row} today={today} /> : row.bucket === "closed" ? <p className="text-sm text-[color:var(--muted)]">No requiere otro pago.</p> : <p className="text-sm text-[color:var(--muted)]">{canWrite ? "Esta fuente todavía requiere confirmación en su circuito de origen." : "Sólo lectura."}</p>}</div>
+        <div className="w-full lg:w-80">{canWrite && supported(row) ? <PaymentPanel accounts={accounts} month={month} requestId={requestIds[row.key]} row={row} today={today} /> : row.bucket === "closed" ? <p className="text-sm text-[color:var(--muted)]">No requiere otro pago.</p> : <p className="text-sm text-[color:var(--muted)]">{canWrite && row.costId?.startsWith("salary:") ? "Requiere permiso para pagar sueldos." : "Sólo lectura."}</p>}</div>
       </article>) : <p className="rounded-xl border border-dashed border-[color:var(--border)] p-8 text-center text-sm text-[color:var(--muted)]">No hay obligaciones para estos filtros.</p>}
     </section>
   </div>;

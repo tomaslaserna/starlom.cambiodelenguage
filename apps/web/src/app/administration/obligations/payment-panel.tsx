@@ -2,7 +2,6 @@
 
 import { useActionState, useState } from "react";
 import type { UnifiedObligationsData } from "@/lib/administration-daily-read";
-import { formatCurrency } from "@/lib/format";
 import { initialObligationPaymentState, payObligationAction } from "./actions";
 
 type Row = UnifiedObligationsData["rows"][number];
@@ -16,6 +15,9 @@ function parseAmount(raw: string) {
 function displayAmount(value: number) {
   return value.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
+function money(value: number, currency: string) {
+  return new Intl.NumberFormat("es-AR", { style: "currency", currency, maximumFractionDigits: 2 }).format(value);
+}
 
 export function PaymentPanel({ accounts, month, requestId, row, today }: {
   accounts: Account[];
@@ -26,8 +28,9 @@ export function PaymentPanel({ accounts, month, requestId, row, today }: {
 }) {
   const [state, action, pending] = useActionState(payObligationAction, initialObligationPaymentState);
   const saved = state.values;
-  const isEcheq = row.kind === "echeq";
-  const kind = row.source === "compra" ? "supplier" : isEcheq ? "echeq" : "cost";
+  const isEcheq = row.source === "echeq";
+  const projected = ["impuesto", "servicio", "manual"].includes(row.source);
+  const kind = row.source === "compra" ? "supplier" : isEcheq ? "echeq" : projected ? "projected" : "cost";
   const initialAmount = saved?.amount ?? displayAmount(row.balance ?? 0);
   const [amount, setAmount] = useState(initialAmount);
   const amountCents = isEcheq ? Math.round((row.balance ?? 0) * 100) : parseAmount(amount);
@@ -41,12 +44,13 @@ export function PaymentPanel({ accounts, month, requestId, row, today }: {
     <summary className="cursor-pointer text-sm font-black">Pagar</summary>
     <form action={action} className="mt-4 grid gap-3" key={state.confirmationToken ?? "payment"}>
       <input name="kind" type="hidden" value={kind} />
+      {projected ? <input name="source" type="hidden" value={row.source} /> : null}
       <input name="obligationId" type="hidden" value={row.id} />
       <input name="requestId" type="hidden" value={saved?.requestId ?? requestId} />
       <input name="month" type="hidden" value={month} />
       <input name="expectedPaidCents" type="hidden" value={String(Math.round(row.paid * 100))} />
       <h4 className="font-black">{isEcheq ? "Débito real del E-cheq" : "Pago parcial o total"}</h4>
-      <p className="text-xs text-[color:var(--muted)]">Pendiente actual: {row.balance === null ? "Importe sin confirmar" : formatCurrency(row.balance)}</p>
+      <p className="text-xs text-[color:var(--muted)]">Pendiente actual: {row.balance === null ? "Importe sin confirmar" : money(row.balance, row.currency ?? "ARS")}</p>
       {isEcheq ? <>
         <input name="amount" type="hidden" value={displayAmount(row.balance ?? 0)} />
         <input name="accountId" type="hidden" value={selectedAccount} />
@@ -69,7 +73,7 @@ export function PaymentPanel({ accounts, month, requestId, row, today }: {
           <input className="h-10 rounded-lg border border-[color:var(--border)] px-3" defaultValue={saved?.reference ?? ""} maxLength={240} name="reference" placeholder="Opcional" />
         </label>
       </div>
-      <p className="rounded-lg bg-[color:var(--background)] p-3 text-sm"><strong>Saldo restante:</strong> {formatCurrency(residual / 100)}</p>
+      <p className="rounded-lg bg-[color:var(--background)] p-3 text-sm"><strong>Saldo restante:</strong> {money(residual / 100, row.currency ?? "ARS")}</p>
       {state.status === "confirm-negative" ? <label className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><input name="allowNegativeConfirmed" required type="checkbox" />Confirmo que la cuenta puede quedar con saldo negativo.</label> : null}
       {state.message ? <p className={state.status === "success" ? "text-sm text-emerald-700" : "text-sm text-red-700"} role={state.status === "success" ? "status" : "alert"}>{state.message}</p> : null}
       <button className="h-10 rounded-lg bg-[color:var(--accent)] px-4 text-sm font-black text-white disabled:opacity-50" disabled={pending || row.balance === null || amountCents <= 0 || amountCents > Math.round((row.balance ?? 0) * 100) || !selectedAccount} type="submit">{pending ? "Registrando…" : state.status === "confirm-negative" ? "Confirmar saldo negativo y pagar" : isEcheq ? "Confirmar débito" : "Registrar pago"}</button>

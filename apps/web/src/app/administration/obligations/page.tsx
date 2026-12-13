@@ -7,6 +7,7 @@ import {
   ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION,
   ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION,
   ADMIN_SALARIES_READ_PERMISSION,
+  ADMIN_SALARIES_WRITE_PERMISSION,
   ADMIN_TREASURY_WRITE_PERMISSION,
   sessionAllows,
 } from "@/lib/route-auth";
@@ -17,26 +18,20 @@ import { ObligationsWorkspace } from "./obligations-workspace";
 
 export const dynamic = "force-dynamic";
 function single(value: string | string[] | undefined) { return typeof value === "string" ? value : undefined; }
-function paymentDay(month: string, today: string) {
-  if (month === today.slice(0, 7)) return today;
-  const date = new Date(`${month}-01T12:00:00Z`);
-  date.setUTCMonth(date.getUTCMonth() + 1);
-  date.setUTCDate(0);
-  return date.toISOString().slice(0, 10);
-}
-
 export default async function AdministrationObligationsPage({ searchParams }: { searchParams: Promise<AdministrationSearchParams> }) {
   const params = await searchParams;
   const month = validAdministrationMonth(params.month ?? params.period) ?? currentMonth();
   const session = await requireStaffSession();
   await requirePagePermission(session, [ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION]);
-  const [canWritePayables, canWriteTreasury, canReadSalaries] = await Promise.all([
+  const [canWritePayables, canWriteTreasury, canReadSalaries, canWriteSalaries] = await Promise.all([
     sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION]),
     sessionAllows(session, [ADMIN_TREASURY_WRITE_PERMISSION]),
     sessionAllows(session, [ADMIN_SALARIES_READ_PERMISSION]),
+    sessionAllows(session, [ADMIN_SALARIES_WRITE_PERMISSION]),
   ]);
   const today = localDateIso();
-  const canWrite = canWritePayables && canWriteTreasury && month <= today.slice(0, 7);
+  const isCurrentMonth = month === today.slice(0, 7);
+  const canWrite = canWritePayables && canWriteTreasury && isCurrentMonth;
   const [data, rawAccounts] = await Promise.all([
     readUnifiedObligations(session.companyId, today, { includeSalaries: canReadSalaries }),
     canWrite ? readTreasuryAccounts(session.companyId, today, false) : [],
@@ -45,11 +40,13 @@ export default async function AdministrationObligationsPage({ searchParams }: { 
   return <ObligationsWorkspace
     accounts={accounts}
     canWrite={canWrite}
+    canWriteSalaries={canWriteSalaries}
     data={data}
     filters={{ type: single(params.type), due: single(params.due), beneficiary: single(params.beneficiary), account: single(params.account) }}
     month={month}
     notice={single(params.notice)}
     requestIds={Object.fromEntries(data.rows.map((row) => [row.key, randomUUID()]))}
-    today={paymentDay(month, today)}
+    readOnlyReason={isCurrentMonth ? undefined : "historical"}
+    today={today}
   />;
 }

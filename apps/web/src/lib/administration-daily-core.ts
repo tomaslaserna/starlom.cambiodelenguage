@@ -226,6 +226,105 @@ export async function recordTreasuryMovement(
   );
 }
 
+export type ProjectedObligationPaymentInput = {
+  source: "impuesto" | "servicio" | "manual";
+  sourceId: string;
+  requestId: string;
+  accountId: string;
+  date: string;
+  amountCents: number;
+  expectedPaidCents: number;
+  allowNegativeConfirmed?: boolean;
+  reference?: string;
+};
+
+export async function payProjectedObligation(
+  tx: CostSql,
+  companyId: number,
+  actor: string,
+  raw: ProjectedObligationPaymentInput,
+  today: string,
+) {
+  const input = {
+    ...raw,
+    sourceId: String(raw.sourceId),
+    reference: (raw.reference ?? "").trim().slice(0, 240),
+    allowNegativeConfirmed: raw.allowNegativeConfirmed === true,
+  };
+  dailyDate.parse(today);
+  dailyDate.parse(input.date);
+  if (!["impuesto", "servicio", "manual"].includes(input.source)) throw Error("Tipo de obligación inválido");
+  if (!/^[1-9]\d*$/.test(input.sourceId)) throw Error("Obligación no encontrada");
+  if (!/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(input.requestId)) throw Error("Identificador de solicitud inválido");
+  if (!/^[1-9]\d*$/.test(input.accountId)) throw Error("Seleccioná una cuenta");
+  if (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0) throw Error("El importe debe ser mayor a cero");
+  if (!Number.isSafeInteger(input.expectedPaidCents) || input.expectedPaidCents < 0) throw Error("Saldo esperado inválido");
+  if (input.date > today) throw Error("La fecha de pago no puede ser futura");
+  await assertAdministrationWrite(tx, companyId, input.date.slice(0, 7));
+  return auditedCommand(
+    tx,
+    companyId,
+    actor,
+    "administration.daily.projected-obligation-payment",
+    input.source === "impuesto" ? "admin_obligaciones_fiscales" : "costos_operativos",
+    input,
+    async () => {
+      let totalCents = 0;
+      let concept = "";
+      if (input.source === "impuesto") {
+        const { rows } = await tx.query<{ total_cents: string; concept: string; status: string }>(
+          `SELECT ROUND(monto_estimado*100)::bigint::text AS total_cents,
+                  impuesto || ' · ' || periodo::text AS concept, estado AS status
+             FROM admin_obligaciones_fiscales
+            WHERE empresa_id=$1 AND id=$2 FOR UPDATE`,
+          [companyId, input.sourceId],
+        );
+        const source = rows[0];
+        if (!source || source.status === "pagado") throw Error("Obligación no encontrada");
+        totalCents = Number(source.total_cents);
+        concept = source.concept;
+      } else {
+        const { rows } = await tx.query<{ total_cents: string; concept: string; manual: boolean; active: boolean }>(
+          `SELECT ROUND(monto*100)::bigint::text AS total_cents, concepto AS concept,
+                  categoria='cuenta_por_pagar' AS manual, active
+             FROM costos_operativos
+            WHERE empresa_id=$1 AND id=$2 FOR UPDATE`,
+          [companyId, input.sourceId],
+        );
+        const source = rows[0];
+        if (!source || !source.active || (input.source === "manual") !== source.manual)
+          throw Error("Obligación no encontrada");
+        totalCents = Number(source.total_cents);
+        concept = source.concept;
+      }
+      if (!Number.isSafeInteger(totalCents) || totalCents <= 0) throw Error("El importe de la obligación no está confirmado");
+      const sourceType = `${input.source}_payment`;
+      const { rows: paidRows } = await tx.query<{ paid_cents: string }>(
+        `SELECT COALESCE(ROUND(SUM(amount)*100),0)::bigint::text AS paid_cents
+           FROM admin_treasury_movements
+          WHERE empresa_id=$1 AND source_type=$2 AND split_part(source_id,':',1)=$3`,
+        [companyId, sourceType, input.sourceId],
+      );
+      const paidCents = Number(paidRows[0]?.paid_cents ?? 0);
+      if (paidCents !== input.expectedPaidCents) throw Error("El pendiente cambió. Actualizá antes de pagar");
+      if (input.amountCents > totalCents - paidCents) throw Error("El importe supera el pendiente de la obligación");
+      const [account] = await lockTreasuryAccounts(tx, companyId, [input.accountId]);
+      if (account.currency !== "ARS") throw Error("Elegí una cuenta en pesos");
+      await assertTreasuryFunds(tx, companyId, input.accountId, input.date, input.amountCents, input.allowNegativeConfirmed);
+      const { rows } = await tx.query<{ id: string }>(
+        `INSERT INTO admin_treasury_movements
+          (empresa_id,account_id,movement_date,direction,amount,concept,source_type,source_id,reference,notes,created_by)
+         VALUES($1,$2,$3,'outflow',$4::numeric/100,$5,$6,$7,$8,$9,$10) RETURNING id::text`,
+        [companyId, input.accountId, input.date, input.amountCents, concept, sourceType,
+          `${input.sourceId}:${input.requestId}`, input.reference, "Pago desde Obligaciones", actor],
+      );
+      if (input.source === "impuesto" && paidCents + input.amountCents === totalCents)
+        await tx.query("UPDATE admin_obligaciones_fiscales SET estado='pagado' WHERE empresa_id=$1 AND id=$2", [companyId, input.sourceId]);
+      return { id: rows[0].id, paidCents: paidCents + input.amountCents };
+    },
+  );
+}
+
 export async function clearOutgoingEcheq(
   tx: CostSql,
   companyId: number,

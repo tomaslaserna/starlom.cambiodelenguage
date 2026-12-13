@@ -703,20 +703,28 @@ export async function getAccountsPayable(
     balance: string;
     date: string | null;
     status: string;
+    total: string;
+    paid: string;
   }>(
     companyId,
     `
-      SELECT id,
+      SELECT tax.id,
              'AFIP / Contador' AS provider,
              impuesto || ' - periodo ' || periodo::text AS concept,
-             NULLIF(monto_estimado,0)::text AS balance,
+             NULLIF(GREATEST(monto_estimado-COALESCE(paid.amount,0),0),0)::text AS balance,
+             monto_estimado::text AS total, COALESCE(paid.amount,0)::text AS paid,
              vencimiento::text AS date,
              estado AS status
-      FROM admin_obligaciones_fiscales
-      WHERE empresa_id = $1
+      FROM admin_obligaciones_fiscales tax
+      LEFT JOIN LATERAL (
+        SELECT COALESCE(SUM(movement.amount),0) AS amount FROM admin_treasury_movements movement
+         WHERE movement.empresa_id=tax.empresa_id AND movement.source_type='impuesto_payment'
+           AND split_part(movement.source_id,':',1)=tax.id::text
+      ) paid ON true
+      WHERE tax.empresa_id = $1
         AND estado IN ('pendiente','vencido','revisar')
-        AND (monto_estimado > 0 OR ($2::boolean AND COALESCE(monto_estimado,0)=0))
-      ORDER BY vencimiento ASC, id ASC
+        AND (monto_estimado-COALESCE(paid.amount,0) > 0 OR ($2::boolean AND COALESCE(monto_estimado,0)=0))
+      ORDER BY vencimiento ASC, tax.id ASC
     `,
     [companyId, dailyCosts !== undefined],
   );
@@ -729,20 +737,29 @@ export async function getAccountsPayable(
     balance: string;
     date: string | null;
     status: string;
+    total: string;
+    paid: string;
   }>(
     companyId,
     `
-      SELECT id, categoria = 'cuenta_por_pagar' AS manual,
+      SELECT service.id, categoria = 'cuenta_por_pagar' AS manual,
              'Servicio / gasto operativo' AS provider,
              concepto AS concept,
-             monto::text AS balance,
+             GREATEST(monto-COALESCE(paid.amount,0),0)::text AS balance,
+             monto::text AS total, COALESCE(paid.amount,0)::text AS paid,
              fecha::text AS date,
              'proyectado' AS status
       FROM costos_operativos service
+      LEFT JOIN LATERAL (
+        SELECT COALESCE(SUM(movement.amount),0) AS amount FROM admin_treasury_movements movement
+         WHERE movement.empresa_id=service.empresa_id
+           AND movement.source_type=(CASE WHEN service.categoria='cuenta_por_pagar' THEN 'manual_payment' ELSE 'servicio_payment' END)
+           AND split_part(movement.source_id,':',1)=service.id::text
+      ) paid ON true
       WHERE service.empresa_id = $1
         AND (fecha >= $2::date OR ($3::boolean AND categoria='cuenta_por_pagar'))
         AND (NOT $3::boolean OR active)
-        AND monto > 0
+        AND monto-COALESCE(paid.amount,0) > 0
         ${includeSalaries ? "" : `AND NOT ${salaryCostSql("'expense:' || service.id::text", hasLedger)}`}
         AND (
           categoria ILIKE '%servicio%'
@@ -831,8 +848,8 @@ export async function getAccountsPayable(
       id: row.id,
       provider: row.provider,
       concept: row.concept,
-      total: Number(row.balance),
-      paid: 0,
+      total: Number(row.total),
+      paid: Number(row.paid),
       balance: Number(row.balance),
       date: row.date,
       status: row.status,
@@ -845,8 +862,8 @@ export async function getAccountsPayable(
       id: row.id,
       provider: row.provider,
       concept: row.concept,
-      total: Number(row.balance),
-      paid: 0,
+      total: Number(row.total),
+      paid: Number(row.paid),
       balance: Number(row.balance),
       date: row.date,
       status: row.status,
