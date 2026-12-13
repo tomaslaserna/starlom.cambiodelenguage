@@ -14,6 +14,8 @@ import {
   reverseCostPayment,
 } from "../src/lib/cost-obligations-core.ts";
 
+import { createOccasionalExpense } from "../src/lib/administration-daily-core.ts";
+import { readCostMonth } from "../src/lib/monthly-costs.ts";
 import { obligationFixtureSql } from "../src/lib/cost-obligations-fixture.ts";
 
 const actor = "11111111-1111-4111-8111-111111111111";
@@ -68,6 +70,27 @@ const pay = (tx, id, more = {}) =>
     },
     "2026-11-24",
   );
+
+test("a cancelled occasional payable can be rescheduled at its original gross without duplicating Results", async (t) => {
+  const db = await setup();
+  t.after(() => db.close());
+  const input = {requestId:key, date:"2026-11-24", concept:"Flete ocasional", detail:"Flete de entrega",
+    grossCents:12100, vatRate:21, vatRecoverable:true, settlementMode:"pending", dueDate:"2026-11-28"};
+  const original = await db.transaction(tx => createOccasionalExpense(tx,1,actor,input,"2026-11-24"));
+  await db.transaction(tx => cancelCostObligation(tx,1,actor,
+    {obligationId:original.obligationId,reason:"Corregir vencimiento"},"2026-11-24"));
+  const schedule = () => db.transaction(tx => create(tx,{costId:original.costId, expectedRevision:1, dueDate:"2026-12-01"}));
+  const replacement = await schedule();
+  assert.notEqual(replacement.id,original.obligationId);
+  assert.deepEqual(await schedule(),replacement);
+  const rows = await readCostObligations(db,1);
+  assert.deepEqual(rows.map(o=>[o.id,o.cancelled,o.balanceCents]),
+    [[original.obligationId,true,0],[replacement.id,false,12100]]);
+  const state=(await db.query("SELECT state FROM admin_monthly_cost_ledger WHERE empresa_id=1")).rows[0].state;
+  assert.equal(state.revision,1);
+  assert.deepEqual(readCostMonth(state,"2026-11").rows.filter(c=>c.name===input.concept).map(c=>c.totalCents),[10000]);
+  assert.deepEqual((await db.query("SELECT obligation_id FROM admin_occasional_expenses")).rows,[{obligation_id:original.obligationId}]);
+});
 
 test("partial payment and retries create one outflow; cost and historical movement unchanged", async () => {
   const db = await setup();

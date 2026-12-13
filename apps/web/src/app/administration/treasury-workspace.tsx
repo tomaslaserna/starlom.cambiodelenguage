@@ -115,6 +115,10 @@ export function TreasuryWorkspace({
                           <form action={settleAdministrationOutgoingEcheqAction} className="grid gap-3">
                             <input name="id" type="hidden" value={cheque.id} /><input name="month" type="hidden" value={month} />
                             <Field htmlFor={`outgoing-echeq-${cheque.id}-date`} label="Fecha de débito"><Input defaultValue={today} max={today} id={`outgoing-echeq-${cheque.id}-date`} name="settlementDate" required type="date" /></Field>
+                            <label className="flex items-center gap-2 text-sm">
+                              <input name="allowNegativeConfirmed" type="checkbox" />
+                              Confirmo el débito aunque la cuenta quede con saldo negativo
+                            </label>
                             <Button className="w-full" size="sm" type="submit">Confirmar débito</Button>
                           </form>
                         </TableHoverActionMenu> : <span className="text-xs text-[#94a3b8]">Solo lectura</span>}
@@ -130,6 +134,7 @@ export function TreasuryWorkspace({
               <summary className="cursor-pointer px-5 py-4 text-sm font-semibold text-slate-700">Registrar movimiento manual</summary>
               <CardContent className="border-t border-slate-100">
                 <form action={createAdministrationMovementAction} className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
+                  <input name="requestId" type="hidden" value={crypto.randomUUID()} />
                   <input name="month" type="hidden" value={month} />
                   <Field htmlFor="admin-movement-account" label="Cuenta"><Select id="admin-movement-account" name="accountId" required>{treasury.accounts.map((account) => <option key={account.accountId} value={account.accountId}>{account.account}</option>)}</Select></Field>
                   <Field htmlFor="admin-movement-direction" label="Tipo"><Select defaultValue="salida" id="admin-movement-direction" name="direction"><option value="entrada">Entrada</option><option value="salida">Salida</option></Select></Field>

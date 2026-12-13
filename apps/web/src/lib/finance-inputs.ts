@@ -82,7 +82,7 @@ export function partnerInputFromBody(body: RequestBody): PartnerInput {
 export type CashMovementDirection = "entrada" | "salida";
 
 export type CashMovementInput = {
-  requestId?: string;
+  requestId: string;
   allowNegativeConfirmed?: boolean;
   accountId: string;
   direction: CashMovementDirection;
@@ -114,8 +114,9 @@ export function cashMovementInputFromBody(body: RequestBody): CashMovementInput 
 
   const notes = text(body, ["notes", "notas"]);
 
-  return { accountId, direction, concept, amount, date, notes,
-    ...(body.requestId ? {requestId: text(body, ["requestId"])} : {}),
+  const requestId = text(body, ["requestId"]);
+  if (!requestId) throw new Error("Falta el identificador del movimiento");
+  return { requestId, accountId, direction, concept, amount, date, notes,
     ...(body.allowNegativeConfirmed !== undefined ? {allowNegativeConfirmed: truthy(body, ["allowNegativeConfirmed"], false)} : {}),
   };
 }

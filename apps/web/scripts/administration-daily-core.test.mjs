@@ -286,6 +286,7 @@ test("E-cheq replaces only the unpaid balance, blocks direct payment and reversa
   const issue = (changes) =>
     db.transaction((tx) => instrumentObligationWithEcheq(tx, 1, actor, { ...input, ...changes }, date));
   await assert.rejects(issue({ accountId: "2" }), /cuenta/i);
+  await assert.rejects(issue({ accountId: "3" }), /cuenta/i);
   const first = await issue({});
   assert.deepEqual(await issue({}), first);
   await assert.rejects(issue({ requestId: crypto.randomUUID(), chequeNumber: "000013" }), /instrument|cheq/i);
@@ -316,6 +317,7 @@ test("E-cheq replaces only the unpaid balance, blocks direct payment and reversa
     db.transaction((tx) =>
       clearOutgoingEcheq(tx, 1, actor, { echeqId: first.id, settlementDate: date, ...changes }, date),
     );
+  await db.exec("UPDATE admin_treasury_accounts SET active=false WHERE empresa_id=1 AND id=1");
   await assert.rejects(clear({}), /saldo/i);
   await clear({ allowNegativeConfirmed: true });
   await clear({ allowNegativeConfirmed: true });

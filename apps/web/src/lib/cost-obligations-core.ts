@@ -105,9 +105,16 @@ export async function createCostObligation(
       "El concepto debe estar incluido en el mes.",
     );
 
-  // Only the atomic expense command supplies the gross settlement amount.
-  if (row.id.startsWith("expense:occasional:") && occasionalGrossCents === undefined)
-    throw Error("La liquidación del gasto ocasional ya se registra al darlo de alta");
+  // On rescheduling, the original fiscal record still owns the gross amount.
+  if (row.id.startsWith("expense:occasional:") && occasionalGrossCents === undefined) {
+    const expense = await tx.query<{gross_cents: string}>(
+      `SELECT gross_cents::text FROM admin_occasional_expenses
+        WHERE empresa_id=$1 AND cost_id=$2 AND settlement_state='pending'`,
+      [companyId, row.id],
+    );
+    if (!expense.rows.length) throw Error("El gasto ocasional no tiene una obligación pendiente programable");
+    occasionalGrossCents = Number(expense.rows[0].gross_cents);
+  }
   if (occasionalGrossCents !== undefined && (!row.id.startsWith("expense:occasional:") ||
     !Number.isSafeInteger(occasionalGrossCents) || occasionalGrossCents < row.totalCents))
     throw Error("Importe bruto de gasto ocasional inválido");

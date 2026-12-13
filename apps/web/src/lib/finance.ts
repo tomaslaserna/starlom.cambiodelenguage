@@ -783,7 +783,7 @@ export function cashMovementInputFromBody(body: RequestBody): CashMovementInput 
 
 export async function createCashMovement(session: AuthSession, input: CashMovementInput) {
   return withCompanyContext(session.companyId, tx => recordTreasuryMovement(tx,session.companyId,session.userId,{
-    requestId:input.requestId ?? crypto.randomUUID(), accountId:input.accountId, date:input.date,
+    requestId:input.requestId, accountId:input.accountId, date:input.date,
     direction:input.direction === "entrada" ? "inflow" : "outflow", amountCents:Math.round(input.amount*100),
     concept:input.concept, notes:input.notes, allowNegativeConfirmed:input.allowNegativeConfirmed,
   }));

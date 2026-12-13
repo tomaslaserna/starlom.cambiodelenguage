@@ -129,6 +129,7 @@ export async function settleAdministrationOutgoingEcheqAction(formData: FormData
   const month = selectedMonth(formData);
   await settleOutgoingEcheq(session, {
     echeqId: numericId(formData, "E-cheq emitido"),
+    allowNegativeConfirmed: formData.get("allowNegativeConfirmed") === "on",
     settlementDate: String(formData.get("settlementDate") ?? ""),
   });
   refreshAdministration();

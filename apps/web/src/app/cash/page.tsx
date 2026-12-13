@@ -93,6 +93,7 @@ export default async function CashPage() {
           <Card className="p-4">
             <h2 className="erp-text-title-sm font-black">Registrar movimiento manual</h2>
             <form action={createCashMovementAction} className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <input name="requestId" type="hidden" value={crypto.randomUUID()} />
               <Field htmlFor="cash-account" label="Cuenta">
                 <Select id="cash-account" name="accountId" required>
                   {cash.accounts.map((account) => <option key={account.accountId} value={account.accountId}>{account.account}</option>)}

@@ -256,7 +256,12 @@ export async function clearOutgoingEcheq(
   if (!cheque || !["issued", "accepted"].includes(cheque.status))
     throw Error("El E-cheq ya fue procesado o no existe");
   await assertAdministrationWrite(tx, companyId, input.settlementDate.slice(0, 7));
-  await lockTreasuryAccounts(tx, companyId, [cheque.account_id]);
+  // Settlement uses the account on the issued instrument, even after deactivation.
+  const account = await tx.query(
+    "SELECT id FROM admin_treasury_accounts WHERE empresa_id=$1 AND id=$2 FOR UPDATE",
+    [companyId, cheque.account_id],
+  );
+  if (!account.rows.length) throw Error("La cuenta del E-cheq no pertenece a esta empresa");
   const cents = Number(cheque.amount_cents);
   if (!Number.isSafeInteger(cents)) throw Error("Importe de E-cheq inválido");
   await assertTreasuryFunds(
