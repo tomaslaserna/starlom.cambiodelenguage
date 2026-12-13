@@ -109,9 +109,11 @@ test("outgoing E-cheqs stay as future cash outflows until the bank debits them",
   const migration = read("../../supabase/migrations/20261016130345_outgoing_echeqs.sql");
   const reconciliation = read("../../supabase/reconciliations/maralimm-2026-10-16.sql");
 
-  assert.match(finance, /admin_outgoing_echeqs/);
+  const commands = read("src/lib/administration-daily-core.ts");
+  assert.match(commands, /admin_outgoing_echeqs/);
   assert.match(finance, /export async function settleOutgoingEcheq/);
-  assert.match(finance, /outgoing_echeq_clearing/);
+  assert.match(finance, /clearOutgoingEcheq\(tx/);
+  assert.match(commands, /outgoing_echeq_clearing/);
   assert.match(metrics, /cheque\.status IN \('issued', 'accepted'\)/);
   assert.match(page, /E-cheqs emitidos/);
   assert.match(page, /Confirmar débito/);

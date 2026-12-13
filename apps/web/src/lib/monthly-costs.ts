@@ -47,7 +47,7 @@ export function createMonthlyCost(state:MonthlyCostState,input:NewMonthlyCost,id
   if(typeof input.bonus!=='boolean'||!Number.isFinite(input.chargesPercent)||input.chargesPercent<0||input.chargesPercent>100||input.source==='expense'&&(input.bonus||input.chargesPercent!==0))throw new Error('Aguinaldo o cargas inválidos');
   const normalize=(name:string)=>name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
   if(!normalize(input.name))throw new Error('Nombre inválido');
-  if(state.costs.some(c=>c.source===input.source&&normalize(c.name)===normalize(input.name)))throw new Error('El concepto ya existe. Editá su vigencia para evitar duplicarlo');
+  if(!id?.startsWith("expense:occasional:")&&state.costs.some(c=>!c.id.startsWith("expense:occasional:")&&c.source===input.source&&normalize(c.name)===normalize(input.name)))throw new Error('El concepto ya existe. Editá su vigencia para evitar duplicarlo');
   if(!id||state.costs.some(c=>c.id===id))throw new Error('Identificador inválido');
   const next=structuredClone(state);
   next.costs.push({id,name:input.name.trim(),source:input.source,start:input.month,costType:input.costType,durationMonths:input.durationMonths,versions:[{from:input.month,amountCents:input.amountCents,active:true,bonus:input.bonus,chargesPercent:input.chargesPercent}]});
@@ -55,6 +55,7 @@ export function createMonthlyCost(state:MonthlyCostState,input:NewMonthlyCost,id
   event(next,'Alta de concepto',input.month,id);return next;
 }
 export function editCostFromMonth(state: MonthlyCostState,id: string,month: string,amountCents: number,active: boolean) {
+  if(id.startsWith("expense:occasional:"))throw new Error("El gasto ocasional conserva su importe original");
   assertEditable(state,month); checkMoney(amountCents);
   if(typeof active!=='boolean') throw new Error('Estado inválido');
   const next=structuredClone(state),cost=findCost(next,id);

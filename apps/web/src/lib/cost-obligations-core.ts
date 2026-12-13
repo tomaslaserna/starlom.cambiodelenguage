@@ -1,3 +1,4 @@
+import { assertTreasuryFunds, lockTreasuryAccounts } from "./treasury-funds.ts";
 import { readCostMonth } from "./monthly-costs.ts";
 
 import type { ErpCostState } from "./monthly-cost-erp-domain.ts";
@@ -27,6 +28,7 @@ export type PayObligation = {
   amountCents: number;
   expectedPaidCents: number;
   existingMovementId?: string;
+  allowNegativeConfirmed?: boolean;
 };
 
 export type CostObligation = {
@@ -39,6 +41,7 @@ export type CostObligation = {
   balanceCents: number;
   dueDate: string;
   cancelled: boolean;
+  instrumented?: boolean;
 };
 
 function date(v: string) {
@@ -69,6 +72,7 @@ export async function createCostObligation(
   actor: string,
   input: CreateObligation,
   today: string,
+  occasionalGrossCents?: number,
 ) {
   company(companyId);
   uuid(actor);
@@ -101,7 +105,13 @@ export async function createCostObligation(
       "El concepto debe estar incluido en el mes.",
     );
 
-  let payableCents = row.totalCents;
+  // Only the atomic expense command supplies the gross settlement amount.
+  if (row.id.startsWith("expense:occasional:") && occasionalGrossCents === undefined)
+    throw Error("La liquidación del gasto ocasional ya se registra al darlo de alta");
+  if (occasionalGrossCents !== undefined && (!row.id.startsWith("expense:occasional:") ||
+    !Number.isSafeInteger(occasionalGrossCents) || occasionalGrossCents < row.totalCents))
+    throw Error("Importe bruto de gasto ocasional inválido");
+  let payableCents = occasionalGrossCents ?? row.totalCents;
   if (row.source === "salary") {
     if (input.salaryConfirmed !== true || !Number.isSafeInteger(input.payableCents) || input.payableCents! <= 0 || input.payableCents! > row.amountCents)
       throw Error("Confirmá el importe del sueldo a pagar, sin provisiones ni cargas");
@@ -239,6 +249,7 @@ export async function payCostObligation(
   ).rows[0];
 
   if (!o) throw Error("Obligación no encontrada");
+  await assertObligationUninstrumented(tx, companyId, o.id);
 
   const baseline = (
     await tx.query<{ baseline: string }>(
@@ -262,14 +273,8 @@ export async function payCostObligation(
   )
     throw Error("El mes de pago está cerrado");
 
-  if (
-    !(
-      await tx.query(
-        "SELECT id FROM admin_treasury_accounts WHERE empresa_id=$1 AND id=$2 AND active AND currency='ARS' FOR SHARE",
-        [companyId, input.accountId],
-      )
-    ).rows.length
-  )
+  const [account] = await lockTreasuryAccounts(tx, companyId, [input.accountId]);
+  if (account.currency !== "ARS")
     throw Error("Seleccioná una cuenta activa en pesos de esta empresa");
 
   const paid = (
@@ -324,6 +329,7 @@ export async function payCostObligation(
     )
       throw Error("Este egreso ya está vinculado");
   } else {
+    await assertTreasuryFunds(tx, companyId, input.accountId, input.date, input.amountCents, input.allowNegativeConfirmed);
     movementId = (
       await tx.query<{ id: string }>(
         `INSERT INTO admin_treasury_movements(empresa_id,account_id,movement_date,direction,amount,concept,source_type,source_id,reference,notes,created_by)
@@ -359,6 +365,16 @@ export async function payCostObligation(
   return { movementId, replayed: false };
 }
 
+// A cleared cheque still discharges the source. A returned or cancelled one releases it.
+const instrumentForObligation = `EXISTS (SELECT 1 FROM admin_outgoing_echeqs e
+  WHERE e.empresa_id=o.empresa_id AND e.source_id=o.id AND e.status IN ('issued','accepted','cleared'))`;
+
+export async function assertObligationUninstrumented(tx: CostSql, companyId: number, id: string) {
+  const { rows } = await tx.query(`SELECT o.id FROM admin_cost_obligations o
+    WHERE o.empresa_id=$1 AND o.id=$2 AND ${instrumentForObligation}`, [companyId,id]);
+  if (rows.length) throw Error("La obligación está instrumentada con un E-cheq");
+}
+
 export async function readCostObligations(
   tx: CostSql,
   companyId: number,
@@ -372,8 +388,9 @@ export async function readCostObligations(
     paid_cents: string;
     due_date: string;
     cancelled: boolean;
+    instrumented: boolean;
   }>(
-    `SELECT o.id,o.cost_id,o.month,o.concept,o.amount_cents::text,o.due_date::text,(o.cancelled_at IS NOT NULL) AS cancelled,COALESCE(SUM(p.amount_cents) FILTER (WHERE r.payment_id IS NULL),0)::text AS paid_cents FROM admin_cost_obligations o LEFT JOIN admin_cost_obligation_payments p ON p.obligation_id=o.id AND p.empresa_id=o.empresa_id LEFT JOIN admin_cost_payment_reversals r ON r.payment_id=p.id AND r.empresa_id=o.empresa_id WHERE o.empresa_id=$1 GROUP BY o.id ORDER BY o.due_date,o.id`,
+    `SELECT o.id,o.cost_id,o.month,o.concept,o.amount_cents::text,o.due_date::text,(o.cancelled_at IS NOT NULL) AS cancelled,${instrumentForObligation} AS instrumented,COALESCE(SUM(p.amount_cents) FILTER (WHERE r.payment_id IS NULL),0)::text AS paid_cents FROM admin_cost_obligations o LEFT JOIN admin_cost_obligation_payments p ON p.obligation_id=o.id AND p.empresa_id=o.empresa_id LEFT JOIN admin_cost_payment_reversals r ON r.payment_id=p.id AND r.empresa_id=o.empresa_id WHERE o.empresa_id=$1 GROUP BY o.id ORDER BY o.due_date,o.id`,
     [companyId],
   );
 
@@ -384,9 +401,10 @@ export async function readCostObligations(
     concept: o.concept,
     amountCents: Number(o.amount_cents),
     paidCents: Number(o.paid_cents),
-    balanceCents: o.cancelled ? 0 : Number(o.amount_cents) - Number(o.paid_cents),
+    balanceCents: o.cancelled || o.instrumented ? 0 : Number(o.amount_cents) - Number(o.paid_cents),
     dueDate: o.due_date,
     cancelled: o.cancelled,
+    instrumented: o.instrumented,
   }));
 }
 
@@ -403,6 +421,7 @@ export async function cancelCostObligation(tx:CostSql,companyId:number,actor:str
  const o=(await tx.query<{month:string;cancelled_at:string|null}>("SELECT month,cancelled_at FROM admin_cost_obligations WHERE empresa_id=$1 AND id=$2 FOR UPDATE",[companyId,input.obligationId])).rows[0];
  if(!o)throw Error("Obligación no encontrada");
  if(o.cancelled_at)return {cancelled:true};
+ await assertObligationUninstrumented(tx,companyId,input.obligationId);
  await assertAdministrationWrite(tx,companyId,o.month);
  const paid=(await tx.query("SELECT p.id FROM admin_cost_obligation_payments p WHERE p.empresa_id=$1 AND p.obligation_id=$2 AND NOT EXISTS(SELECT 1 FROM admin_cost_payment_reversals r WHERE r.payment_id=p.id)",[companyId,input.obligationId])).rows;
  if(paid.length)throw Error("Primero revertí los pagos vinculados");
@@ -419,6 +438,7 @@ export async function reverseCostPayment(tx:CostSql,companyId:number,actor:strin
  if(old){if(old.reversal_date!==input.date||old.reason!==input.reason.trim().slice(0,1000))throw Error("La corrección ya existe con otros datos");return {movementId:old.movement_id,replayed:true};}
  const o=(await tx.query<{concept:string;month:string}>("SELECT concept,month FROM admin_cost_obligations WHERE empresa_id=$1 AND id=$2 FOR UPDATE",[companyId,p.obligation_id])).rows[0];
  const m=(await tx.query<{account_id:string;movement_date:string;source_type:string}>("SELECT account_id::text,movement_date::text,source_type FROM admin_treasury_movements WHERE empresa_id=$1 AND id=$2 FOR UPDATE",[companyId,p.movement_id])).rows[0];
+ await assertObligationUninstrumented(tx,companyId,p.obligation_id);
  if(!o||!m||input.date<m.movement_date||input.date>today)throw Error("Fecha de corrección inválida");
  let movementId:string|null=null;
  if(m.source_type==='monthly_cost_payment'){

@@ -1,3 +1,5 @@
+import { clearOutgoingEcheq, recordTreasuryMovement } from './administration-daily-core';
+import type { OutgoingClearInput } from './administration-daily-inputs';
 import { readMonthlyExpenseObligations } from '@/lib/cost-obligations';
 import { readCostMonth } from '@/lib/monthly-costs';
 import { readTreasuryAccounts } from "@/lib/treasury-read";
@@ -780,33 +782,11 @@ export function cashMovementInputFromBody(body: RequestBody): CashMovementInput 
 }
 
 export async function createCashMovement(session: AuthSession, input: CashMovementInput) {
-  const result = await queryWithCompanyContext<{ id: string }>(
-    session.companyId,
-    `
-      INSERT INTO admin_treasury_movements (
-        empresa_id, account_id, movement_date, direction, amount,
-        concept, notes, created_by
-      )
-      SELECT $1, account.id, $3::date, $4, $5, $6, $7, $8::uuid
-        FROM admin_treasury_accounts account
-       WHERE account.id = $2::bigint AND account.empresa_id = $1 AND account.active = TRUE
-      RETURNING id::text
-    `,
-    [
-      session.companyId,
-      input.accountId,
-      input.date,
-      input.direction === "entrada" ? "inflow" : "outflow",
-      input.amount,
-      input.concept,
-      input.notes,
-      session.userId,
-    ],
-  );
-
-  if (!result.rows[0]) throw new ApiError(404, "La cuenta de tesoreria no existe o esta inactiva");
-
-  return { id: result.rows[0].id };
+  return withCompanyContext(session.companyId, tx => recordTreasuryMovement(tx,session.companyId,session.userId,{
+    requestId:input.requestId ?? crypto.randomUUID(), accountId:input.accountId, date:input.date,
+    direction:input.direction === "entrada" ? "inflow" : "outflow", amountCents:Math.round(input.amount*100),
+    concept:input.concept, notes:input.notes, allowNegativeConfirmed:input.allowNegativeConfirmed,
+  }));
 }
 
 export async function settleEcheq(session: AuthSession, input: {
@@ -872,62 +852,8 @@ export async function settleEcheq(session: AuthSession, input: {
   });
 }
 
-export async function settleOutgoingEcheq(session: AuthSession, input: {
-  echeqId: string;
-  settlementDate: string;
-}) {
-  if (!/^\d+$/.test(input.echeqId)) throw new ApiError(400, "E-cheq inválido");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.settlementDate)) {
-    throw new ApiError(400, "La fecha de débito es inválida");
-  }
-  if (input.settlementDate > localDateIso()) {
-    throw new ApiError(400, "Confirmá el débito cuando efectivamente ocurra; no puede tener fecha futura");
-  }
-
-  return withCompanyContext(session.companyId, async (client) => {
-    const cheque = await client.query<{
-      id: string;
-      account_id: string;
-      amount: string;
-      cheque_number: string;
-      beneficiary: string;
-    }>(
-      `SELECT id::text, account_id::text, amount::text, cheque_number, beneficiary
-         FROM admin_outgoing_echeqs
-        WHERE id = $1::bigint AND empresa_id = $2 AND status IN ('issued', 'accepted')
-        FOR UPDATE`,
-      [input.echeqId, session.companyId],
-    );
-    if (!cheque.rows[0]) throw new ApiError(409, "El E-cheq ya fue procesado o no existe");
-
-    await client.query(
-      `INSERT INTO admin_treasury_movements (
-         empresa_id, account_id, movement_date, direction, amount, concept,
-         source_type, source_id, reference, notes, created_by
-       ) VALUES ($1, $2::bigint, $3::date, 'outflow', $4, $5,
-                 'outgoing_echeq_clearing', $6, $7, $8, $9::uuid)`,
-      [
-        session.companyId,
-        cheque.rows[0].account_id,
-        input.settlementDate,
-        cheque.rows[0].amount,
-        `Débito E-cheq ${cheque.rows[0].cheque_number} · ${cheque.rows[0].beneficiary}`,
-        cheque.rows[0].id,
-        cheque.rows[0].cheque_number,
-        "E-cheq emitido debitado de su cuenta de origen",
-        session.userId,
-      ],
-    );
-
-    await client.query(
-      `UPDATE admin_outgoing_echeqs
-          SET status = 'cleared', cleared_on = $1::date, updated_at = now()
-        WHERE id = $2::bigint AND empresa_id = $3`,
-      [input.settlementDate, input.echeqId, session.companyId],
-    );
-
-    return { id: cheque.rows[0].id };
-  });
+export async function settleOutgoingEcheq(session: AuthSession, input: OutgoingClearInput) {
+  return withCompanyContext(session.companyId, tx => clearOutgoingEcheq(tx,session.companyId,session.userId,input,localDateIso()));
 }
 
 const CASH_MOVEMENT_ENTITY_TYPES = ["caja_entrada", "caja_salida", "pago", "compra_aprobada"];

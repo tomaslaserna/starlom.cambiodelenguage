@@ -30,6 +30,9 @@ async function setup() {
     ),
   );
   await db.exec(readFileSync("../../supabase/migrations/20261125164631_administration_payment_lifecycle.sql", "utf8"));
+  for (const migration of ["20261016130345_outgoing_echeqs", "20261213183308_administration_daily_workspace"]) {
+    await db.exec(readFileSync(`../../supabase/migrations/${migration}.sql`, "utf8"));
+  }
   return db;
 }
 
@@ -58,6 +61,7 @@ const pay = (tx, id, more = {}) =>
       requestId: key,
       accountId: "1",
       date: "2026-11-24",
+      allowNegativeConfirmed: true,
       amountCents: 30000000,
       expectedPaidCents: 0,
       ...more,

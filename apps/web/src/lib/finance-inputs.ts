@@ -82,6 +82,8 @@ export function partnerInputFromBody(body: RequestBody): PartnerInput {
 export type CashMovementDirection = "entrada" | "salida";
 
 export type CashMovementInput = {
+  requestId?: string;
+  allowNegativeConfirmed?: boolean;
   accountId: string;
   direction: CashMovementDirection;
   concept: string;
@@ -112,5 +114,8 @@ export function cashMovementInputFromBody(body: RequestBody): CashMovementInput 
 
   const notes = text(body, ["notes", "notas"]);
 
-  return { accountId, direction, concept, amount, date, notes };
+  return { accountId, direction, concept, amount, date, notes,
+    ...(body.requestId ? {requestId: text(body, ["requestId"])} : {}),
+    ...(body.allowNegativeConfirmed !== undefined ? {allowNegativeConfirmed: truthy(body, ["allowNegativeConfirmed"], false)} : {}),
+  };
 }

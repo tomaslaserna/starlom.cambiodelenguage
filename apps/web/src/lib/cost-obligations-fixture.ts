@@ -65,6 +65,15 @@ const state = {
   ],
 };
 
+export const dailyFixtureTables = `
+ CREATE TABLE IF NOT EXISTS admin_treasury_reconciliations (
+  id bigserial PRIMARY KEY, empresa_id bigint NOT NULL, account_id bigint NOT NULL REFERENCES admin_treasury_accounts(id),
+  statement_date date NOT NULL, statement_balance numeric(16,2) NOT NULL, reconciled_at timestamptz NOT NULL DEFAULT now()
+ );
+ CREATE TABLE IF NOT EXISTS audit_log (actor_id uuid, action text NOT NULL, entity_table text NOT NULL, entity_id text NOT NULL,
+  new_data jsonb NOT NULL, empresa_id bigint NOT NULL);
+`;
+
 export const obligationFixtureSql = `
 
  CREATE ROLE anon;CREATE ROLE authenticated;CREATE ROLE service_role;CREATE ROLE starlim_app;
@@ -73,7 +82,7 @@ export const obligationFixtureSql = `
 
  CREATE TABLE profiles(id uuid PRIMARY KEY);INSERT INTO profiles VALUES('11111111-1111-4111-8111-111111111111');
 
- CREATE TABLE admin_monthly_cost_ledger(empresa_id bigint PRIMARY KEY,state jsonb);INSERT INTO admin_monthly_cost_ledger VALUES(1,'${JSON.stringify(state)}');
+ CREATE TABLE admin_monthly_cost_ledger(empresa_id bigint PRIMARY KEY,state jsonb,updated_by uuid,updated_at timestamptz);INSERT INTO admin_monthly_cost_ledger(empresa_id,state) VALUES(1,'${JSON.stringify(state)}');
 
  CREATE TABLE admin_sueldos_config(id bigint,empresa_id bigint,profile_id uuid);
  CREATE TABLE admin_sueldo_movimientos(empresa_id bigint,profile_id uuid,periodo date,tipo text,monto numeric);
@@ -91,6 +100,7 @@ export const obligationFixtureSql = `
   (3,1,'Inactiva','bank',false),(4,1,'Efectivo · demo','cash',true);
  SELECT setval('admin_treasury_accounts_id_seq',4);
 
+ ${dailyFixtureTables}
  CREATE TABLE admin_treasury_movements (
   id bigserial PRIMARY KEY, empresa_id bigint NOT NULL REFERENCES empresas(id),
   account_id bigint NOT NULL REFERENCES admin_treasury_accounts(id), movement_date date NOT NULL,
