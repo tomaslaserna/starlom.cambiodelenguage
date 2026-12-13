@@ -1,7 +1,8 @@
 import type {CostSql} from './cost-obligations-core.ts';
+import {assertTreasuryFunds,lockTreasuryAccounts} from './treasury-funds.ts';
 export const supplierBalanceSql = "p.total_amount - COALESCE(p.paid_amount, 0)";
 export const openSupplierPurchaseSql = `p.status <> 'cancelada' AND (${supplierBalanceSql}) > 0.005`;
-export type SupplierInput={intent:'schedule'|'pay';purchaseId:string;requestId:string;accountId?:string;date:string;amountCents:number;expectedPaidCents:number};
+export type SupplierInput={intent:'schedule'|'pay';purchaseId:string;requestId:string;accountId?:string;date:string;amountCents:number;expectedPaidCents:number;allowNegativeConfirmed?:boolean;reference?:string};
 const uuid=(v:string)=>typeof v==='string'&&/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(v);
 export async function writeSupplierPayment(tx:CostSql,companyId:number,actor:string,b:SupplierInput,today:string){
  if(!Number.isSafeInteger(companyId)||companyId<=0||!uuid(actor)||!uuid(b.purchaseId)||!uuid(b.requestId)) throw Error('Identificación inválida');
@@ -24,12 +25,15 @@ export async function writeSupplierPayment(tx:CostSql,companyId:number,actor:str
  if(b.intent==='schedule'){
  if((await tx.query("SELECT id FROM admin_supplier_payment_operations WHERE empresa_id=$1 AND purchase_id=$2 AND intent='schedule' AND paid_cents<amount_cents",[companyId,b.purchaseId])).rows.length) throw Error('Esta compra ya tiene un pago programado');
  }else{
- if(!/^\d+$/.test(b.accountId??'')||!(await tx.query("SELECT id FROM admin_treasury_accounts WHERE empresa_id=$1 AND id=$2 AND active AND currency='ARS' FOR SHARE",[companyId,b.accountId])).rows.length) throw Error('Seleccioná una cuenta de origen activa');
+ if(!/^\d+$/.test(b.accountId??'')) throw Error('Seleccioná una cuenta de origen activa');
+ const [account]=await lockTreasuryAccounts(tx,companyId,[b.accountId!]);
+ if(account.currency!=='ARS') throw Error('Seleccioná una cuenta de origen activa');
+ await assertTreasuryFunds(tx,companyId,b.accountId!,b.date,b.amountCents,b.allowNegativeConfirmed);
  const amount=(b.amountCents/100).toFixed(2);
- paymentId=(await tx.query<{id:string}>(`INSERT INTO payments(purchase_id,payment_date,amount,method,reference,status,registered_by,entity_type,entity_name,concept,notes,empresa_id) VALUES($1,$2,$3,'pago_proveedor',$4,'registrado',$5,'pago',$6,'Pago proveedor','Registrado desde Pagos',$7) RETURNING id`,[b.purchaseId,b.date,amount,b.requestId,actor,p.name,companyId])).rows[0].id;
+ paymentId=(await tx.query<{id:string}>(`INSERT INTO payments(purchase_id,payment_date,amount,method,reference,status,registered_by,entity_type,entity_name,concept,notes,empresa_id) VALUES($1,$2,$3,'pago_proveedor',$4,'registrado',$5,'pago',$6,'Pago proveedor',$7,$8) RETURNING id`,[b.purchaseId,b.date,amount,b.reference?.trim()||b.requestId,actor,p.name,b.reference?.trim()||'Registrado desde Obligaciones',companyId])).rows[0].id;
  await tx.query('UPDATE purchases SET paid_amount=coalesce(paid_amount,0)+$1,updated_at=now() WHERE id=$2 AND empresa_id=$3',[amount,b.purchaseId,companyId]);
  await tx.query(`INSERT INTO current_account_movements(purchase_id,payment_id,movement_date,debit,credit,description,entity_type,entity_name,empresa_id) VALUES($1,$2,$3,$4,0,'Pago proveedor · circuito unificado','proveedor',$5,$6)`,[b.purchaseId,paymentId,b.date,amount,p.name,companyId]);
- movementId=(await tx.query<{id:string}>(`INSERT INTO admin_treasury_movements(empresa_id,account_id,movement_date,direction,amount,concept,source_type,source_id,reference,notes,created_by) VALUES($1,$2,$3,'outflow',$4,$5,'supplier_payment',$6,$7,'Pago de compra existente',$8) RETURNING id::text`,[companyId,b.accountId,b.date,amount,`Pago a ${p.name}`,paymentId,b.requestId,actor])).rows[0].id;
+ movementId=(await tx.query<{id:string}>(`INSERT INTO admin_treasury_movements(empresa_id,account_id,movement_date,direction,amount,concept,source_type,source_id,reference,notes,created_by) VALUES($1,$2,$3,'outflow',$4,$5,'supplier_payment',$6,$7,$8,$9) RETURNING id::text`,[companyId,b.accountId,b.date,amount,`Pago a ${p.name}`,paymentId,b.reference?.trim()||b.requestId,b.reference?.trim()||'Pago de compra existente',actor])).rows[0].id;
  await tx.query("UPDATE admin_supplier_payment_operations SET paid_cents=LEAST(amount_cents,paid_cents+$1) WHERE empresa_id=$2 AND purchase_id=$3 AND intent='schedule' AND paid_cents<amount_cents",[b.amountCents,companyId,b.purchaseId]);
  }
  await tx.query(`INSERT INTO admin_supplier_payment_operations(id,empresa_id,purchase_id,intent,request_payload,amount_cents,due_date,payment_id,movement_id,created_by) VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10)`,[b.requestId,companyId,b.purchaseId,b.intent,JSON.stringify(payload),b.amountCents,b.date,paymentId,movementId,actor]);

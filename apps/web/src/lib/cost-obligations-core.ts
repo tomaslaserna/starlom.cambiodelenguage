@@ -30,6 +30,7 @@ export type PayObligation = {
   expectedPaidCents: number;
   existingMovementId?: string;
   allowNegativeConfirmed?: boolean;
+  reference?: string;
 };
 
 export type CostObligation = {
@@ -342,7 +343,7 @@ export async function payCostObligation(
       await tx.query<{ id: string }>(
         `INSERT INTO admin_treasury_movements(empresa_id,account_id,movement_date,direction,amount,concept,source_type,source_id,reference,notes,created_by)
 
-   VALUES($1,$2,$3,'outflow',$4,$5,'monthly_cost_payment',$6,$7,'Pago de obligación mensual',$8) RETURNING id::text`,
+   VALUES($1,$2,$3,'outflow',$4,$5,'monthly_cost_payment',$6,$7,$8,$9) RETURNING id::text`,
         [
           companyId,
           input.accountId,
@@ -351,6 +352,7 @@ export async function payCostObligation(
           `${o.concept} · ${o.month}`.slice(0, 240),
           input.requestId,
           o.id,
+          input.reference?.trim() || "Pago de obligación mensual",
           actor,
         ],
       )

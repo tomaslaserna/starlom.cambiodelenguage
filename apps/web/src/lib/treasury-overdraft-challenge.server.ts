@@ -3,7 +3,12 @@ import { envValue } from "@/lib/env";
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 
-export type TreasuryOverdraftOperation = "outflow" | "transfer";
+export type TreasuryOverdraftOperation =
+  | "outflow"
+  | "transfer"
+  | "obligation-cost"
+  | "obligation-supplier"
+  | "obligation-echeq";
 
 export type TreasuryOverdraftBinding = {
   companyId: number;

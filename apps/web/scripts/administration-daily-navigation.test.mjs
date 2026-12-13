@@ -131,6 +131,7 @@ function loadPage(file, permissions, overrides = new Map()) {
     ["@/lib/treasury-read", {}],
     ["./actions", {}],
     ["./workspace", { CostObligationsWorkspace: () => null, ErpMonthlyCostsWorkspace: () => null }],
+    ["./obligations-workspace", { ObligationsWorkspace: (props) => createElement("div", null, JSON.stringify(props.data)) }],
     ["./treasury-workspace", {}],
   ]);
   return loadWebModule(resolve(webRoot, "src/app/administration", file), new Map([...substitutes, ...overrides])).default;
@@ -173,6 +174,14 @@ function financialReads() {
         differences: [], pendingReconciliations: 0, sourceLabel: "Cuentas de tesorería",
         href: "/administration/treasury?month=2026-11",
       }),
+      readUnifiedObligations: async (_company, _today, { includeSalaries = true } = {}) => {
+        calls.push("payables");
+        return {
+          today: "2026-11-24", total: 0, estimated: 0, overdue: 0, dueToday: 0, dueSevenDays: 0,
+          byCurrency: [], next: null, qualityIssues: [], sourceLabel: "Obligaciones pendientes", href: "/administration/obligations?month=2026-11",
+          rows: includeSalaries ? [{ key: "sueldo:74", id: "74", kind: "salary", source: "sueldo", sourceLabel: "Sueldos", concept: "Sueldo", beneficiary: "Empleado reservado", original: 1234, paid: 0, balance: 1234, currency: "ARS", dueDate: "2026-11-27", bucket: "sevenDays", status: "sueldo", accountId: null, instrumentId: null, sourceObligationId: null, estimated: true, scheduledAmount: 0, scheduledDate: null, href: "#" }] : [],
+        };
+      },
     }],
     ["@/lib/admin-metrics", {
       getAdministrationPositionMetrics: record("position", { stock: metrics.stock, receivables: metrics.receivables }),
@@ -232,14 +241,15 @@ test("Obligations passes salary visibility to the reader before employee details
     const permissions = ["admin.cuentas_por_pagar.ver"];
     if (canReadSalaries) permissions.push("admin.sueldos.ver");
     const selected = [];
-    substitutes.get("@/lib/admin-metrics").getAccountsPayable = async (_company, _today, _costs, { includeSalaries } = { includeSalaries: true }) => {
-      selected.push(includeSalaries);
-      return { data: includeSalaries ? [{ id: "74", source: "sueldo", provider: "Empleado reservado", concept: "Sueldo", date: "2026-11-27", status: "sueldo", balance: 1234 }] : [], meta: { count: 0, total: 0 } };
-    };
+    substitutes.set("@/lib/administration-daily-read", {
+      readUnifiedObligations: async (_company, _today, options) => {
+        selected.push(options?.includeSalaries);
+        return { today: "2026-11-24", total: 0, estimated: 0, overdue: 0, dueToday: 0, dueSevenDays: 0, byCurrency: [], next: null, qualityIssues: [], sourceLabel: "Obligaciones pendientes", href: "#", rows: [] };
+      },
+    });
     const page = loadPage("obligations/page.tsx", permissions, substitutes);
-    const output = await page({ searchParams: Promise.resolve({ month: "2026-11" }) });
+    await page({ searchParams: Promise.resolve({ month: "2026-11" }) });
     assert.deepEqual(selected, [canReadSalaries]);
-    assert.equal(textContent(output).includes("Empleado reservado"), canReadSalaries);
   }
 });
 
@@ -434,21 +444,10 @@ test("a direct request to any destination enforces its server read permission be
   }
 });
 
-test("the transitional payments section requires all of its original permissions", async (t) => {
-  const previousFlag = process.env.COST_OBLIGATIONS_ENABLED;
-  process.env.COST_OBLIGATIONS_ENABLED = "true";
-  t.after(() => {
-    if (previousFlag === undefined) delete process.env.COST_OBLIGATIONS_ENABLED;
-    else process.env.COST_OBLIGATIONS_ENABLED = previousFlag;
-  });
-  const request = { searchParams: Promise.resolve({ section: "payments", month: "2026-11" }) };
-  const withoutSalaryPermission = loadPage("obligations/page.tsx", allPermissions);
-  await assert.rejects(withoutSalaryPermission(request), { digest: "NEXT_REDIRECT;replace;/;307;" });
-
-  const withAllPermissions = loadPage("obligations/page.tsx", [...allPermissions, "admin.sueldos.ver"]);
-  const page = await withAllPermissions(request);
-  assert.equal(page.props.endpoint, "/api/administration/cost-obligations");
-  assert.equal(page.props.initialMonth, "2026-11");
-  const unsupported = await withAllPermissions({ searchParams: Promise.resolve({ section: "payments", month: "2100-01" }) });
-  assert.equal(unsupported.props.initialMonth, undefined);
+test("the canonical obligations page ignores the retired transitional section", async () => {
+  const { substitutes } = financialReads();
+  const page = loadPage("obligations/page.tsx", ["admin.cuentas_por_pagar.ver"], substitutes);
+  const output = await page({ searchParams: Promise.resolve({ section: "payments", month: "2026-11" }) });
+  assert.equal(output.props.month, "2026-11");
+  assert.ok(output.props.data);
 });

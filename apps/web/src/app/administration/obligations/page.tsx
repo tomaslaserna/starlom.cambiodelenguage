@@ -1,26 +1,55 @@
-import { notFound, redirect } from "next/navigation";
+import { randomUUID } from "node:crypto";
 import { requireStaffSession } from "@/lib/auth";
-import { validCostMonth } from "@/lib/cost-month";
-import type { AdministrationSearchParams } from "../administration-routes";
-import { LegacyAdministrationWorkspace } from "../legacy-workspace";
-import { canAccessCostPayments, costPaymentsEnabled } from "../payment-workspace-access";
-import { CostObligationsWorkspace } from "./workspace";
+import { readUnifiedObligations } from "@/lib/administration-daily-read";
+import { currentMonth } from "@/lib/month-range";
+import { requirePagePermission } from "@/lib/page-auth";
+import {
+  ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION,
+  ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION,
+  ADMIN_SALARIES_READ_PERMISSION,
+  ADMIN_TREASURY_WRITE_PERMISSION,
+  sessionAllows,
+} from "@/lib/route-auth";
+import { localDateIso } from "@/lib/timezone";
+import { readTreasuryAccounts } from "@/lib/treasury-read";
+import { validAdministrationMonth, type AdministrationSearchParams } from "../administration-routes";
+import { ObligationsWorkspace } from "./obligations-workspace";
 
 export const dynamic = "force-dynamic";
+function single(value: string | string[] | undefined) { return typeof value === "string" ? value : undefined; }
+function paymentDay(month: string, today: string) {
+  if (month === today.slice(0, 7)) return today;
+  const date = new Date(`${month}-01T12:00:00Z`);
+  date.setUTCMonth(date.getUTCMonth() + 1);
+  date.setUTCDate(0);
+  return date.toISOString().slice(0, 10);
+}
 
 export default async function AdministrationObligationsPage({ searchParams }: { searchParams: Promise<AdministrationSearchParams> }) {
   const params = await searchParams;
-  if (params.section !== "payments") return LegacyAdministrationWorkspace({ params, view: "obligations" });
-
-  if (!costPaymentsEnabled()) notFound();
+  const month = validAdministrationMonth(params.month ?? params.period) ?? currentMonth();
   const session = await requireStaffSession();
-  if (!(await canAccessCostPayments(session))) redirect("/");
-
-  return (
-    <CostObligationsWorkspace
-      endpoint="/api/administration/cost-obligations"
-      initialMonth={validCostMonth(params.month ?? params.period)}
-      unified={process.env.UNIFIED_PAYMENTS_ENABLED === "true"}
-    />
-  );
+  await requirePagePermission(session, [ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION]);
+  const [canWritePayables, canWriteTreasury, canReadSalaries] = await Promise.all([
+    sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION]),
+    sessionAllows(session, [ADMIN_TREASURY_WRITE_PERMISSION]),
+    sessionAllows(session, [ADMIN_SALARIES_READ_PERMISSION]),
+  ]);
+  const today = localDateIso();
+  const canWrite = canWritePayables && canWriteTreasury && month <= today.slice(0, 7);
+  const [data, rawAccounts] = await Promise.all([
+    readUnifiedObligations(session.companyId, today, { includeSalaries: canReadSalaries }),
+    canWrite ? readTreasuryAccounts(session.companyId, today, false) : [],
+  ]);
+  const accounts = rawAccounts.map((account) => ({ id: account.account_id, name: account.account, currency: account.currency }));
+  return <ObligationsWorkspace
+    accounts={accounts}
+    canWrite={canWrite}
+    data={data}
+    filters={{ type: single(params.type), due: single(params.due), beneficiary: single(params.beneficiary), account: single(params.account) }}
+    month={month}
+    notice={single(params.notice)}
+    requestIds={Object.fromEntries(data.rows.map((row) => [row.key, randomUUID()]))}
+    today={paymentDay(month, today)}
+  />;
 }

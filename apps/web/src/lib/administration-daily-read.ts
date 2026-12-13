@@ -264,7 +264,12 @@ function dueBucket(date: string | null, open: boolean, today: string, limit: str
   return date <= limit ? "sevenDays" : "later";
 }
 
-async function unifiedObligations(companyId: number, today: string, month = today.slice(0, 7)) {
+async function unifiedObligations(
+  companyId: number,
+  today: string,
+  month = today.slice(0, 7),
+  includeSalaries = true,
+) {
   dailyDate.parse(today);
   const {
     rows: [schema],
@@ -275,9 +280,11 @@ async function unifiedObligations(companyId: number, today: string, month = toda
        AND table_name='admin_outgoing_echeqs' AND column_name='source_id') AS links`,
   );
   const costs = schema.costs
-    ? await withCompanyContext(companyId, (tx) => readCostObligations(tx, companyId, schema.links))
+    ? await withCompanyContext(companyId, (tx) =>
+        readCostObligations(tx, companyId, schema.links, includeSalaries),
+      )
     : [];
-  const { data } = await getAccountsPayable(companyId, today, costs);
+  const { data } = await getAccountsPayable(companyId, today, costs, { includeSalaries });
   const instruments = new Map(
     data
       .filter((r) => r.sourceObligationId && ["issued", "accepted", "cleared"].includes(r.status))
@@ -376,8 +383,14 @@ async function unifiedObligations(companyId: number, today: string, month = toda
   };
 }
 
-export function readUnifiedObligations(companyId: number, today: string) {
-  return withCompanyReadSnapshot(companyId, () => unifiedObligations(companyId, today));
+export function readUnifiedObligations(
+  companyId: number,
+  today: string,
+  { includeSalaries = true }: { includeSalaries?: boolean } = {},
+) {
+  return withCompanyReadSnapshot(companyId, () =>
+    unifiedObligations(companyId, today, today.slice(0, 7), includeSalaries),
+  );
 }
 export type UnifiedObligationsData = Awaited<ReturnType<typeof readUnifiedObligations>>;
 
