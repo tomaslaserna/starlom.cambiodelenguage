@@ -70,20 +70,22 @@ test("cost list preserves duplicate records as excluded and ordinary monthly inc
   assert.equal(result.filter((c) => c.included).reduce((sum, c) => sum + c.amount, 0), 1205000);
   assert.match(sql, /payroll_employee/); assert.ok(result.filter((c) => c.payrollEmployee).every((c) => !c.included)); db.close();
 });
-test("current, accumulated and break-even totals use the same source guard; closure agrees with UI", () => {
+test("current, accumulated, break-even and historical closure totals use the same source guard", () => {
   const metrics = read("src/lib/admin-metrics.ts"), profitability = read("src/lib/profitability.ts");
   assert.equal((metrics.match(/payrollDuplicateEmployeeSql\("c"\)/g) ?? []).length, 2);
   assert.match(metrics, /scheduled_costs_current/); assert.match(metrics, /payroll_costs_current/);
   assert.equal((profitability.match(/payrollDuplicateEmployeeSql\("c"\)/g) ?? []).length, 2);
   assert.match(profitability, /FROM admin_sueldos_config WHERE empresa_id = \$1 AND activo = true/);
-  for (const file of ["src/lib/administration-closure.ts", "src/app/administration/legacy-workspace.tsx"]) assert.match(read(file), /!cost\.included && !cost\.payrollEmployee/);
+  assert.match(read("src/lib/administration-closure.ts"), /!cost\.included && !cost\.payrollEmployee/);
 });
-test("controls wrap without fixed six-column widths; summaries have compact cards and explicit cost breakdown", () => {
-  const page = read("src/app/administration/legacy-workspace.tsx");
-  assert.match(page, /grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4/);
-  assert.doesNotMatch(page, /minmax\(220px,1\.4fr\)_160px/);
-  assert.match(page, /repeat\(auto-fit,minmax\(min\(100%,250px\),1fr\)\)/);
-  assert.match(page, /Contado en RRHH/); assert.match(page, /Gastos incluidos/);
-  assert.match(page, /Sueldos, aguinaldo y cargas/);
-  assert.doesNotMatch(page, /Costos completos\./);
+test("Results keeps the recurring-cost breakdown responsive and protects salary rows from editing", () => {
+  const workspace = read("src/app/administration/results/results-workspace.tsx");
+  const panel = read("src/app/administration/results/recurring-costs-panel.tsx");
+  const page = read("src/app/administration/results/page.tsx");
+  assert.match(workspace, /xl:grid-cols-2/);
+  assert.match(workspace, /Gastos operativos recurrentes/);
+  assert.match(workspace, /item\.sourceLabel/);
+  assert.match(panel, /Administrar gastos recurrentes/);
+  assert.match(page, /cost\.source !== "expense"/);
+  assert.doesNotMatch(panel, /grid-cols-6|minmax\(220px,1\.4fr\)_160px/);
 });

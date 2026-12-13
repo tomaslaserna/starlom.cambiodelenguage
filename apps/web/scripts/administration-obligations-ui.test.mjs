@@ -146,14 +146,14 @@ test("taxes, services and manual obligations are payable inline and historical m
     accounts: [{ id: "1", name: "Santander", currency: "ARS" }], canWrite: true, canWriteSalaries: false,
     data: current, filters: {}, month: "2026-11", requestIds: Object.fromEntries(projectedRows.map((row, index) => [row.key, `${index + 7}1111111-1111-4111-8111-111111111111`.slice(0, 36)])), today: "2026-11-24",
   }));
-  assert.equal((html.match(/<summary[^>]*>Pagar<\/summary>/g) ?? []).length, 3);
+  assert.equal((html.match(/<button[^>]*>Pagar<\/button>/g) ?? []).length, 3);
   assert.doesNotMatch(html, /requiere confirmación en su circuito de origen/);
   const historical = renderToStaticMarkup(createElement(ObligationsWorkspace, {
     accounts: [], canWrite: false, canWriteSalaries: false, data: current, filters: {}, month: "2026-10",
     requestIds: {}, today: "2026-11-24", readOnlyReason: "historical",
   }));
   assert.match(historical, /período anterior es sólo de consulta/i);
-  assert.doesNotMatch(historical, /<summary[^>]*>Pagar<\/summary>/);
+  assert.doesNotMatch(historical, /<button[^>]*>Pagar<\/button>/);
 });
 
 test("the next commitment and payment panel use the row currency", () => {

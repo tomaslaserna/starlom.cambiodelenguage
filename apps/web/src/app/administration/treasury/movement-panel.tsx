@@ -3,6 +3,7 @@
 import { useActionState, useState } from "react";
 import { Button, Field, Input, MoneyInput, Select, Textarea } from "@/components/ui";
 import type { TreasuryWorkspaceData } from "@/lib/administration-daily-read";
+import { AdministrationActionPanel } from "../administration-action-panel";
 import { createManualOutflowAction, initialTreasuryActionState } from "./actions";
 
 export function MovementPanel({ accounts, month, requestId, today }: { accounts: TreasuryWorkspaceData["accounts"]; month: string; requestId: string; today: string }) {
@@ -19,7 +20,13 @@ export function MovementPanel({ accounts, month, requestId, today }: { accounts:
   return <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--panel)] p-4">
     <Button onClick={() => setOpen((value) => !value)} type="button">Registrar egreso</Button>
     <p className="mt-2 text-xs text-[color:var(--muted)]">Los cobros de clientes ingresan automáticamente; cargá aquí sólo salidas manuales.</p>
-    <form action={action} className="mt-4 grid gap-3 md:grid-cols-2" hidden={!open} key={state.confirmationToken ?? "initial"}>
+    <AdministrationActionPanel
+      description="Los cobros de clientes ingresan automáticamente; cargá aquí sólo salidas manuales."
+      onClose={() => setOpen(false)}
+      open={open}
+      title="Registrar egreso"
+    >
+    <form action={action} className="grid gap-3 md:grid-cols-2" key={state.confirmationToken ?? "initial"}>
       <input name="month" type="hidden" value={month} /><input name="requestId" type="hidden" value={requestId} />
       <Field htmlFor="manual-account" label="Cuenta" required><Select defaultValue={preserved?.accountId ?? ""} id="manual-account" name="accountId" required><option value="">Seleccionar</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.name} · {account.currency}</option>)}</Select></Field>
       <Field htmlFor="manual-date" label="Fecha" required><Input defaultValue={preserved?.date ?? defaultDate} disabled={!canRecord} id="manual-date" max={latestDate} min={monthStart} name="date" required type="date" /></Field>
@@ -29,7 +36,8 @@ export function MovementPanel({ accounts, month, requestId, today }: { accounts:
       {state.status === "confirm-negative" ? <label className="md:col-span-2 flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><input checked={confirmNegative} name="allowNegativeConfirmed" onChange={(event) => setConfirmNegative(event.target.checked)} type="checkbox" /> Confirmo el egreso aunque la cuenta quede con saldo negativo.</label> : null}
       {!canRecord ? <p className="md:col-span-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-950" role="alert">No se pueden registrar movimientos en una fecha futura. Cargá el compromiso en Obligaciones.</p> : null}
       {state.status !== "idle" ? <p className={`md:col-span-2 rounded-lg p-3 text-sm font-semibold ${state.status === "success" ? "bg-emerald-50 text-emerald-900" : "bg-amber-50 text-amber-950"}`} role={state.status === "success" ? "status" : "alert"}>{state.message}</p> : null}
-      <div className="md:col-span-2 flex justify-end"><Button disabled={!canRecord || pending || (state.status === "confirm-negative" && !confirmNegative)} type="submit">{pending ? "Registrando…" : "Registrar egreso"}</Button></div>
+      <div className="sticky bottom-0 -mx-4 -mb-4 flex justify-end border-t border-slate-200 bg-white px-4 py-4 md:col-span-2 sm:-mx-6 sm:-mb-6 sm:px-6"><Button disabled={!canRecord || pending || (state.status === "confirm-negative" && !confirmNegative)} type="submit">{pending ? "Registrando…" : "Registrar egreso"}</Button></div>
     </form>
+    </AdministrationActionPanel>
   </div>;
 }

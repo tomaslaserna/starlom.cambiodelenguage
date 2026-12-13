@@ -2,6 +2,7 @@
 
 import { useActionState, useState } from "react";
 import { Button, Field, Input, MoneyInput, Select, Textarea } from "@/components/ui";
+import { AdministrationActionPanel } from "../administration-action-panel";
 import {
   createOccasionalExpenseAction,
   initialOccasionalExpenseState,
@@ -58,8 +59,13 @@ export function OccasionalExpensePanel({
         </span>
         <span aria-hidden="true" className="text-xl text-[color:var(--accent)]">{open ? "−" : "+"}</span>
       </button>
-      <div hidden={!open}>
-        <form action={formAction} className="grid gap-4 border-t border-[color:var(--border)] p-5">
+      <AdministrationActionPanel
+        description="Registrá el costo y elegí si se paga ahora o queda como obligación."
+        onClose={() => setOpen(false)}
+        open={open}
+        title="Registrar gasto ocasional"
+      >
+        <form action={formAction} className="grid gap-4">
           <input name="month" type="hidden" value={month} />
           <input name="requestId" type="hidden" value={requestId} />
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -139,12 +145,12 @@ export function OccasionalExpensePanel({
               {state.message}
             </p>
           ) : null}
-          <div className="flex justify-end gap-2">
+          <div className="sticky bottom-0 -mx-4 -mb-4 flex justify-end gap-2 border-t border-slate-200 bg-white px-4 py-4 sm:-mx-6 sm:-mb-6 sm:px-6">
             <Button disabled={pending} onClick={() => setOpen(false)} type="button" variant="secondary">Cancelar</Button>
             <Button disabled={pending} type="submit">{pending ? "Registrando…" : "Registrar gasto"}</Button>
           </div>
         </form>
-      </div>
+      </AdministrationActionPanel>
     </div>
   );
 }

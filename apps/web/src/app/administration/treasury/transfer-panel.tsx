@@ -3,6 +3,7 @@
 import { useActionState, useState } from "react";
 import { Button, Field, Input, MoneyInput, Select } from "@/components/ui";
 import type { TreasuryWorkspaceData } from "@/lib/administration-daily-read";
+import { AdministrationActionPanel } from "../administration-action-panel";
 import { initialTreasuryActionState, transferTreasuryFundsAction } from "./actions";
 
 export function TransferPanel({ accounts, month, requestId, today }: { accounts: TreasuryWorkspaceData["accounts"]; month: string; requestId: string; today: string }) {
@@ -17,7 +18,13 @@ export function TransferPanel({ accounts, month, requestId, today }: { accounts:
   return <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--panel)] p-4">
     <Button onClick={() => setOpen((value) => !value)} type="button" variant="secondary">Transferir fondos</Button>
     <p className="mt-2 text-xs text-[color:var(--muted)]">Genera una salida y una entrada vinculadas; no modifica el total de la moneda.</p>
-    <form action={action} className="mt-4 grid gap-3 md:grid-cols-2" hidden={!open} key={state.confirmationToken ?? "initial"}>
+    <AdministrationActionPanel
+      description="Genera una salida y una entrada vinculadas sin modificar el total consolidado de la moneda."
+      onClose={() => setOpen(false)}
+      open={open}
+      title="Transferir fondos"
+    >
+    <form action={action} className="grid gap-3 md:grid-cols-2" key={state.confirmationToken ?? "initial"}>
       <input name="month" type="hidden" value={month} /><input name="requestId" type="hidden" value={requestId} />
       <Field htmlFor="transfer-from" label="Desde" required><Select defaultValue={preserved?.fromAccountId ?? ""} id="transfer-from" name="fromAccountId" required><option value="">Seleccionar</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.name} · {account.currency}</option>)}</Select></Field>
       <Field htmlFor="transfer-to" label="Hacia" required><Select defaultValue={preserved?.toAccountId ?? ""} id="transfer-to" name="toAccountId" required><option value="">Seleccionar</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.name} · {account.currency}</option>)}</Select></Field>
@@ -27,7 +34,8 @@ export function TransferPanel({ accounts, month, requestId, today }: { accounts:
       {state.status === "confirm-negative" ? <label className="md:col-span-2 flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><input checked={confirmNegative} name="allowNegativeConfirmed" onChange={(event) => setConfirmNegative(event.target.checked)} type="checkbox" /> Confirmo la transferencia aunque la cuenta de origen quede con saldo negativo.</label> : null}
       {!canTransfer ? <p className="md:col-span-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-950" role="alert">No se pueden registrar transferencias en una fecha futura.</p> : null}
       {state.status !== "idle" ? <p className={`md:col-span-2 rounded-lg p-3 text-sm font-semibold ${state.status === "success" ? "bg-emerald-50 text-emerald-900" : "bg-amber-50 text-amber-950"}`} role={state.status === "success" ? "status" : "alert"}>{state.message}</p> : null}
-      <div className="md:col-span-2 flex justify-end"><Button disabled={!canTransfer || pending || (state.status === "confirm-negative" && !confirmNegative)} type="submit">{pending ? "Transfiriendo…" : "Confirmar transferencia"}</Button></div>
+      <div className="sticky bottom-0 -mx-4 -mb-4 flex justify-end border-t border-slate-200 bg-white px-4 py-4 md:col-span-2 sm:-mx-6 sm:-mb-6 sm:px-6"><Button disabled={!canTransfer || pending || (state.status === "confirm-negative" && !confirmNegative)} type="submit">{pending ? "Transfiriendo…" : "Confirmar transferencia"}</Button></div>
     </form>
+    </AdministrationActionPanel>
   </div>;
 }

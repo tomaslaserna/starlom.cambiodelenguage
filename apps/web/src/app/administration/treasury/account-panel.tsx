@@ -3,6 +3,7 @@
 import { useActionState, useState } from "react";
 import { Button, Field, Input, Select } from "@/components/ui";
 import type { TreasuryWorkspaceData } from "@/lib/administration-daily-read";
+import { AdministrationActionPanel } from "../administration-action-panel";
 import { initialTreasuryActionState, saveTreasuryAccountAction } from "./actions";
 
 type Account = TreasuryWorkspaceData["accounts"][number];
@@ -15,7 +16,12 @@ export function AccountPanel({ account, month, requestId }: { account?: Account;
       <Button onClick={() => setOpen((value) => !value)} size="sm" type="button" variant="secondary">
         {account ? "Editar datos" : "Agregar cuenta"}
       </Button>
-      <div hidden={!open} className="mt-3 rounded-xl border border-[color:var(--border)] bg-[color:var(--background)] p-4">
+      <AdministrationActionPanel
+        description="Estos datos identifican la cuenta. El saldo sólo cambia mediante movimientos auditados."
+        onClose={() => setOpen(false)}
+        open={open}
+        title={account ? `Editar ${account.name}` : "Agregar cuenta"}
+      >
         <form action={action} className="grid gap-3 sm:grid-cols-2">
           <input name="month" type="hidden" value={month} />
           <input name="requestId" type="hidden" value={requestId} />
@@ -25,9 +31,9 @@ export function AccountPanel({ account, month, requestId }: { account?: Account;
           <Field htmlFor={`account-type-${account?.id ?? "new"}`} label="Tipo" required><Select defaultValue={account?.accountType ?? "bank"} id={`account-type-${account?.id ?? "new"}`} name="accountType"><option value="bank">Banco</option><option value="cash">Caja</option><option value="wallet">Billetera</option><option value="other">Otra</option></Select></Field>
           <Field htmlFor={`account-currency-${account?.id ?? "new"}`} label="Moneda" required><Input defaultValue={account?.currency ?? "ARS"} id={`account-currency-${account?.id ?? "new"}`} maxLength={3} minLength={3} name="currency" required /></Field>
           {state.status !== "idle" ? <p className={`sm:col-span-2 rounded-lg p-3 text-sm font-semibold ${state.status === "success" ? "bg-emerald-50 text-emerald-900" : "bg-red-50 text-red-900"}`} role={state.status === "success" ? "status" : "alert"}>{state.message}</p> : null}
-          <div className="sm:col-span-2 flex justify-end"><Button disabled={pending} type="submit">{pending ? "Guardando…" : "Guardar cuenta"}</Button></div>
+          <div className="sticky bottom-0 -mx-4 -mb-4 flex justify-end border-t border-slate-200 bg-white px-4 py-4 sm:col-span-2 sm:-mx-6 sm:-mb-6 sm:px-6"><Button disabled={pending} type="submit">{pending ? "Guardando…" : "Guardar cuenta"}</Button></div>
         </form>
-      </div>
+      </AdministrationActionPanel>
     </div>
   );
 }

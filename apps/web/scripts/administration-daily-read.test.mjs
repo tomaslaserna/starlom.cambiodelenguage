@@ -78,15 +78,6 @@ function readers(db, substitutes = new Map()) {
   };
 }
 
-function* renderedElements(tree) {
-  if (Array.isArray(tree)) {
-    for (const value of tree) yield* renderedElements(value);
-  } else if (tree?.props) {
-    yield tree;
-    yield* renderedElements(tree.props.children);
-  }
-}
-
 async function fixture(db) {
   await db.exec(obligationFixtureSql);
   for (const suffix of [
@@ -268,13 +259,14 @@ test("legacy salaries stay private after a profile rename, raise and deactivatio
 
   const payroll = new Set(["expense:910", "expense:911"]);
   const supplied = await readCostObligations(db, 1);
-  async function verifyReaders(expectedConcepts) {
+  async function verifyReaders(expectedConcepts, { expectCanonicalSalary = true } = {}) {
     for (const includeSalaries of [false, true]) {
       const { data } = await api.metrics.getAccountsPayable(1, today, [], { includeSalaries });
       assert.equal(data.find(({ concept }) => concept === "Servicio de luz")?.total, 50);
       for (const name of expectedConcepts) {
-        assert.equal(data.find(({ concept }) => concept === name)?.total, includeSalaries ? 50 : undefined, name);
+        assert.equal(data.some(({ concept, source }) => concept === name && source !== "sueldo"), false, name);
       }
+      assert.equal(data.some(({ source }) => source === "sueldo"), includeSalaries && expectCanonicalSalary);
       assert.equal(data.some(({ concept }) => concept.includes("34911")), includeSalaries);
       const daily = await api.metrics.getAccountsPayable(1, today, supplied, { includeSalaries });
       assert.equal(daily.data.filter(({ costId }) => payroll.has(costId)).length, includeSalaries ? 2 : 0);
@@ -290,7 +282,7 @@ test("legacy salaries stay private after a profile rename, raise and deactivatio
   await t.test("a pre-ledger database still protects explicitly named salaries", async () => {
     await db.exec("RESET ROLE; ALTER TABLE admin_monthly_cost_ledger RENAME TO unavailable; SET ROLE starlim_app");
     try {
-      await verifyReaders(["Sueldo Luz", "Salario Luz Ruiz"]);
+      await verifyReaders(["Sueldo Luz", "Salario Luz Ruiz"], { expectCanonicalSalary: false });
     } finally {
       await db.exec("RESET ROLE; ALTER TABLE unavailable RENAME TO admin_monthly_cost_ledger; SET ROLE starlim_app");
     }
@@ -453,83 +445,18 @@ test("daily readers reconcile real payments, costs, currencies and due dates in 
         SET ROLE starlim_app;`);
     }
   });
-  await t.test("the real close action returns to Results with a warning for unreconciled evidence", async () => {
-    const session = { companyId: 1, userId: actor, username: "balance-editor" };
-    const balanceWrite = { resource: "admin.balance", action: "editar" };
-    const resultsRead = { resource: "admin.metricas", action: "ver" };
-    const revalidations = [];
-    const client = readers(db, new Map([
-      ["@/lib/route-auth", {
-        ADMIN_BALANCE_WRITE_PERMISSION: balanceWrite,
-        ADMIN_METRICS_READ_PERMISSION: resultsRead,
-        ADMIN_TREASURY_READ_PERMISSION: { resource: "admin.tesoreria", action: "ver" },
-        requireApiSession: async (permissions) => { assert.deepEqual(permissions, [balanceWrite]); return session; },
-        sessionAllows: async (_session, permissions) => permissions.some((permission) => [resultsRead, balanceWrite].includes(permission)),
-      }],
-      ["@/lib/auth", { requireStaffSession: async () => session }],
-      ["@/lib/timezone", { localDateIso: () => "2026-12-13" }],
-      ["next/cache", { revalidatePath: (...params) => revalidations.push(params) }],
-      ["@/components/ui", { cn: (...classes) => classes.join(" ") }],
-      ["@/lib/purchases", {}],
-      ["./administration-demo", {}],
-      ["./treasury-workspace", {}],
-    ]));
-    await db.exec(`RESET ROLE;
-      ALTER TABLE admin_finance_monthly_closures ALTER COLUMN status SET DEFAULT 'closed', ADD version integer,
-        ADD closed_by_username text, ADD closed_at timestamptz DEFAULT now(), ADD snapshot jsonb, ADD notes text, ADD closed_by uuid;
-      INSERT INTO admin_bank_accounts VALUES(901,1,true);
-      INSERT INTO admin_bank_statement_lines VALUES(901,1,'pending','2026-11-21',9123.45,now());
-      SET ROLE starlim_app;`);
-    try {
-      const { closeAdministrationMonthAction } = client.app("administration/actions");
-      const { default: results } = client.app("administration/results/page");
-      const request = { searchParams: Promise.resolve({ month }) };
-      const initialPage = await results(request);
-      const form = [...renderedElements(initialPage)].find(({ type, props }) => type === "form" && props.action === closeAdministrationMonthAction);
-      assert.ok(form, "Results renders the real close action for Balance-write");
-      const formData = new FormData();
-      formData.set("month", month);
-      let destination;
-      await assert.rejects(form.props.action(formData), (error) => {
-        assert.match(error.digest ?? "", /^NEXT_REDIRECT;replace;\/administration\/results\?month=2026-11&closeError=checks;307;$/, String(error));
-        destination = error.digest.split(";")[2];
-        return true;
-      });
-      const query = Object.fromEntries(new URL(destination, "https://starlim.test").searchParams);
-      const redirectedPage = await results({ searchParams: Promise.resolve(query) });
-      const alert = [...renderedElements(redirectedPage)].find(({ props }) => props.role === "alert");
-      assert.match(alert?.props.children, /revisá las condiciones de cierre/i);
-      assert.match(alert.props.children, /tesorería/i);
-      assert.doesNotMatch(alert.props.children, /9123|movimientos a revisar/i);
-      assert.deepEqual(revalidations, []);
-      assert.equal((await db.query("SELECT COUNT(*)::integer AS count FROM admin_finance_monthly_closures WHERE empresa_id=1")).rows[0].count, 0);
-
-      await db.exec(`RESET ROLE;
-        UPDATE admin_bank_statement_lines SET status='matched' WHERE id=901 AND empresa_id=1;
-        INSERT INTO admin_bank_reconciliation_matches VALUES(1,901,9123.45,'confirmed');
-        SET ROLE starlim_app;`);
-      client.db.clearReadQueryCache();
-      await assert.rejects(form.props.action(formData), (error) => {
-        assert.match(error.digest ?? "", /^NEXT_REDIRECT;/, String(error));
-        const success = new URL(error.digest.split(";")[2], "https://starlim.test");
-        assert.equal(success.pathname, "/administration/results");
-        assert.equal(success.searchParams.get("month"), month);
-        assert.match(success.searchParams.get("notice"), /período cerrado/i);
-        return true;
-      });
-      assert.ok(revalidations.some(([path]) => path === "/administration"));
-      assert.equal((await db.query("SELECT COUNT(*)::integer AS count FROM admin_finance_monthly_closures WHERE empresa_id=1 AND status='closed'")).rows[0].count, 1);
-      await assert.rejects(form.props.action(formData), {
-        digest: "NEXT_REDIRECT;replace;/administration/results?month=2026-11&closeError=already-closed;307;",
-      });
-    } finally {
-      await db.exec(`RESET ROLE;
-        DELETE FROM admin_finance_monthly_closures WHERE empresa_id=1 AND month='2026-11-01';
-        DELETE FROM admin_bank_reconciliation_matches WHERE statement_line_id=901 AND empresa_id=1;
-        DELETE FROM admin_bank_statement_lines WHERE id=901 AND empresa_id=1;
-        DELETE FROM admin_bank_accounts WHERE id=901 AND empresa_id=1;
-        SET ROLE starlim_app;`);
-    }
+  await t.test("Results remains available without the removed monthly closing workflow", () => {
+    const workspace = readFileSync(
+      new URL("../src/app/administration/results/results-workspace.tsx", import.meta.url),
+      "utf8",
+    );
+    const page = readFileSync(
+      new URL("../src/app/administration/results/page.tsx", import.meta.url),
+      "utf8",
+    );
+    assert.match(workspace, /Resultado gerencial del período/);
+    assert.doesNotMatch(workspace, /Condiciones de cierre|closeAdministrationMonthAction/);
+    assert.doesNotMatch(page, /closeAdministrationMonthAction|ADMIN_BALANCE_WRITE_PERMISSION/);
   });
   await t.test("Treasury totals match the workspace without selecting cheque or account detail rows", async () => {
     api.queries.length = 0;

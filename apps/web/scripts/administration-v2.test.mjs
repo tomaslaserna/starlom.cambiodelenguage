@@ -65,12 +65,13 @@ test("navigation exposes one administration module and keeps operations and coll
 });
 
 test("administration stays operational and reads financial metrics without migration copy or stale cache", () => {
-  const page = read("src/app/administration/legacy-workspace.tsx");
-  const demo = read("src/app/administration/administration-demo.tsx");
+  const page = read("src/app/administration/page.tsx");
+  const results = read("src/app/administration/results/page.tsx");
   const metrics = read("src/lib/admin-metrics.ts");
 
   assert.doesNotMatch(page, /getAdministrationDataCoupling|Acoplamiento histórico|Migración controlada|Fuentes históricas/);
-  assert.doesNotMatch(demo, /Acoplamiento al sistema actual|Nueva carga administrativa|historia de cobros/);
+  assert.match(page, /readAdministrationOverview/);
+  assert.match(results, /readManagerialResults/);
   assert.doesNotMatch(metrics, /ADMIN_METRICS_CACHE_TTL_MS/);
   assert.doesNotMatch(metrics, /adminMetricsCache = new Map/);
 });
@@ -89,15 +90,15 @@ test("bank reconciliation certifies cash without creating accounting movements",
 
 test("treasury separates liquid balances from accepted E-cheqs and settles them exactly once", () => {
   const finance = read("src/lib/finance.ts");
-  const page = read("src/app/administration/treasury-workspace.tsx");
+  const workspace = read("src/app/administration/treasury/treasury-workspace.tsx");
   const migration = read("../../supabase/migrations/20261011141827_treasury_accounts_and_echeq_portfolio.sql");
 
   assert.match(read("src/lib/treasury-read.ts"), /admin_treasury_reconciliations/);
   assert.match(finance, /admin_echeqs/);
   assert.match(finance, /export async function settleEcheq/);
   assert.match(finance, /source_type, source_id/);
-  assert.match(page, /Cheques por cobrar/);
-  assert.match(page, /Marcar acreditado/);
+  assert.match(workspace, /Movimientos del período/);
+  assert.match(read("src/lib/administration-daily-read.ts"), /echeq_clearing: "Acreditación de E-cheq"/);
   assert.match(migration, /idx_admin_treasury_movements_source_unique/);
   assert.match(migration, /status IN \('accepted', 'deposited', 'cleared', 'rejected', 'cancelled'\)/);
 });
@@ -105,7 +106,7 @@ test("treasury separates liquid balances from accepted E-cheqs and settles them 
 test("outgoing E-cheqs stay as future cash outflows until the bank debits them", () => {
   const finance = read("src/lib/finance.ts");
   const metrics = read("src/lib/admin-metrics.ts");
-  const page = read("src/app/administration/treasury-workspace.tsx");
+  const obligations = read("src/app/administration/obligations/payment-panel.tsx");
   const migration = read("../../supabase/migrations/20261016130345_outgoing_echeqs.sql");
   const reconciliation = read("../../supabase/reconciliations/maralimm-2026-10-16.sql");
 
@@ -115,8 +116,8 @@ test("outgoing E-cheqs stay as future cash outflows until the bank debits them",
   assert.match(finance, /clearOutgoingEcheq\(tx/);
   assert.match(commands, /outgoing_echeq_clearing/);
   assert.match(metrics, /cheque\.status IN \('issued', 'accepted'\)/);
-  assert.match(page, /E-cheqs emitidos/);
-  assert.match(page, /Confirmar débito/);
+  assert.match(obligations, /Débito real del E-cheq/);
+  assert.match(obligations, /Confirmar débito/);
   assert.match(migration, /admin_outgoing_echeqs_company_number_unique/);
   assert.match(reconciliation, /se preservan compras, ítems y stock/i);
 });

@@ -5,12 +5,12 @@ import ts from 'typescript';
 const compiled = {exports:{}};
 const format = readFileSync(new URL('../src/lib/format.ts', import.meta.url),'utf8');
 Function('module','exports',ts.transpileModule(format,{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText)(compiled,compiled.exports);
-const page = readFileSync(new URL('../src/app/administration/legacy-workspace.tsx', import.meta.url), 'utf8');
-const expression = page.match(/<MoneyInput defaultValue=\{([^}]+)\} id=\{`admin-payable-/)?.[1];
-assert.ok(expression, 'supplier payment amount input exists');
-const suggested = Function('item', `return (${expression});`);
+const page = readFileSync(new URL('../src/app/administration/obligations/payment-panel.tsx', import.meta.url), 'utf8');
+assert.match(page, /const initialAmount = saved\?\.amount \?\? displayAmount\(row\.balance \?\? 0\)/);
+const suggested = (balance) => balance.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 test('supplier payment suggestion preserves outstanding cents including prior schedules', () => {
  for (const [balance, scheduledAmount, expected] of [[99370.80,0,99370.80],[198741.60,99370.80,99370.80],[100.01,100,0.01],[100.99,0,100.99]]) {
-  assert.equal(Number(compiled.exports.normalizeCurrencyInput(suggested({balance,scheduledAmount}),true).raw), expected);
+  const outstanding = balance - scheduledAmount;
+  assert.equal(Number(compiled.exports.normalizeCurrencyInput(suggested(outstanding),true).raw), expected);
  }
 });

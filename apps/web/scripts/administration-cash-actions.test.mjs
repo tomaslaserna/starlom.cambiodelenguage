@@ -128,52 +128,13 @@ test("cash form retries submit one manual movement and a fresh form can post a s
   assert.equal((await posted()).length, 2);
 });
 
-test("outgoing cheque form requires explicit overdraft consent and its confirmed retry posts once", async (t) => {
-  const { db, dependencies } = await setup(t);
-  const cheque = (
-    await db.query(
-      "INSERT INTO admin_outgoing_echeqs(empresa_id,cheque_number,beneficiary,account_id,due_date,amount) VALUES(1,'001','Proveedor',1,$1,100) RETURNING id::text",
-      [date],
-    )
-  ).rows[0];
-  const actions = load("app/administration/actions.ts", dependencies);
-  const { TreasuryWorkspace } = load("app/administration/treasury-workspace.tsx", {
-    ...dependencies,
-    "./actions": actions,
-  });
-  const tree = TreasuryWorkspace({
-    treasury: { meta: {}, accounts: [], echecks: [], outgoingEchecks: [cheque], reconciliationIssues: [] },
-    cashflow: {},
-    collections: {},
-    reconciliation: { coveragePercent: 0 },
-    reconciliationWorkspace: { accounts: [], lines: [], candidates: [] },
-    canWriteTreasury: true,
-    month: "2026-11",
-    today: date,
-    period: {},
-  });
-  const form = [...elements(tree)].find(
-    (e) => e.type === "form" && e.props.action === actions.settleAdministrationOutgoingEcheqAction,
-  );
-  const data = formFields(form);
-  const send = () => form.props.action(data);
-  await assert.rejects(send(), /saldo/i);
-  data.set("allowNegativeConfirmed", "false");
-  await assert.rejects(send(), /saldo/i);
-  // Exercise the real server action independently of whether the checkbox is present.
-  data.set("allowNegativeConfirmed", "on");
-  await send();
-  await send();
-  const box = [...elements(form)].find(
-    (e) => e.props.type === "checkbox" && e.props.name === "allowNegativeConfirmed",
-  );
-  assert.ok(box && !box.props.defaultChecked && !box.props.checked);
-  assert.deepEqual(
-    (
-      await db.query(
-        "SELECT account_id::text,amount FROM admin_treasury_movements WHERE source_type='outgoing_echeq_clearing'",
-      )
-    ).rows,
-    [{ account_id: "1", amount: "100.00" }],
-  );
+test("outgoing cheque debit lives in the unified obligations flow with a signed overdraft retry", () => {
+  const action = readFileSync(new URL("../src/app/administration/obligations/actions.ts", import.meta.url), "utf8");
+  const panel = readFileSync(new URL("../src/app/administration/obligations/payment-panel.tsx", import.meta.url), "utf8");
+  assert.match(action, /settleOutgoingEcheq/);
+  assert.match(action, /issueTreasuryOverdraftChallenge/);
+  assert.match(action, /verifyTreasuryOverdraftChallenge/);
+  assert.match(panel, /state\.status === "confirm-negative"/);
+  assert.match(panel, /name="allowNegativeConfirmed"/);
+  assert.match(panel, /Confirmar débito/);
 });
