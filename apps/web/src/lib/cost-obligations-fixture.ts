@@ -80,9 +80,26 @@ export const obligationFixtureSql = `
  INSERT INTO admin_sueldos_config VALUES(9,1,'11111111-1111-4111-8111-111111111111');
  CREATE TABLE admin_finance_monthly_closures(id serial,empresa_id bigint,month date,status text);
 
- CREATE TABLE admin_treasury_accounts(id bigint PRIMARY KEY,empresa_id bigint,name text,active boolean,currency text);INSERT INTO admin_treasury_accounts VALUES(1,1,'Santander · demo',true,'ARS'),(2,2,'Otra empresa',true,'ARS'),(3,1,'Inactiva',false,'ARS'),(4,1,'Efectivo · demo',true,'ARS');
+ CREATE TABLE admin_treasury_accounts (
+  id bigserial PRIMARY KEY, empresa_id bigint NOT NULL REFERENCES empresas(id),
+  name text NOT NULL, account_type text NOT NULL, currency text NOT NULL DEFAULT 'ARS',
+  active boolean NOT NULL DEFAULT true, created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(), UNIQUE (empresa_id, name)
+ );
+ INSERT INTO admin_treasury_accounts (id, empresa_id, name, account_type, active) VALUES
+  (1,1,'Santander · demo','bank',true),(2,2,'Otra empresa','bank',true),
+  (3,1,'Inactiva','bank',false),(4,1,'Efectivo · demo','cash',true);
+ SELECT setval('admin_treasury_accounts_id_seq',4);
 
- CREATE TABLE admin_treasury_movements(id bigserial PRIMARY KEY,empresa_id bigint,account_id bigint REFERENCES admin_treasury_accounts(id),movement_date date,direction text,amount numeric(16,2),concept text,source_type text,source_id text,reference text,notes text,created_by uuid,created_at timestamptz DEFAULT now());
+ CREATE TABLE admin_treasury_movements (
+  id bigserial PRIMARY KEY, empresa_id bigint NOT NULL REFERENCES empresas(id),
+  account_id bigint NOT NULL REFERENCES admin_treasury_accounts(id), movement_date date NOT NULL,
+  direction text NOT NULL CHECK (direction IN ('inflow','outflow')),
+  amount numeric(16,2) NOT NULL CHECK (amount > 0), concept text NOT NULL,
+  source_type text NOT NULL DEFAULT 'manual', source_id text NOT NULL DEFAULT '',
+  reference text NOT NULL DEFAULT '', notes text NOT NULL DEFAULT '',
+  created_by uuid REFERENCES profiles(id) ON DELETE SET NULL, created_at timestamptz NOT NULL DEFAULT now()
+ );
 
  CREATE UNIQUE INDEX movement_source ON admin_treasury_movements(empresa_id,source_type,source_id) WHERE source_id<>'';
 
