@@ -3,6 +3,7 @@ import type { ManagerialResults } from "@/lib/administration-daily-read";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { administrationPaths } from "../administration-routes";
 import { OccasionalExpensePanel } from "./occasional-expense-panel";
+import { RecurringCostsPanel, type RecurringCostManagement } from "./recurring-costs-panel";
 
 type TreasuryAccountOption = { id: string; name: string; currency: string };
 
@@ -26,6 +27,7 @@ export function ResultsWorkspace({
   month,
   notice,
   requestId,
+  recurringManagement,
   today,
 }: {
   accounts: TreasuryAccountOption[];
@@ -36,6 +38,7 @@ export function ResultsWorkspace({
   month: string;
   notice?: string;
   requestId: string;
+  recurringManagement: RecurringCostManagement | null;
   today: string;
 }) {
   const lines = [
@@ -91,7 +94,16 @@ export function ResultsWorkspace({
             <CardContent className="grid gap-3 text-sm">
               <div><span className="text-[color:var(--muted)]">Variación del resultado</span><strong className="mt-1 block text-lg">{comparison(data.changePercent)}</strong></div>
               <div><span className="text-[color:var(--muted)]">Crédito fiscal de gastos ocasionales</span><strong className="mt-1 block text-lg">{amount(data.vatCredit)}</strong></div>
-              {confidenceIssue ? <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-950">Hay datos incompletos: {data.missingCostSales} ventas sin costo y {data.pendingCosts} gastos recurrentes pendientes de confirmar.</p> : null}
+              {confidenceIssue ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-950">
+                  <p>Hay datos incompletos: {data.missingCostSales} ventas sin costo y {data.pendingCosts} gastos recurrentes pendientes de confirmar.</p>
+                  {data.qualityIssues.length ? (
+                    <ul className="mt-2 list-disc space-y-1 pl-5">
+                      {data.qualityIssues.map((issue) => <li key={`${issue.kind}:${issue.label}`}>{issue.label}</li>)}
+                    </ul>
+                  ) : null}
+                </div>
+              ) : null}
             </CardContent>
           </Card>
           {canCreateExpense && (canPayNow || canLeavePending) ? (
@@ -106,7 +118,7 @@ export function ResultsWorkspace({
         <Card>
           <CardHeader><CardTitle>Gastos operativos recurrentes</CardTitle></CardHeader>
           <CardContent className="grid gap-2">
-            {data.recurringItems.length ? data.recurringItems.map((item) => (
+            {recurringManagement ? <RecurringCostsPanel management={recurringManagement} /> : data.recurringItems.length ? data.recurringItems.map((item) => (
               <div className="flex items-center justify-between gap-4 rounded-xl border border-[color:var(--border)] px-4 py-3" key={item.id}>
                 <div><strong>{item.name}</strong><p className="mt-0.5 text-xs text-[color:var(--muted)]">{item.sourceLabel} · {item.status}</p></div>
                 <strong className="whitespace-nowrap font-mono">{formatCurrency(item.totalCents / 100)}</strong>

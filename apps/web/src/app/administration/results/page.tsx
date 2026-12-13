@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { requireStaffSession } from "@/lib/auth";
 import { readManagerialResults } from "@/lib/administration-daily-read";
 import { currentMonth } from "@/lib/month-range";
+import { readMonthlyCostLedger } from "@/lib/monthly-cost-ledger";
+import { readCostMonth } from "@/lib/monthly-costs";
 import { requirePagePermission } from "@/lib/page-auth";
 import {
   ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION,
@@ -16,6 +18,12 @@ import { readTreasuryAccounts } from "@/lib/treasury-read";
 import { validAdministrationMonth, type AdministrationSearchParams } from "../administration-routes";
 import { ResultsWorkspace } from "./results-workspace";
 
+function nextMonth(month: string) {
+  const date = new Date(`${month}-01T12:00:00Z`);
+  date.setUTCMonth(date.getUTCMonth() + 1);
+  return date.toISOString().slice(0, 7);
+}
+
 export default async function AdministrationResultsPage({ searchParams }: { searchParams: Promise<AdministrationSearchParams> }) {
   const params = await searchParams;
   const month = validAdministrationMonth(params.month ?? params.period) ?? currentMonth();
@@ -28,10 +36,35 @@ export default async function AdministrationResultsPage({ searchParams }: { sear
     sessionAllows(session, [ADMIN_SALARIES_READ_PERMISSION]),
   ]);
   const today = localDateIso();
-  const [data, accounts] = await Promise.all([
+  const [data, accounts, costLedger] = await Promise.all([
     readManagerialResults(session.companyId, month),
     canCreateExpense && canPayNow ? readTreasuryAccounts(session.companyId, today, false) : [],
+    canCreateExpense ? readMonthlyCostLedger(session.companyId) : null,
   ]);
+  const costDetail = costLedger && month >= costLedger.state.baselineMonth
+    ? readCostMonth(costLedger.state, month)
+    : null;
+  const lastProtectedMonth = costLedger ? Object.keys(costLedger.state.snapshots).sort().at(-1) : undefined;
+  const effectiveMonth = lastProtectedMonth && month <= lastProtectedMonth ? nextMonth(lastProtectedMonth) : month;
+  const recurringManagement = costLedger && costDetail ? {
+    initialized: true,
+    revision: costLedger.state.revision,
+    selectedMonth: month,
+    effectiveMonth,
+    locked: Boolean(costLedger.state.snapshots[month]),
+    items: costDetail.rows.flatMap((row) => {
+      const cost = costLedger.state.costs.find((candidate) => candidate.id === row.id);
+      if (!cost || cost.source !== "expense" || cost.id.startsWith("expense:occasional:") || row.status === "expired") return [];
+      return [{
+        id: row.id,
+        name: row.name,
+        amountCents: row.amountCents,
+        totalCents: row.totalCents,
+        status: row.status,
+        durationMonths: cost.durationMonths,
+      }];
+    }),
+  } : null;
   return (
     <ResultsWorkspace
       accounts={accounts.filter((account) => account.currency === "ARS").map((account) => ({
@@ -49,6 +82,7 @@ export default async function AdministrationResultsPage({ searchParams }: { sear
       month={month}
       notice={typeof params.notice === "string" ? params.notice : undefined}
       requestId={randomUUID()}
+      recurringManagement={recurringManagement}
       today={today}
     />
   );

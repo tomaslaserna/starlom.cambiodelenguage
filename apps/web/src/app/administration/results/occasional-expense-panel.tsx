@@ -28,6 +28,14 @@ export function OccasionalExpensePanel({
   requestId: string;
   today: string;
 }) {
+  const monthStart = `${month}-01`;
+  const monthEndDate = new Date(`${monthStart}T12:00:00Z`);
+  monthEndDate.setUTCMonth(monthEndDate.getUTCMonth() + 1);
+  monthEndDate.setUTCDate(0);
+  const monthEnd = monthEndDate.toISOString().slice(0, 10);
+  const todayMonth = today.slice(0, 7);
+  const defaultDate = month === todayMonth ? today : month < todayMonth ? monthEnd : monthStart;
+  const maximumDate = month === todayMonth ? today : monthEnd;
   const initialMode = canPayNow ? "paid" : "pending";
   const [mode, setMode] = useState<"paid" | "pending">(initialMode);
   const [open, setOpen] = useState(false);
@@ -56,7 +64,7 @@ export function OccasionalExpensePanel({
           <input name="requestId" type="hidden" value={requestId} />
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <Field htmlFor="occasional-date" label="Fecha" required>
-              <Input defaultValue={today} id="occasional-date" max={today} name="date" required type="date" />
+              <Input defaultValue={defaultDate} id="occasional-date" min={monthStart} max={maximumDate} name="date" required type="date" />
             </Field>
             <Field className="xl:col-span-2" htmlFor="occasional-concept" label="Concepto" required>
               <Input id="occasional-concept" maxLength={150} name="concept" required />

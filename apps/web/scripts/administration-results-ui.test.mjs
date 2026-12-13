@@ -89,7 +89,22 @@ test("Results renders the six-step managerial waterfall and the complete inline 
     data: results,
     month: "2026-11",
     requestId: "11111111-1111-4111-8111-111111111111",
-    today: "2026-11-24",
+    today: "2026-12-24",
+    recurringManagement: {
+      initialized: true,
+      revision: 4,
+      effectiveMonth: "2026-11",
+      selectedMonth: "2026-11",
+      locked: false,
+      items: [{
+        id: "expense:1",
+        name: "Alquiler",
+        amountCents: 9000000,
+        totalCents: 9000000,
+        status: "included",
+        durationMonths: null,
+      }],
+    },
   }));
 
   assert.match(html, /Resultado gerencial del período/);
@@ -115,8 +130,39 @@ test("Results renders the six-step managerial waterfall and the complete inline 
   assert.match(html, /Pendiente de pago/);
   assert.match(html, /Cuenta de salida/);
   assert.match(html, /Vencimiento/);
+  assert.match(html, /value="2026-11-30"/);
+  assert.match(html, /min="2026-11-01"/);
+  assert.match(html, /max="2026-11-30"/);
+  assert.match(html, /Administrar gastos recurrentes/);
+  assert.match(html, /Editar importe/);
+  assert.match(html, /Suspender en noviembre/);
+  assert.match(html, /Archivar desde noviembre/);
   assert.doesNotMatch(html, /Condiciones de cierre/);
   assert.doesNotMatch(html, /href="\/(?:cash|balance|rentabilidad|treasury\/accounts-payable)/);
+});
+
+test("Results explains authoritative quality issues instead of showing only zero counters", () => {
+  const { ResultsWorkspace } = loadWebModule(resolve(webRoot, "src/app/administration/results/results-workspace"));
+  const html = renderToStaticMarkup(createElement(ResultsWorkspace, {
+    accounts: [],
+    canCreateExpense: false,
+    canLeavePending: false,
+    canPayNow: false,
+    data: {
+      ...results,
+      qualityIssues: [{
+        kind: "expenseMetadata",
+        label: "El detalle de gastos ocasionales todavía no está disponible",
+        sourceLabel: "Gastos ocasionales",
+        href: "/administration/results?month=2026-11",
+      }],
+    },
+    month: "2026-11",
+    requestId: "11111111-1111-4111-8111-111111111111",
+    today: "2026-11-24",
+    recurringManagement: null,
+  }));
+  assert.match(html, /El detalle de gastos ocasionales todavía no está disponible/);
 });
 
 test("the occasional-expense action keeps validation errors inline and revalidates all Administration destinations once on success", async () => {
@@ -173,6 +219,14 @@ test("the occasional-expense action keeps validation errors inline and revalidat
   assert.deepEqual(revalidated, []);
 
   invalid.set("detail", "Cambio de rulemán");
+  invalid.set("date", "2026-12-01");
+  const wrongMonth = await createOccasionalExpenseAction(errorState, invalid);
+  assert.equal(wrongMonth.status, "error");
+  assert.match(wrongMonth.message, /período seleccionado/i);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(revalidated, []);
+
+  invalid.set("date", "2026-11-20");
   const successState = await createOccasionalExpenseAction(errorState, invalid);
   assert.deepEqual(successState, { status: "success", message: "Gasto ocasional registrado" });
   assert.equal(writes.length, 1);
@@ -188,6 +242,121 @@ test("the occasional-expense action keeps validation errors inline and revalidat
     accountId: "1",
     allowNegativeConfirmed: false,
   });
+  assert.deepEqual(revalidated, [
+    "/administration",
+    "/administration/results",
+    "/administration/treasury",
+    "/administration/obligations",
+  ]);
+});
+
+test("unexpected occasional-expense failures are logged server-side and hidden from the browser", async () => {
+  const logged = [];
+  const originalError = console.error;
+  console.error = (...args) => logged.push(args);
+  try {
+    const substitutes = new Map([
+      ["next/cache", { revalidatePath: () => {} }],
+      ["@/lib/route-auth", {
+        ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION: {},
+        ADMIN_METRICS_WRITE_PERMISSION: {},
+        ADMIN_TREASURY_WRITE_PERMISSION: {},
+        requireApiSession: async () => ({ companyId: 1, userId: "22222222-2222-4222-8222-222222222222" }),
+        requireSessionPermission: async () => {},
+      }],
+      ["@/lib/db", { withCompanyContext: async (_companyId, operation) => operation({}) }],
+      ["@/lib/administration-daily-core", {
+        createOccasionalExpense: async () => { throw new Error("password=secret SQLSTATE 23505"); },
+      }],
+      ["@/lib/timezone", { localDateIso: () => "2026-11-24" }],
+    ]);
+    const { createOccasionalExpenseAction, initialOccasionalExpenseState } = loadWebModule(
+      resolve(webRoot, "src/app/administration/results/actions"),
+      substitutes,
+    );
+    const form = new FormData();
+    form.set("month", "2026-11");
+    form.set("requestId", "11111111-1111-4111-8111-111111111111");
+    form.set("date", "2026-11-20");
+    form.set("concept", "Reparación");
+    form.set("amount", "121,00");
+    form.set("detail", "Cambio de rulemán");
+    form.set("vatRate", "21");
+    form.set("settlementMode", "paid");
+    form.set("accountId", "1");
+    const state = await createOccasionalExpenseAction(initialOccasionalExpenseState, form);
+    assert.deepEqual(state, { status: "error", message: "No se pudo registrar el gasto ocasional. Intentá nuevamente." });
+    assert.doesNotMatch(state.message, /password|SQLSTATE/i);
+    assert.equal(logged.length, 1);
+  } finally {
+    console.error = originalError;
+  }
+});
+
+test("recurring expense management rejects salary ids and sends expense commands with the selected month preserved", async () => {
+  const commands = [];
+  const revalidated = [];
+  const ledger = {
+    state: {
+      revision: 7,
+      companyId: 1,
+      baselineMonth: "2026-10",
+      costs: [
+        { id: "salary:1", source: "salary", name: "Persona", start: "2026-10", durationMonths: null, versions: [] },
+        { id: "expense:2", source: "expense", name: "Alquiler", start: "2026-10", durationMonths: null, versions: [] },
+      ],
+      snapshots: {},
+    },
+  };
+  const substitutes = new Map([
+    ["next/cache", { revalidatePath: (path) => revalidated.push(path) }],
+    ["@/lib/route-auth", {
+      ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION: {},
+      ADMIN_METRICS_WRITE_PERMISSION: { resource: "admin.metricas", action: "editar" },
+      ADMIN_TREASURY_WRITE_PERMISSION: {},
+      requireApiSession: async () => ({ companyId: 1, userId: "22222222-2222-4222-8222-222222222222" }),
+      requireSessionPermission: async () => {},
+    }],
+    ["@/lib/monthly-cost-ledger", {
+      readMonthlyCostLedger: async () => ledger,
+      mutateMonthlyCostLedger: async (_companyId, _userId, command) => { commands.push(command); return ledger.state; },
+    }],
+    ["@/lib/db", { withCompanyContext: async () => {} }],
+    ["@/lib/administration-daily-core", { createOccasionalExpense: async () => {} }],
+    ["@/lib/timezone", { localDateIso: () => "2026-11-24" }],
+  ]);
+  const { manageRecurringCostAction, initialRecurringCostState } = loadWebModule(
+    resolve(webRoot, "src/app/administration/results/actions"),
+    substitutes,
+  );
+  const salary = new FormData();
+  salary.set("selectedMonth", "2026-11");
+  salary.set("effectiveMonth", "2026-11");
+  salary.set("expectedRevision", "7");
+  salary.set("costId", "salary:1");
+  salary.set("intent", "archive");
+  salary.set("amount", "100");
+  const denied = await manageRecurringCostAction(initialRecurringCostState, salary);
+  assert.equal(denied.status, "error");
+  assert.deepEqual(commands, []);
+
+  const expense = new FormData();
+  expense.set("selectedMonth", "2026-11");
+  expense.set("effectiveMonth", "2026-11");
+  expense.set("expectedRevision", "7");
+  expense.set("costId", "expense:2");
+  expense.set("intent", "edit");
+  expense.set("amount", "90.000,00");
+  const saved = await manageRecurringCostAction(initialRecurringCostState, expense);
+  assert.deepEqual(saved, { status: "success", message: "Gasto recurrente actualizado" });
+  assert.deepEqual(commands, [{
+    intent: "edit",
+    id: "expense:2",
+    month: "2026-11",
+    amountCents: 9000000,
+    active: true,
+    expectedRevision: 7,
+  }]);
   assert.deepEqual(revalidated, [
     "/administration",
     "/administration/results",
