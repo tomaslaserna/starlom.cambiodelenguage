@@ -159,6 +159,11 @@ function financialReads() {
   const reconciliation = { ready: false, pendingLines: 912, partialLines: 7, activeAccounts: 1, coveragePercent: 25 };
   const substitutes = new Map([
     ["@/lib/administration-daily-read", {
+      readAdministrationOverview: record("daily overview", {
+        month: "2026-11", asOf: "2026-11-24", available: 100, receivables: 60, stock: 80,
+        obligations: 0, estimatedObligations: 0, patrimony: 240, result: 30, foreignBalances: [], priorities: [],
+        sources: { available: "#", receivables: "#", stock: "#", obligations: "#", patrimony: "#", result: "#" },
+      }),
       readManagerialResults: record("daily results", {
         month: "2026-11", netSales: 100, cogs: 50, grossMargin: 50, marginPercent: 50,
         recurringCosts: 15, occasionalCosts: 5, vatCredit: 1, result: 30,
@@ -217,7 +222,7 @@ function financialReads() {
 
 test("a single destination permission authorizes only reads needed by that destination", async () => {
   for (const [file, permission, expected] of [
-    ["page.tsx", "admin.balance.ver", ["position"]],
+    ["page.tsx", "admin.balance.ver", ["daily overview"]],
     ["results/page.tsx", "admin.metricas.ver", ["daily results"]],
     ["treasury/page.tsx", "admin.tesoreria.ver", ["daily treasury"]],
     ["obligations/page.tsx", "admin.cuentas_por_pagar.ver", ["payables"]],
@@ -232,7 +237,7 @@ test("Overview totals never open the detailed Treasury workspace reader", async 
   const { calls, substitutes } = financialReads();
   const page = loadPage("page.tsx", ["admin.balance.ver", "admin.tesoreria.ver"], substitutes);
   await page({ searchParams: Promise.resolve({ month: "2026-11" }) });
-  assert.deepEqual(calls.sort(), ["position", "reconciliation", "treasury totals"]);
+  assert.deepEqual(calls, ["daily overview"]);
 });
 
 test("Obligations passes salary visibility to the reader before employee details are fetched", async () => {

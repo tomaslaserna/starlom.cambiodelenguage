@@ -397,11 +397,16 @@ export function readUnifiedObligations(
 export type UnifiedObligationsData = Awaited<ReturnType<typeof readUnifiedObligations>>;
 
 type Priority = { kind: string; label: string; sourceLabel: string; href: string };
-export function readAdministrationOverview(companyId: number, month: string, today: string) {
+export function readAdministrationOverview(
+  companyId: number,
+  month: string,
+  today: string,
+  { includeSalaries = true }: { includeSalaries?: boolean } = {},
+) {
   return withCompanyReadSnapshot(companyId, async () => {
     const { metrics, results } = await managerial(companyId, month);
     const treasury = await treasuryWorkspace(companyId, { kind: "month", key: month }, today);
-    const debts = await unifiedObligations(companyId, today, month);
+    const debts = await unifiedObligations(companyId, today, month, includeSalaries);
     const available = treasury.byCurrency.find((g) => g.currency === "ARS")?.balance ?? null;
     const stock = metrics.stock.missingCosts ? null : cents(metrics.stock.value) / 100;
     const receivables = cents(metrics.receivables.openTotal) / 100;

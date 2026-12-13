@@ -1,6 +1,19 @@
 import { redirect } from "next/navigation";
+import { requireStaffSession } from "@/lib/auth";
+import { readAdministrationOverview } from "@/lib/administration-daily-read";
+import { currentMonth } from "@/lib/month-range";
+import { requirePagePermission } from "@/lib/page-auth";
+import {
+  ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION,
+  ADMIN_BALANCE_READ_PERMISSION,
+  ADMIN_METRICS_READ_PERMISSION,
+  ADMIN_SALARIES_READ_PERMISSION,
+  ADMIN_TREASURY_READ_PERMISSION,
+  sessionAllows,
+} from "@/lib/route-auth";
+import { localDateIso } from "@/lib/timezone";
 import { administrationPaths, validAdministrationMonth, type AdministrationSearchParams } from "./administration-routes";
-import { LegacyAdministrationWorkspace } from "./legacy-workspace";
+import { OverviewWorkspace } from "./overview-workspace";
 
 const legacyViews = {
   control: administrationPaths.overview,
@@ -23,5 +36,24 @@ export default async function AdministrationPage({ searchParams }: { searchParam
     redirect(query.size ? `${href}?${query}` : href);
   }
 
-  return LegacyAdministrationWorkspace({ params, view: "overview" });
+  const month = validAdministrationMonth(params.month ?? params.period) ?? currentMonth();
+  const session = await requireStaffSession();
+  await requirePagePermission(session, [ADMIN_BALANCE_READ_PERMISSION]);
+  const [canReadResults, canReadTreasury, canReadObligations, canReadSalaries] = await Promise.all([
+    sessionAllows(session, [ADMIN_METRICS_READ_PERMISSION]),
+    sessionAllows(session, [ADMIN_TREASURY_READ_PERMISSION]),
+    sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION]),
+    sessionAllows(session, [ADMIN_SALARIES_READ_PERMISSION]),
+  ]);
+  const data = await readAdministrationOverview(session.companyId, month, localDateIso(), {
+    includeSalaries: canReadSalaries,
+  });
+
+  return (
+    <OverviewWorkspace
+      data={data}
+      month={month}
+      visibility={{ results: canReadResults, treasury: canReadTreasury, obligations: canReadObligations }}
+    />
+  );
 }
