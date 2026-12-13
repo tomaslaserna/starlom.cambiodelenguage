@@ -1,14 +1,8 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { requireStaffSession } from "@/lib/auth";
-import { requirePagePermission } from "@/lib/page-auth";
-import {
-  ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION,
-  ADMIN_TREASURY_READ_PERMISSION,
-  ADMIN_METRICS_READ_PERMISSION,
-  ADMIN_SALARIES_READ_PERMISSION,
-} from "@/lib/route-auth";
 import { validAdministrationMonth, type AdministrationSearchParams } from "../administration-routes";
 import { LegacyAdministrationWorkspace } from "../legacy-workspace";
+import { canAccessCostPayments, costPaymentsEnabled } from "../payment-workspace-access";
 import { CostObligationsWorkspace } from "./workspace";
 
 export const dynamic = "force-dynamic";
@@ -17,12 +11,9 @@ export default async function AdministrationObligationsPage({ searchParams }: { 
   const params = await searchParams;
   if (params.section !== "payments") return LegacyAdministrationWorkspace({ params, view: "obligations" });
 
-  if (process.env.COST_OBLIGATIONS_ENABLED !== "true") notFound();
+  if (!costPaymentsEnabled()) notFound();
   const session = await requireStaffSession();
-  await requirePagePermission(session, [ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION]);
-  await requirePagePermission(session, [ADMIN_TREASURY_READ_PERMISSION]);
-  await requirePagePermission(session, [ADMIN_METRICS_READ_PERMISSION]);
-  await requirePagePermission(session, [ADMIN_SALARIES_READ_PERMISSION]);
+  if (!(await canAccessCostPayments(session))) redirect("/");
 
   return (
     <CostObligationsWorkspace

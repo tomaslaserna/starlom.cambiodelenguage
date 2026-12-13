@@ -59,7 +59,78 @@ export async function getAdminMetrics(companyId: number, period?: Period): Promi
   return loadAdminMetrics(companyId, bounds);
 }
 
-async function loadAdminMetrics(companyId: number, bounds = monthBounds()): Promise<AdminMetrics> {
+function receivablesCtes(companyParam: "$1" | "$4") {
+  return `
+      customer_balances AS (
+        SELECT cam.client_id, COALESCE(SUM(cam.debit),0) - COALESCE(SUM(cam.credit),0) AS balance
+        FROM current_account_movements cam
+        LEFT JOIN sales account_sale
+          ON account_sale.id = cam.sale_id AND account_sale.empresa_id = cam.empresa_id
+        WHERE cam.empresa_id = ${companyParam}
+          AND cam.entity_type = 'cliente'
+          AND cam.client_id IS NOT NULL
+          AND ${activeAccountMovementWhereSql("cam", "account_sale")}
+        GROUP BY cam.client_id
+      ),
+      open_sales AS (
+        SELECT COALESCE(SUM(ROUND(balance,2)) FILTER (WHERE balance > 0.005),0) AS open_sales_total
+        FROM customer_balances
+      )
+  `;
+}
+
+function stockCte(companyParam: "$1" | "$4") {
+  return `
+      stock AS (
+        SELECT COALESCE(SUM(current_stock * COALESCE(cost, 0)) FILTER (WHERE current_stock > 0), 0) AS stock_value,
+               COALESCE(SUM(current_stock) FILTER (WHERE current_stock > 0), 0) AS stock_units,
+               COUNT(*) FILTER (WHERE current_stock <= 0) AS stock_products,
+               COUNT(*) FILTER (WHERE current_stock > 0 AND COALESCE(cost,0) <= 0) AS stock_missing_costs
+        FROM (
+          SELECT p.id, p.cost,
+                 COALESCE(SUM(
+                   ${stockMovementDeltaSql("sm")}
+                 ), 0) AS current_stock
+          FROM products p
+          LEFT JOIN stock_movements sm ON sm.product_id = p.id AND sm.empresa_id = p.empresa_id
+          WHERE p.empresa_id = ${companyParam} AND p.active = true
+          GROUP BY p.id, p.cost
+        ) product_stock
+      )
+  `;
+}
+
+export async function getAdministrationPositionMetrics(companyId: number): Promise<Pick<AdminMetrics, "stock" | "receivables">> {
+  const result = await queryWithCompanyContext<{
+    stock_value: string;
+    stock_units: string;
+    stock_products: string;
+    stock_missing_costs: string;
+    open_sales_total: string;
+  }>(companyId, `
+    WITH ${receivablesCtes("$1")}, ${stockCte("$1")}
+    SELECT ROUND(stock_value::numeric,2)::text AS stock_value, stock_units::text, stock_products::text, stock_missing_costs::text,
+           ROUND(open_sales_total::numeric,2)::text AS open_sales_total
+    FROM open_sales, stock
+  `, [companyId]);
+  const row = result.rows[0];
+  return {
+    stock: {
+      value: Number(row.stock_value),
+      units: Number(row.stock_units),
+      products: Number(row.stock_products),
+      missingCosts: Number(row.stock_missing_costs),
+    },
+    receivables: { openTotal: Number(row.open_sales_total) },
+  };
+}
+
+export async function getManagerialResultMetrics(companyId: number, period: Period): Promise<Pick<AdminMetrics, "sales" | "margin">> {
+  const { sales, margin } = await loadAdminMetrics(companyId, periodBounds(period), false);
+  return { sales, margin };
+}
+
+async function loadAdminMetrics(companyId: number, bounds = monthBounds(), includePosition = true): Promise<AdminMetrics> {
   const adjustment = await monthlyCostAdjustment(companyId, bounds.currentStart, bounds.nextStart);
   const result = await queryWithCompanyContext<{
     sales_current: string;
@@ -139,21 +210,8 @@ async function loadAdminMetrics(companyId: number, bounds = monthBounds()): Prom
           COALESCE(SUM(cost_amount) FILTER (WHERE event_date >= $1 AND event_date < $2), 0) AS gross_cost_previous
         FROM sales_events
       ),
-      customer_balances AS (
-        SELECT cam.client_id, COALESCE(SUM(cam.debit),0) - COALESCE(SUM(cam.credit),0) AS balance
-        FROM current_account_movements cam
-        LEFT JOIN sales account_sale
-          ON account_sale.id = cam.sale_id AND account_sale.empresa_id = cam.empresa_id
-        WHERE cam.empresa_id = $4
-          AND cam.entity_type = 'cliente'
-          AND cam.client_id IS NOT NULL
-          AND ${activeAccountMovementWhereSql("cam", "account_sale")}
-        GROUP BY cam.client_id
-      ),
-      open_sales AS (
-        SELECT COALESCE(SUM(ROUND(balance,2)) FILTER (WHERE balance > 0.005),0) AS open_sales_total
-        FROM customer_balances
-      ),
+      ${includePosition ? `
+        ${receivablesCtes('$4')},
       payments_summary AS (
         SELECT
           COALESCE(SUM(amount) FILTER (
@@ -167,22 +225,8 @@ async function loadAdminMetrics(companyId: number, bounds = monthBounds()): Prom
         FROM payments
         WHERE empresa_id = $4
       ),
-      stock AS (
-        SELECT COALESCE(SUM(current_stock * COALESCE(cost, 0)) FILTER (WHERE current_stock > 0), 0) AS stock_value,
-               COALESCE(SUM(current_stock) FILTER (WHERE current_stock > 0), 0) AS stock_units,
-               COUNT(*) FILTER (WHERE current_stock <= 0) AS stock_products,
-               COUNT(*) FILTER (WHERE current_stock > 0 AND COALESCE(cost,0) <= 0) AS stock_missing_costs
-        FROM (
-          SELECT p.id, p.cost,
-                 COALESCE(SUM(
-                   ${stockMovementDeltaSql("sm")}
-                 ), 0) AS current_stock
-          FROM products p
-          LEFT JOIN stock_movements sm ON sm.product_id = p.id AND sm.empresa_id = p.empresa_id
-          WHERE p.empresa_id = $4 AND p.active = true
-          GROUP BY p.id, p.cost
-        ) product_stock
-      ),
+        ${stockCte('$4')},
+      ` : ''}
       operating AS (
         SELECT COALESCE(SUM(c.monto), 0) AS operating_costs_current
         FROM costos_operativos c
@@ -208,7 +252,8 @@ async function loadAdminMetrics(companyId: number, bounds = monthBounds()): Prom
         ) AS salaries_current
         FROM admin_sueldos_config
         WHERE empresa_id = $4 AND activo = TRUE
-      ),
+      )
+      ${includePosition ? `,
       purchases AS (
         SELECT COALESCE(SUM(total_amount) FILTER (WHERE purchase_date >= $2 AND purchase_date < $3), 0) AS purchases_current,
                COALESCE(SUM(GREATEST(total_amount - COALESCE(paid_amount, 0), 0)) FILTER (
@@ -217,17 +262,20 @@ async function loadAdminMetrics(companyId: number, bounds = monthBounds()): Prom
         FROM purchases
         WHERE empresa_id = $4
       )
+      ` : ''}
       SELECT ROUND(sales_current::numeric,2)::text AS sales_current, ROUND(sales_previous::numeric,2)::text AS sales_previous,
              sales_current_gross::text, sales_previous_gross::text,
-             collections_current::text, collections_previous::text,
+             ${includePosition ? 'collections_current::text, collections_previous::text,' : ''}
              ROUND(gross_cost_current::numeric,2)::text AS gross_cost_current, ROUND(gross_cost_previous::numeric,2)::text AS gross_cost_previous,
-             ROUND(stock_value::numeric,2)::text AS stock_value, stock_units::text, stock_products::text, stock_missing_costs::text, missing_cost_sales::text,
+             missing_cost_sales::text,
              ROUND(operating_costs_current + salaries_current + $5::numeric + $6::numeric,2)::text AS operating_costs_current,
              ROUND(operating_costs_current + $5::numeric,2)::text AS scheduled_costs_current,
-             ROUND(salaries_current + $6::numeric,2)::text AS payroll_costs_current,
-             purchases_current::text,
-             ROUND(open_sales_total::numeric,2)::text AS open_sales_total, open_purchases_total::text
-      FROM sales_summary, open_sales, payments_summary, stock, operating, salaries, purchases
+             ROUND(salaries_current + $6::numeric,2)::text AS payroll_costs_current
+             ${includePosition ? `,
+               ROUND(stock_value::numeric,2)::text AS stock_value, stock_units::text, stock_products::text, stock_missing_costs::text,
+               purchases_current::text, ROUND(open_sales_total::numeric,2)::text AS open_sales_total, open_purchases_total::text
+             ` : ""}
+      FROM sales_summary, operating, salaries${includePosition ? ", open_sales, payments_summary, stock, purchases" : ""}
     `,
     [bounds.previousStart, bounds.currentStart, bounds.nextStart, companyId, adjustment.expenses, adjustment.salaries],
   );
@@ -249,9 +297,9 @@ async function loadAdminMetrics(companyId: number, bounds = monthBounds()): Prom
       grossPrevious: Number(row.sales_previous_gross),
     },
     collections: {
-      current: Number(row.collections_current),
-      previous: Number(row.collections_previous),
-      deltaPercent: percentDelta(Number(row.collections_current), Number(row.collections_previous)),
+      current: Number(row.collections_current ?? 0),
+      previous: Number(row.collections_previous ?? 0),
+      deltaPercent: percentDelta(Number(row.collections_current ?? 0), Number(row.collections_previous ?? 0)),
     },
     margin: {
       grossCost: grossCostCurrent,
@@ -262,17 +310,17 @@ async function loadAdminMetrics(companyId: number, bounds = monthBounds()): Prom
       operatingResult: salesCurrent - grossCostCurrent - operatingCosts,
     },
     stock: {
-      value: Number(row.stock_value),
-      units: Number(row.stock_units),
-      products: Number(row.stock_products),
-      missingCosts: Number(row.stock_missing_costs),
+      value: Number(row.stock_value ?? 0),
+      units: Number(row.stock_units ?? 0),
+      products: Number(row.stock_products ?? 0),
+      missingCosts: Number(row.stock_missing_costs ?? 0),
     },
     purchases: {
-      current: Number(row.purchases_current),
-      openTotal: Number(row.open_purchases_total),
+      current: Number(row.purchases_current ?? 0),
+      openTotal: Number(row.open_purchases_total ?? 0),
     },
     receivables: {
-      openTotal: Number(row.open_sales_total),
+      openTotal: Number(row.open_sales_total ?? 0),
     },
   };
 }

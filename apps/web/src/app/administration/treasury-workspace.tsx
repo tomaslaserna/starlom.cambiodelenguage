@@ -20,7 +20,7 @@ import {
 type TreasuryWorkspaceProps = {
   collections: Awaited<ReturnType<typeof getCollectionsBreakdown>>;
   treasury: Awaited<ReturnType<typeof getTreasuryBalances>>;
-  cashflow: Awaited<ReturnType<typeof getCashflow>>;
+  cashflow: Awaited<ReturnType<typeof getCashflow>> | null;
   reconciliation: Awaited<ReturnType<typeof getBankReconciliationSummary>>;
   reconciliationWorkspace: Awaited<ReturnType<typeof getBankReconciliationWorkspace>>;
   canWriteTreasury: boolean;
@@ -147,7 +147,7 @@ export function TreasuryWorkspace({
               </CardContent>
             </details> : null}
 
-      <Card><CardHeader><CardTitle>Proyección de caja</CardTitle></CardHeader><CardContent><ProjectionSummary cashflow={cashflow} /></CardContent></Card>
+      {cashflow ? <Card><CardHeader><CardTitle>Proyección de caja</CardTitle></CardHeader><CardContent><ProjectionSummary cashflow={cashflow} /></CardContent></Card> : null}
 
       <details className="rounded-2xl border border-slate-200 bg-white">
         <summary className="cursor-pointer px-5 py-4 text-sm font-semibold text-slate-700">Herramientas de conciliación</summary>

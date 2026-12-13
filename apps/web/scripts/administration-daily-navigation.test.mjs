@@ -105,7 +105,7 @@ test("redirects old finance routes with a temporary status while preserving the 
   }
 });
 
-function loadPage(file, permissions) {
+function loadPage(file, permissions, overrides = new Map()) {
   const substitutes = new Map([
     ["@/lib/auth", { requireStaffSession: async () => ({ role: "administrative", companyId: "1" }) }],
     ["@/lib/db", { queryWithCompanyContext: async () => { throw new Error("Unexpected finance read"); } }],
@@ -115,7 +115,7 @@ function loadPage(file, permissions) {
       ADMIN_METRICS_READ_PERMISSION: { resource: "admin.metricas", action: "ver" },
       ADMIN_SALARIES_READ_PERMISSION: { resource: "admin.sueldos", action: "ver" },
       ADMIN_TREASURY_READ_PERMISSION: { resource: "admin.tesoreria", action: "ver" },
-      sessionAllows: async (_session, required) => required.some(({ resource, action }) => permissions.includes(`${resource}.${action}`)),
+      sessionAllows: async (_session, required) => required.some((permission) => permission && permissions.includes(`${permission.resource}.${permission.action}`)),
     }],
     ["@/components/module-page", {}],
     ["@/components/ui", { cn: (...classes) => classes.join(" ") }],
@@ -126,11 +126,179 @@ function loadPage(file, permissions) {
     ["@/lib/profitability", {}],
     ["@/lib/treasury-read", {}],
     ["./actions", {}],
-    ["./workspace", { CostObligationsWorkspace: () => null }],
+    ["./workspace", { CostObligationsWorkspace: () => null, ErpMonthlyCostsWorkspace: () => null }],
     ["./treasury-workspace", {}],
   ]);
-  return loadWebModule(resolve(webRoot, "src/app/administration", file), substitutes).default;
+  return loadWebModule(resolve(webRoot, "src/app/administration", file), new Map([...substitutes, ...overrides])).default;
 }
+
+function* elements(tree) {
+  if (Array.isArray(tree)) {
+    for (const child of tree) yield* elements(child);
+  } else if (tree?.props) {
+    yield tree;
+    yield* elements(tree.props.children);
+  }
+}
+
+function textContent(tree) {
+  if (Array.isArray(tree)) return tree.map(textContent).join(" ");
+  if (tree?.props) return textContent(tree.props.children);
+  return typeof tree === "string" || typeof tree === "number" ? String(tree) : "";
+}
+
+function financialReads() {
+  const calls = [];
+  const record = (name, value) => async () => { calls.push(name); return value; };
+  const metrics = { sales: { current: 100, grossCurrent: 121, deltaPercent: null }, margin: { grossCost: 50, grossProfit: 50, operatingCosts: 20, scheduledCosts: 15, payrollCosts: 5, operatingResult: 30 }, stock: { value: 80, units: 8 }, receivables: { openTotal: 60 } };
+  const reconciliation = { ready: false, pendingLines: 912, partialLines: 7, activeAccounts: 1, coveragePercent: 25 };
+  const substitutes = new Map([
+    ["@/lib/admin-metrics", {
+      getAdministrationPositionMetrics: record("position", { stock: metrics.stock, receivables: metrics.receivables }),
+      getManagerialResultMetrics: record("results", { sales: metrics.sales, margin: metrics.margin }),
+      getAccountsPayable: record("payables", { data: [], meta: { total: 0, count: 0 } }),
+      getAccumulatedOperatingResult: record("accumulated", { months: 1, startMonth: "2026-11", operatingResult: 30 }),
+      getCashflow: record("cashflow", {}),
+    }],
+    ["@/lib/finance", {
+      getBalanceDashboard: record("combined dashboard", { metrics }),
+      getTreasuryBalances: record("treasury", { meta: { available: 100, echecks: 0, total: 100 } }),
+      getBankReconciliationSummary: record("reconciliation", reconciliation),
+      getBankReconciliationWorkspace: record("reconciliation records", {}),
+    }],
+    ["@/lib/administration-closure", { getAdministrationMonthClosure: record("closure", null) }],
+    ["@/lib/monthly-cost-ledger", { readMonthlyCostLedger: record("cost ledger", null) }],
+    ["@/lib/profitability", {
+      getBreakEvenStatus: record("profitability", { complete: true }),
+      listScheduledOperatingCosts: record("costs", []),
+    }],
+    ["@/lib/treasury-read", { getCollectionsBreakdown: record("collections", {}) }],
+    ["./treasury-workspace", { TreasuryWorkspace: () => null }],
+  ]);
+  return { calls, substitutes };
+}
+
+test("a single destination permission authorizes only reads needed by that destination", async () => {
+  for (const [file, permission, expected] of [
+    ["page.tsx", "admin.balance.ver", ["position"]],
+    ["results/page.tsx", "admin.metricas.ver", ["accumulated", "closure", "cost ledger", "costs", "profitability", "results"]],
+    ["treasury/page.tsx", "admin.tesoreria.ver", ["collections", "reconciliation", "reconciliation records", "treasury"]],
+    ["obligations/page.tsx", "admin.cuentas_por_pagar.ver", ["payables"]],
+  ]) {
+    const { calls, substitutes } = financialReads();
+    await loadPage(file, [permission], substitutes)({ searchParams: Promise.resolve({ month: "2026-11" }) });
+    assert.deepEqual(calls.sort(), expected, file);
+  }
+});
+
+test("Results discloses reconciliation details only to a reader with Treasury access", async () => {
+  for (const canReadTreasury of [false, true]) {
+    const permissions = ["admin.metricas.ver"];
+    if (canReadTreasury) permissions.push("admin.tesoreria.ver");
+    const { calls, substitutes } = financialReads();
+    const page = loadPage("results/page.tsx", permissions, substitutes);
+    const output = await page({ searchParams: Promise.resolve({ month: "2026-11" }) });
+    assert.equal(calls.includes("reconciliation"), canReadTreasury);
+    assert.equal(calls.includes("reconciliation records"), false);
+    assert.equal(textContent(output).includes("919 movimientos a revisar"), canReadTreasury);
+  }
+});
+
+test("the scoped metrics readers query only their section's source tables", async () => {
+  const sql = [];
+  const db = { queryWithCompanyContext: async (_companyId, query) => {
+    sql.push(query);
+    return { rows: [{ stock_value: "80", stock_units: "8", stock_products: "1", stock_missing_costs: "0", open_sales_total: "60" }] };
+  } };
+  const modules = new Map([
+    ["@/lib/db", db],
+    ["@/lib/cost-obligations", {}],
+    ["@/lib/monthly-cost-ledger", { monthlyCostAdjustment: async () => ({ expenses: 0, salaries: 0 }) }],
+    ["@/lib/supplier-payments-core", {}],
+    ["@/lib/cashflow-read", {}],
+  ]);
+  const readers = loadWebModule(resolve(webRoot, "src/lib/admin-metrics.ts"), modules);
+  assert.equal(typeof readers.getAdministrationPositionMetrics, "function");
+  await readers.getAdministrationPositionMetrics(1);
+  assert.match(sql[0], /FROM current_account_movements/);
+  assert.match(sql[0], /JOIN stock_movements/);
+  assert.doesNotMatch(sql[0], /FROM (?:admin_sueldos_config|costos_operativos|payments|purchases)\b/);
+
+  await readers.getManagerialResultMetrics(1, { kind: "month", key: "2026-11" });
+  assert.match(sql[1], /FROM costos_operativos/);
+  assert.doesNotMatch(sql[1], /(?:FROM (?:current_account_movements|payments|purchases)|JOIN stock_movements)\b/);
+});
+
+test("Costs receives the same payment eligibility as the payment section", async (t) => {
+  const previousFlag = process.env.COST_OBLIGATIONS_ENABLED;
+  t.after(() => {
+    if (previousFlag === undefined) delete process.env.COST_OBLIGATIONS_ENABLED;
+    else process.env.COST_OBLIGATIONS_ENABLED = previousFlag;
+  });
+  const required = ["admin.metricas.ver", "admin.sueldos.ver"];
+  const request = { searchParams: Promise.resolve({ month: "2026-11" }) };
+  for (const [flag, additional, eligible] of [
+    ["true", [], false],
+    ["true", ["admin.tesoreria.ver"], false],
+    ["true", ["admin.tesoreria.ver", "admin.cuentas_por_pagar.ver"], true],
+    ["false", ["admin.tesoreria.ver", "admin.cuentas_por_pagar.ver"], false],
+  ]) {
+    process.env.COST_OBLIGATIONS_ENABLED = flag;
+    const page = loadPage("costs/page.tsx", [...required, ...additional]);
+    assert.equal((await page(request)).props.canAccessPayments, eligible);
+  }
+});
+
+function renderMonthWorkspace(workspace, url, canAccessPayments = true) {
+  const initialMonth = "2026-11";
+  const isCosts = workspace === "costs";
+  const data = isCosts
+    ? { state: { baselineMonth: "2026-12", capturedAt: "2026-12-01", snapshots: {} } }
+    : { month: initialMonth, baselineMonth: "2026-01", obligations: [], costs: [], movements: [], legacySalaries: [] };
+  let stateIndex = 0;
+  const substitutes = new Map([
+    ["react", {
+      useState: (value) => [stateIndex++ === (isCosts ? 0 : 1) ? data : value, () => {}],
+      useEffect: () => {},
+      useRef: (value) => ({ current: value }),
+      useCallback: (callback) => callback,
+    }],
+    ["next/navigation", { useSearchParams: () => new URL(url).searchParams }],
+    ["@/components/ui", {}],
+    ["./create-form", {}],
+    ["./supplier-payments", {}],
+    ["./payment-corrections", {}],
+  ]);
+  const name = isCosts ? "ErpMonthlyCostsWorkspace" : "CostObligationsWorkspace";
+  const component = loadWebModule(resolve(webRoot, "src/app/administration", workspace, "workspace.tsx"), substitutes)[name];
+  return component({ endpoint: "/fixture", initialMonth, canAccessPayments });
+}
+
+test("changing the month in costs or payments updates the sidebar URL without adding history entries", (t) => {
+  const originalWindow = globalThis.window;
+  t.after(() => { if (originalWindow === undefined) delete globalThis.window; else globalThis.window = originalWindow; });
+  for (const [workspace, path, selector] of [
+    ["costs", "/administration/costs?month=2026-11#costos", "Mes de consulta"],
+    ["obligations", "/administration/obligations?section=payments&month=2026-11#pagos", "Mes del costo"],
+  ]) {
+    const url = `https://starlim.test${path}`;
+    const updates = [];
+    globalThis.window = { location: new URL(url), history: { replaceState: (_state, _unused, href) => updates.push(href) } };
+    const input = [...elements(renderMonthWorkspace(workspace, url))].find(({ props }) => props["aria-label"] === selector);
+    input.props.onChange({ currentTarget: { value: "2026-10" }, target: { value: "2026-10" } });
+    input.props.onChange({ currentTarget: { value: "2026-13" }, target: { value: "2026-13" } });
+    assert.deepEqual(updates, [path.replace("2026-11", "2026-10")], workspace);
+  }
+});
+
+test("the Costs payment link is rendered only for the server-provided eligibility", () => {
+  const url = "https://starlim.test/administration/costs?month=2026-11";
+  for (const canAccessPayments of [false, true]) {
+    const output = renderMonthWorkspace("costs", url, canAccessPayments);
+    const paymentLinks = [...elements(output)].filter(({ props }) => props.href?.includes("section=payments"));
+    assert.equal(paymentLinks.length, canAccessPayments ? 1 : 0);
+  }
+});
 
 test("redirects legacy views to canonical paths and preserves the selected month and action notice", async () => {
   const overview = loadPage("page.tsx", allPermissions);

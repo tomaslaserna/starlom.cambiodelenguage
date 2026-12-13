@@ -1,20 +1,22 @@
 'use client';
 import {CreateMonthlyCostForm} from './create-form';
-import {useEffect,useState} from 'react';
+import {useEffect,useState,type SyntheticEvent} from 'react';
 import {readCostMonth} from '@/lib/monthly-costs';
 import type {ErpCostState,CostCommand} from '@/lib/monthly-cost-erp-domain';
 import {DataTable,DataTableBody,DataTableCell,DataTableHead,DataTableHeader,DataTableRow} from '@/components/ui';
 import { administrationHref, administrationPaths } from '../administration-routes';
+import { useAdministrationMonth } from '../use-administration-month';
 const money=(c:number)=>new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS'}).format(c/100);
 const button='rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40';
 const secondary='rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold disabled:opacity-40';
 const field='mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5';
 type ResponseData={state:ErpCostState;initialized:boolean;local:boolean};
-export function ErpMonthlyCostsWorkspace({endpoint,initialMonth,local=false}:{endpoint:string;initialMonth?:string;local?:boolean}) {
- const [data,setData]=useState<ResponseData|null>(null),[month,setMonth]=useState(''),[error,setError]=useState(''),[message,setMessage]=useState(''),[pending,setPending]=useState(false),[tab,setTab]=useState('salary'),[showInactive,setShowInactive]=useState(false),[saveConfirm,setSaveConfirm]=useState(false);
+export function ErpMonthlyCostsWorkspace({endpoint,initialMonth,canAccessPayments=false,local=false}:{endpoint:string;initialMonth?:string;canAccessPayments?:boolean;local?:boolean}) {
+ const [data,setData]=useState<ResponseData|null>(null),[error,setError]=useState(''),[message,setMessage]=useState(''),[pending,setPending]=useState(false),[tab,setTab]=useState('salary'),[showInactive,setShowInactive]=useState(false),[saveConfirm,setSaveConfirm]=useState(false);
  const [creating,setCreating]=useState<'salary'|'expense'|null>(null);
  const [edit,setEdit]=useState<{id:string;amount:string;month:string;active:boolean}|null>(null);
- useEffect(()=>{let cancelled=false;fetch(endpoint,{cache:'no-store'}).then(async r=>{const body=await r.json();if(!r.ok)throw new Error(body.error||'No se pudo consultar');if(!cancelled){setData(body);setMonth(initialMonth ?? body.state.baselineMonth);}}).catch(e=>{if(!cancelled)setError(e.message);});return()=>{cancelled=true;};},[endpoint,initialMonth]);
+ const [month,setMonth]=useAdministrationMonth(initialMonth ?? data?.state.baselineMonth ?? '', local);
+ useEffect(()=>{let cancelled=false;fetch(endpoint,{cache:'no-store'}).then(async r=>{const body=await r.json();if(!r.ok)throw new Error(body.error||'No se pudo consultar');if(!cancelled)setData(body);}).catch(e=>{if(!cancelled)setError(e.message);});return()=>{cancelled=true;};},[endpoint]);
  async function send(command:CostCommand|{intent:'initialize'}) {
   if(pending)return false;setPending(true);setError('');setMessage('');
   try {const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(command)});const body=await r.json();if(!r.ok)throw new Error(body.error||'No se guardó el cambio');setData(body);setMessage(command.intent==='save'?'Mes guardado y protegido. No se registró ningún pago.':'Cambio guardado en el servidor. Los históricos permanecen intactos.');return true;}
@@ -31,8 +33,17 @@ export function ErpMonthlyCostsWorkspace({endpoint,initialMonth,local=false}:{en
   const v=s.costs.find(c=>c.id===id)!.versions.filter(v=>v.from<=from).at(-1)!;
   setEdit({id,month:from,amount:(v.amountCents/100).toLocaleString('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2}),active:v.active});setError('');setSaveConfirm(false);
  }
+ function changeMonth(event: SyntheticEvent<HTMLInputElement>) {
+  const { value } = event.currentTarget;
+  if (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(value)) return;
+  setMonth(value);
+  setEdit(null);
+  setSaveConfirm(false);
+  setError('');
+  setMessage('');
+ }
  const Container = local ? 'main' : 'div';
- return <Container className="min-h-screen bg-[#f3f6fb] p-4 text-slate-900 sm:p-8"><div className="mx-auto max-w-6xl space-y-5"><header className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-xs font-bold tracking-widest text-blue-600">STARLIM · ADMINISTRACIÓN</p><h1 className="mt-2 text-3xl font-extrabold">Sueldos y costos por mes</h1><p className="mt-2 text-sm text-slate-500">Datos de RRHH y Administración · versiones con vigencia</p></div>{s?<label className="text-sm font-semibold">Mes<input aria-label="Mes de consulta" className={field} type="month" value={month} onInput={e=>{const value=e.currentTarget.value;if(/^20\d{2}-(0[1-9]|1[0-2])$/.test(value)){setMonth(value);setEdit(null);setSaveConfirm(false);setError('');setMessage('');}}} min="2026-01" max="2099-12" onChange={e=>{if(/^20\d{2}-(0[1-9]|1[0-2])$/.test(e.target.value)){setMonth(e.target.value);setEdit(null);setSaveConfirm(false);setError('');setMessage('');}}}/></label>:null}</header>{!local?<a href={administrationHref(`${administrationPaths.obligations}?section=payments`, month)} className="inline-block text-sm font-semibold text-blue-600">Programar y pagar gastos o sueldos →</a>:null}
+ return <Container className="min-h-screen bg-[#f3f6fb] p-4 text-slate-900 sm:p-8"><div className="mx-auto max-w-6xl space-y-5"><header className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-xs font-bold tracking-widest text-blue-600">STARLIM · ADMINISTRACIÓN</p><h1 className="mt-2 text-3xl font-extrabold">Sueldos y costos por mes</h1><p className="mt-2 text-sm text-slate-500">Datos de RRHH y Administración · versiones con vigencia</p></div>{s?<label className="text-sm font-semibold">Mes<input aria-label="Mes de consulta" className={field} type="month" value={month} onInput={changeMonth} min="2026-01" max="2099-12" onChange={changeMonth}/></label>:null}</header>{!local && canAccessPayments ? <a href={administrationHref(`${administrationPaths.obligations}?section=payments`, month)} className="inline-block text-sm font-semibold text-blue-600">Programar y pagar gastos o sueldos →</a>:null}
  <p className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950">{local?<><strong>Copia real del ERP · prueba local.</strong> Los cambios se guardan en una base separada de este equipo, no en producción ni en el navegador.</>:<>Los meses guardados conservan sus importes. Cambios nuevos requieren un mes de vigencia.</>}{s?<span className="mt-1 block text-xs">Origen consultado: {s.capturedAt.slice(0,10)} · Inicio de versiones: {s.baselineMonth}</span>:null}</p>
  {error?<p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-800">{error}</p>:null}{message?<p role="status" className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">{message}</p>:null}
  {!s?<p>Cargando datos del servidor…</p>:historical?<div className="rounded-xl bg-white p-6"><h2 className="font-bold">Histórico conservado</h2><p className="mt-3 text-sm text-slate-600">Este mes es anterior al inicio de las versiones. No se reconstruye con los sueldos actuales. Consultalo en los resultados existentes del ERP.</p></div>:detail?<>

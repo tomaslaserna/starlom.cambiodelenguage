@@ -5,7 +5,8 @@ import {SupplierPayments} from "./supplier-payments";
 import { PaymentCorrections } from "./payment-corrections";
 import type { CostObligation } from "@/lib/cost-obligations-core";
 import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeader, DataTableRow } from "@/components/ui";
-import { administrationHref, administrationPaths } from "../administration-routes";
+import { administrationHref, administrationPaths, validAdministrationMonth } from "../administration-routes";
+import { useAdministrationMonth } from "../use-administration-month";
 const money = (n: number) =>
   new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS" }).format(
     n / 100,
@@ -33,7 +34,6 @@ export function CostObligationsWorkspace({
 }) {
   const [section,setSection]=useState(local||unified?"suppliers":"costs");
   const [data, setData] = useState<CostPaymentWorkspace | null>(null),
-    [month, setMonth] = useState(local ? "2026-11" : initialMonth),
     [error, setError] = useState(""),
     [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false),
@@ -52,6 +52,7 @@ export function CostObligationsWorkspace({
     [confirm, setConfirm] = useState(false);
   const lock = useRef(false),
     request = useRef("");
+  const [month, setMonth] = useAdministrationMonth(local ? "2026-11" : initialMonth, local);
   const load = useCallback(async () => {
     const r = await fetch(endpoint + (month ? "?month=" + month : ""), {
       cache: "no-store",
@@ -157,7 +158,9 @@ export function CostObligationsWorkspace({
               min={data.baselineMonth}
               className={field}
               onChange={(e) => {
-                setMonth(e.target.value);
+                const value = validAdministrationMonth(e.currentTarget.value);
+                if (!value) return;
+                setMonth(value);
                 setCreating("");
                 setPaying(null);
                 setMessage("");

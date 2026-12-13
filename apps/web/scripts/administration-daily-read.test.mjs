@@ -60,6 +60,7 @@ function readers(db) {
   }
   return {
     ...load("administration-daily-read"),
+    metrics: load("admin-metrics"),
     db: load("db"),
     customerAccounts: load("customer-accounts").listOpenCustomerAccounts,
   };
@@ -249,6 +250,13 @@ test("daily readers reconcile real payments, costs, currencies and due dates in 
     );
     assert.equal(result.previousResult, 150);
     assert.ok(result.recurringItems.every((item) => item.sourceLabel && item.href.includes("month=2026-11")));
+  });
+  await t.test("scoped position and result SQL returns the same figures as the combined metrics", async () => {
+    const complete = await api.metrics.getAdminMetrics(1, period);
+    const position = await api.metrics.getAdministrationPositionMetrics(1);
+    const result = await api.metrics.getManagerialResultMetrics(1, period);
+    assert.deepEqual(position, { stock: complete.stock, receivables: complete.receivables });
+    assert.deepEqual(result, { sales: complete.sales, margin: complete.margin });
   });
   await t.test("ARS and USD balances use posted movements through today", async () => {
     const treasury = await api.readTreasuryWorkspace(1, period, today);

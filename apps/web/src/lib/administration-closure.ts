@@ -64,16 +64,9 @@ export type AdministrationClosePreview = {
 };
 
 export type AdministrationMonthlyClosure = {
-  id: number;
-  month: string;
   version: number;
-  status: "closed" | "reopened";
-  snapshot: AdministrationClosureSnapshot;
-  notes: string;
   closedByUsername: string;
   closedAt: string;
-  reopenedAt: string | null;
-  reopenReason: string;
 };
 
 function assertMonth(month: string) {
@@ -171,20 +164,12 @@ export async function getAdministrationMonthClosure(
 ): Promise<AdministrationMonthlyClosure | null> {
   assertMonth(month);
   const result = await queryWithCompanyContext<{
-    id: string;
-    month: string;
     version: number;
-    status: "closed" | "reopened";
-    snapshot: AdministrationClosureSnapshot;
-    notes: string;
     closed_by_username: string;
     closed_at: string;
-    reopened_at: string | null;
-    reopen_reason: string;
   }>(
     companyId,
-    `SELECT id::text, month::text, version, status, snapshot, notes,
-            closed_by_username, closed_at::text, reopened_at::text, reopen_reason
+    `SELECT version, closed_by_username, closed_at::text
        FROM admin_finance_monthly_closures
       WHERE empresa_id = $1 AND month = $2::date AND status = 'closed'
       ORDER BY version DESC
@@ -195,16 +180,9 @@ export async function getAdministrationMonthClosure(
   const row = result.rows[0];
   if (!row) return null;
   return {
-    id: Number(row.id),
-    month: row.month.slice(0, 7),
     version: row.version,
-    status: row.status,
-    snapshot: row.snapshot,
-    notes: row.notes,
     closedByUsername: row.closed_by_username,
     closedAt: row.closed_at,
-    reopenedAt: row.reopened_at,
-    reopenReason: row.reopen_reason,
   };
 }
 
