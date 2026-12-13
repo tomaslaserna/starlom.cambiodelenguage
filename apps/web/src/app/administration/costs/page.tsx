@@ -1,7 +1,8 @@
 import { requireStaffSession } from "@/lib/auth";
 import { requirePagePermission } from "@/lib/page-auth";
 import { ADMIN_METRICS_READ_PERMISSION, ADMIN_SALARIES_READ_PERMISSION } from "@/lib/route-auth";
-import { validAdministrationMonth, type AdministrationSearchParams } from "../administration-routes";
+import { validCostMonth } from "@/lib/cost-month";
+import type { AdministrationSearchParams } from "../administration-routes";
 import { canAccessCostPayments } from "../payment-workspace-access";
 import { ErpMonthlyCostsWorkspace } from "./workspace";
 
@@ -17,7 +18,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Adm
   return (
     <ErpMonthlyCostsWorkspace
       endpoint="/api/administration/monthly-costs"
-      initialMonth={validAdministrationMonth(params.month ?? params.period)}
+      initialMonth={validCostMonth(params.month ?? params.period)}
       canAccessPayments={canAccessPayments}
     />
   );

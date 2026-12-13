@@ -1,4 +1,5 @@
 import { readCostMonth } from "./monthly-costs.ts";
+import { validCostMonth } from "./cost-month.ts";
 
 import { readCostObligations, type CostSql } from "./cost-obligations-core.ts";
 
@@ -22,7 +23,7 @@ export async function readOccasionalExpenses(tx: CostSql, companyId: number, mon
 export async function readCostPaymentWorkspace(
   tx: CostSql,
   companyId: number,
-  month: string,
+  requestedMonth: string,
   today: string,
 ) {
   const state = (
@@ -34,6 +35,8 @@ export async function readCostPaymentWorkspace(
 
   if (!state) throw Error("Primero iniciá el circuito de costos mensuales");
 
+  const month = validCostMonth(requestedMonth, state.baselineMonth) ??
+    validCostMonth(today.slice(0, 7), state.baselineMonth) ?? state.baselineMonth;
   const costs = readCostMonth(state, month).rows;
 
   const legacySalaries = (await tx.query<{costId:string;amountCents:string}>(`SELECT 'salary:'||c.id::text AS "costId",(SUM(m.monto)*100)::bigint::text AS "amountCents" FROM admin_sueldos_config c JOIN admin_sueldo_movimientos m ON m.empresa_id=c.empresa_id AND c.profile_id IS NOT NULL AND m.profile_id=c.profile_id WHERE c.empresa_id=$1 AND m.periodo>=($2||'-01')::date AND m.periodo<($2||'-01')::date+INTERVAL '1 month' AND m.tipo IN ('pago','retiro') AND m.monto<>0 GROUP BY c.id`,[companyId,month])).rows.map(r=>({...r,amountCents:Number(r.amountCents)}));

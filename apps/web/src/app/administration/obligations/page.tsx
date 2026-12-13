@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { requireStaffSession } from "@/lib/auth";
-import { validAdministrationMonth, type AdministrationSearchParams } from "../administration-routes";
+import { validCostMonth } from "@/lib/cost-month";
+import type { AdministrationSearchParams } from "../administration-routes";
 import { LegacyAdministrationWorkspace } from "../legacy-workspace";
 import { canAccessCostPayments, costPaymentsEnabled } from "../payment-workspace-access";
 import { CostObligationsWorkspace } from "./workspace";
@@ -18,7 +19,7 @@ export default async function AdministrationObligationsPage({ searchParams }: { 
   return (
     <CostObligationsWorkspace
       endpoint="/api/administration/cost-obligations"
-      initialMonth={validAdministrationMonth(params.month ?? params.period)}
+      initialMonth={validCostMonth(params.month ?? params.period)}
       unified={process.env.UNIFIED_PAYMENTS_ENABLED === "true"}
     />
   );

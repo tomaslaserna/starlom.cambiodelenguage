@@ -6,6 +6,7 @@ import type {ErpCostState,CostCommand} from '@/lib/monthly-cost-erp-domain';
 import {DataTable,DataTableBody,DataTableCell,DataTableHead,DataTableHeader,DataTableRow} from '@/components/ui';
 import { administrationHref, administrationPaths } from '../administration-routes';
 import { useAdministrationMonth } from '../use-administration-month';
+import { MAX_COST_MONTH, MIN_COST_MONTH, validCostMonth } from '@/lib/cost-month';
 const money=(c:number)=>new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS'}).format(c/100);
 const button='rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40';
 const secondary='rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold disabled:opacity-40';
@@ -35,7 +36,7 @@ export function ErpMonthlyCostsWorkspace({endpoint,initialMonth,canAccessPayment
  }
  function changeMonth(event: SyntheticEvent<HTMLInputElement>) {
   const { value } = event.currentTarget;
-  if (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(value)) return;
+  if (!validCostMonth(value)) return;
   setMonth(value);
   setEdit(null);
   setSaveConfirm(false);
@@ -43,7 +44,7 @@ export function ErpMonthlyCostsWorkspace({endpoint,initialMonth,canAccessPayment
   setMessage('');
  }
  const Container = local ? 'main' : 'div';
- return <Container className="min-h-screen bg-[#f3f6fb] p-4 text-slate-900 sm:p-8"><div className="mx-auto max-w-6xl space-y-5"><header className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-xs font-bold tracking-widest text-blue-600">STARLIM · ADMINISTRACIÓN</p><h1 className="mt-2 text-3xl font-extrabold">Sueldos y costos por mes</h1><p className="mt-2 text-sm text-slate-500">Datos de RRHH y Administración · versiones con vigencia</p></div>{s?<label className="text-sm font-semibold">Mes<input aria-label="Mes de consulta" className={field} type="month" value={month} onInput={changeMonth} min="2026-01" max="2099-12" onChange={changeMonth}/></label>:null}</header>{!local && canAccessPayments ? <a href={administrationHref(`${administrationPaths.obligations}?section=payments`, month)} className="inline-block text-sm font-semibold text-blue-600">Programar y pagar gastos o sueldos →</a>:null}
+ return <Container className="min-h-screen bg-[#f3f6fb] p-4 text-slate-900 sm:p-8"><div className="mx-auto max-w-6xl space-y-5"><header className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-xs font-bold tracking-widest text-blue-600">STARLIM · ADMINISTRACIÓN</p><h1 className="mt-2 text-3xl font-extrabold">Sueldos y costos por mes</h1><p className="mt-2 text-sm text-slate-500">Datos de RRHH y Administración · versiones con vigencia</p></div>{s?<label className="text-sm font-semibold">Mes<input aria-label="Mes de consulta" className={field} type="month" value={month} onInput={changeMonth} min={MIN_COST_MONTH} max={MAX_COST_MONTH} onChange={changeMonth}/></label>:null}</header>{!local && canAccessPayments ? <a href={administrationHref(`${administrationPaths.obligations}?section=payments`, month)} className="inline-block text-sm font-semibold text-blue-600">Programar y pagar gastos o sueldos →</a>:null}
  <p className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950">{local?<><strong>Copia real del ERP · prueba local.</strong> Los cambios se guardan en una base separada de este equipo, no en producción ni en el navegador.</>:<>Los meses guardados conservan sus importes. Cambios nuevos requieren un mes de vigencia.</>}{s?<span className="mt-1 block text-xs">Origen consultado: {s.capturedAt.slice(0,10)} · Inicio de versiones: {s.baselineMonth}</span>:null}</p>
  {error?<p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-800">{error}</p>:null}{message?<p role="status" className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">{message}</p>:null}
  {!s?<p>Cargando datos del servidor…</p>:historical?<div className="rounded-xl bg-white p-6"><h2 className="font-bold">Histórico conservado</h2><p className="mt-3 text-sm text-slate-600">Este mes es anterior al inicio de las versiones. No se reconstruye con los sueldos actuales. Consultalo en los resultados existentes del ERP.</p></div>:detail?<>

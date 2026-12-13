@@ -34,12 +34,11 @@ import {
   getManagerialResultMetrics,
 } from "@/lib/admin-metrics";
 import { requireStaffSession, type AuthSession } from "@/lib/auth";
-import { getBankReconciliationSummary, getBankReconciliationWorkspace, getTreasuryBalances } from "@/lib/finance";
+import { getBankReconciliationSummary, getBankReconciliationWorkspace, getTreasuryBalances, getTreasuryBalanceTotals } from "@/lib/finance";
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
 import { currentMonth } from "@/lib/month-range";
 import { requirePagePermission } from "@/lib/page-auth";
-import { readCostMonth } from "@/lib/monthly-costs";
-import { readMonthlyCostLedger } from "@/lib/monthly-cost-ledger";
+import { readMonthlyCostStatus } from "@/lib/monthly-cost-aggregates";
 import { periodLabel, type Period } from "@/lib/period-range";
 import { getBreakEvenStatus, listScheduledOperatingCosts } from "@/lib/profitability";
 import {
@@ -181,18 +180,19 @@ export async function LegacyAdministrationWorkspace({ params, view }: {
 }
 
 async function renderOverview(session: AuthSession, period: Period, today: string) {
-  const [canReadResults, canReadTreasury, canReadObligations] = await Promise.all([
+  const [canReadResults, canReadTreasury, canReadObligations, canReadSalaries] = await Promise.all([
     sessionAllows(session, [ADMIN_METRICS_READ_PERMISSION]),
     sessionAllows(session, [ADMIN_TREASURY_READ_PERMISSION]),
     sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION]),
+    sessionAllows(session, [ADMIN_SALARIES_READ_PERMISSION]),
   ]);
   const { companyId } = session;
   const month = period.key;
   const [metrics, treasury, payables, cashflow, profitability, reconciliation] = await Promise.all([
     getAdministrationPositionMetrics(companyId),
-    canReadTreasury ? getTreasuryBalances(companyId) : null,
-    canReadObligations ? getAccountsPayable(companyId, today) : null,
-    canReadTreasury && canReadObligations ? getCashflow(companyId, today) : null,
+    canReadTreasury ? getTreasuryBalanceTotals(companyId, today) : null,
+    canReadObligations ? getAccountsPayable(companyId, today, undefined, { includeSalaries: canReadSalaries }) : null,
+    canReadTreasury && canReadObligations && canReadSalaries ? getCashflow(companyId, today) : null,
     canReadResults ? getBreakEvenStatus(companyId, month) : null,
     canReadTreasury ? getBankReconciliationSummary(companyId, period) : null,
   ]);
@@ -201,7 +201,7 @@ async function renderOverview(session: AuthSession, period: Period, today: strin
     const days = daysFromToday(item.date, today);
     return days >= 0 && days <= 7;
   }) ?? [];
-  const assets = (treasury?.meta.total ?? 0) + metrics.receivables.openTotal + metrics.stock.value;
+  const assets = (treasury?.total ?? 0) + metrics.receivables.openTotal + metrics.stock.value;
   const liabilities = payables?.meta.total ?? 0;
   const netEquity = assets - liabilities;
 
@@ -209,8 +209,8 @@ async function renderOverview(session: AuthSession, period: Period, today: strin
     <>
       <div className="grid gap-5">
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          {treasury ? <StatCard detail={`${formatCurrency(treasury.meta.available)} en cuentas · ${formatCurrency(treasury.meta.echecks)} en E-cheqs`} label="Tesorería registrada" tone="accent" value={formatCurrency(treasury.meta.total)} /> : null}
-          {payables ? <StatCard detail={`${payables.meta.count} obligaciones abiertas`} label="Por pagar" tone={overduePayables.length > 0 ? "danger" : "warning"} value={formatCurrency(payables.meta.total)} /> : null}
+          {treasury ? <StatCard detail={`${formatCurrency(treasury.available)} en cuentas · ${formatCurrency(treasury.echecks)} en E-cheqs`} label="Tesorería registrada" tone="accent" value={formatCurrency(treasury.total)} /> : null}
+          {payables ? <StatCard detail={`${payables.meta.count} obligaciones abiertas`} label={canReadSalaries ? "Por pagar" : "Obligaciones visibles"} tone={overduePayables.length > 0 ? "danger" : "warning"} value={formatCurrency(payables.meta.total)} /> : null}
           <StatCard detail="Saldo de cuentas corrientes" label="Por cobrar" tone="info" value={formatCurrency(metrics.receivables.openTotal)} />
           <StatCard detail={`${formatNumber(metrics.stock.units)} unidades`} label="Stock valorizado" value={formatCurrency(metrics.stock.value)} />
         </div>
@@ -225,7 +225,7 @@ async function renderOverview(session: AuthSession, period: Period, today: strin
                   <strong className="whitespace-nowrap text-red-900">{formatCurrency(overduePayables.reduce((sum, item) => sum + item.balance, 0))}</strong>
                 </Link>
               ) : (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-900"><strong>No hay obligaciones vencidas.</strong></div>
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-900"><strong>{canReadSalaries ? "No hay obligaciones vencidas." : "No hay obligaciones visibles vencidas."}</strong></div>
               ))}
 
               {canReadObligations && dueSoonPayables.length > 0 ? (
@@ -260,7 +260,7 @@ async function renderOverview(session: AuthSession, period: Period, today: strin
         </div>
 
       </div>
-      {treasury && payables ? (
+      {treasury && payables && canReadSalaries ? (
         <div className="grid gap-5">
           <ConfidenceNote><strong>Estimación patrimonial operativa.</strong> No es una valuación comercial ni un balance contable. Falta incorporar conciliación bancaria, impuestos y otros pasivos no registrados antes de certificarla.</ConfidenceNote>
           <div className="grid gap-3 md:grid-cols-3">
@@ -272,7 +272,7 @@ async function renderOverview(session: AuthSession, period: Period, today: strin
             <Card>
               <CardHeader><CardTitle>Activos observables</CardTitle></CardHeader>
               <DataTable caption="Composición de activos" className="rounded-none border-0 shadow-none" tableLabel="Activos observables"><DataTableBody>
-                {[["Caja operativa", treasury.meta.total], ["Cuentas por cobrar", metrics.receivables.openTotal], ["Stock valorizado", metrics.stock.value], ["Total activos", assets]].map(([label, amount], index) => (
+                {[["Caja operativa", treasury.total], ["Cuentas por cobrar", metrics.receivables.openTotal], ["Stock valorizado", metrics.stock.value], ["Total activos", assets]].map(([label, amount], index) => (
                   <DataTableRow className={index === 3 ? "bg-[#f8fafc] font-bold" : ""} key={String(label)}><DataTableCell>{label}</DataTableCell><DataTableCell align="right" className="font-mono">{formatCurrency(Number(amount))}</DataTableCell></DataTableRow>
                 ))}
               </DataTableBody></DataTable>
@@ -302,22 +302,20 @@ async function renderResults(session: AuthSession, period: Period, today: string
   ]);
   const { companyId } = session;
   const month = period.key;
-  const [metrics, profitability, operatingCosts, accumulated, reconciliation, closure, monthlyCostLedger] = await Promise.all([
+  const [metrics, profitability, operatingCosts, accumulated, reconciliation, closure, costStatus] = await Promise.all([
     getManagerialResultMetrics(companyId, period),
     getBreakEvenStatus(companyId, month),
-    listScheduledOperatingCosts(companyId, month),
+    listScheduledOperatingCosts(companyId, month, canReadSalaries),
     getAccumulatedOperatingResult(companyId, month),
     canReadTreasury ? getBankReconciliationSummary(companyId, period) : null,
     getAdministrationMonthClosure(companyId, month),
-    readMonthlyCostLedger(companyId),
+    readMonthlyCostStatus(companyId, month),
   ]);
   const grossMarginPercent = metrics.sales.current > 0
     ? (metrics.margin.grossProfit / metrics.sales.current) * 100
     : 0;
   const suspendedIndefiniteCosts = operatingCosts.filter((cost) => cost.durationMonths === null && !cost.included && !cost.payrollEmployee);
-  const pendingCostCount = monthlyCostLedger && month >= monthlyCostLedger.state.baselineMonth
-    ? readCostMonth(monthlyCostLedger.state, month).pending
-    : suspendedIndefiniteCosts.length;
+  const pendingCostCount = costStatus.totals?.pending ?? suspendedIndefiniteCosts.length;
   const payrollDuplicates = operatingCosts.filter((cost) => cost.payrollEmployee);
   const closeChecks = [
     { label: "Período finalizado", ready: month < today.slice(0, 7), detail: month < today.slice(0, 7) ? "Mes terminado" : "El mes sigue en curso" },
@@ -329,7 +327,7 @@ async function renderResults(session: AuthSession, period: Period, today: string
     ready: reconciliation.ready,
     detail: reconciliation.ready ? "Extractos sin diferencias pendientes" : `${reconciliation.pendingLines + reconciliation.partialLines} movimientos a revisar`,
   });
-  const closeReady = reconciliation !== null && closeChecks.every((check) => check.ready);
+  const hasKnownCloseBlockers = closeChecks.some((check) => !check.ready);
 
   return (
     <div className="grid gap-5">
@@ -346,7 +344,7 @@ async function renderResults(session: AuthSession, period: Period, today: string
         <ConfidenceNote tone="success"><strong>Costo de mercadería completo.</strong> Todas las ventas tienen costo comprobable. El cierre también requiere confirmar gastos y conciliación bancaria.</ConfidenceNote>
       )}
       {canReadSalaries ? <a className="block rounded-xl border border-blue-200 bg-white p-4 font-semibold text-blue-700" href={administrationHref("/administration/costs", month)}>Sueldos y costos por mes · guardar y editar con vigencia</a> : null}
-      {canWriteMetrics && !monthlyCostLedger ? <Card>
+      {canWriteMetrics && !costStatus.initialized ? <Card>
         <CardHeader><CardTitle>Agregar costo programado</CardTitle></CardHeader>
         <CardContent>
           <form action={createAdministrationCostAction} className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 xl:items-end">
@@ -368,7 +366,7 @@ async function renderResults(session: AuthSession, period: Period, today: string
           <div><p className="text-sm text-[#64748b]">Total operativo</p><strong className="tabular-nums">{formatCurrency(metrics.margin.operatingCosts)}</strong></div>
           {payrollDuplicates.length ? <p className="sm:col-span-3 text-sm text-amber-800">{payrollDuplicates.length} registros manuales de sueldo coinciden en nombre e importe con RRHH. Se conservan para consulta y se cuentan una sola vez desde RRHH.</p> : null}
         </CardContent>
-        {!monthlyCostLedger ? <DataTable caption="Costos operativos programados" className="rounded-none border-0 shadow-none" minWidth="1050px" tableLabel="Costos programados">
+        {!costStatus.initialized ? <DataTable caption="Costos operativos programados" className="rounded-none border-0 shadow-none" minWidth="1050px" tableLabel="Costos programados">
           <DataTableHeader><DataTableRow><DataTableHead>Concepto</DataTableHead><DataTableHead>Etiqueta</DataTableHead><DataTableHead>Vigencia</DataTableHead><DataTableHead>Estado</DataTableHead><DataTableHead align="right">Monto</DataTableHead><DataTableHead align="center">Acciones</DataTableHead></DataTableRow></DataTableHeader>
           <DataTableBody>
             {operatingCosts.length === 0 ? <DataTableRow><DataTableCell className="py-8 text-center text-[#64748b]" colSpan={6}>No hay costos configurados para este período.</DataTableCell></DataTableRow> : operatingCosts.map((cost) => {
@@ -421,7 +419,7 @@ async function renderResults(session: AuthSession, period: Period, today: string
         </DataTable>
       </Card>
       <Card>
-        <CardHeader><div className="flex flex-wrap items-center justify-between gap-2"><CardTitle>Condiciones de cierre</CardTitle>{reconciliation ? <StatusBadge tone={closeReady ? "success" : "warning"}>{closeReady ? "Listo para cerrar" : "Cierre bloqueado"}</StatusBadge> : null}</div></CardHeader>
+        <CardHeader><div className="flex flex-wrap items-center justify-between gap-2"><CardTitle>Condiciones de cierre</CardTitle>{reconciliation ? <StatusBadge tone={hasKnownCloseBlockers ? "warning" : "success"}>{hasKnownCloseBlockers ? "Cierre bloqueado" : "Listo para cerrar"}</StatusBadge> : null}</div></CardHeader>
         <CardContent className="grid gap-3 md:grid-cols-3">
           {closeChecks.map((check) => (
             <div className={cn("rounded-xl border p-4", check.ready ? "border-emerald-200 bg-emerald-50" : "border-amber-200 bg-amber-50")} key={check.label}>
@@ -434,11 +432,12 @@ async function renderResults(session: AuthSession, period: Period, today: string
               <div><strong className="text-emerald-950">Período cerrado · versión {closure.version}</strong><p className="mt-1 text-xs text-emerald-800">Cerrado por {closure.closedByUsername || "administración"} el {formatDate(closure.closedAt)}. La fotografía queda preservada aunque luego se reabra.</p></div>
               {canClosePeriods ? <form action={reopenAdministrationMonthAction} className="flex flex-wrap items-end gap-2"><input name="month" type="hidden" value={month} /><Field htmlFor="admin-reopen-reason" label="Motivo de reapertura" required><Input id="admin-reopen-reason" minLength={5} name="reason" required /></Field><Button type="submit" variant="secondary">Reabrir período</Button></form> : null}
             </div>
-          ) : closeReady && canClosePeriods ? (
+          ) : canClosePeriods ? (
             <form action={closeAdministrationMonthAction} className="md:col-span-3 flex flex-wrap items-end justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 p-4">
               <input name="month" type="hidden" value={month} />
               <div><strong className="text-sky-950">Crear cierre gerencial</strong><p className="mt-1 text-xs text-sky-800">Guarda el resultado del mes y las evidencias. Caja, créditos, stock y obligaciones se adjuntan como posición actual a la fecha de captura, no como saldo histórico del fin de mes.</p></div>
-              <div className="flex flex-wrap items-end gap-2"><Field htmlFor="admin-close-notes" label="Nota opcional"><Input id="admin-close-notes" name="notes" /></Field><Button type="submit">Cerrar {periodLabel(period)}</Button></div>
+              {!reconciliation ? <p className="text-xs text-sky-900">El servidor verifica la conciliación bancaria al enviar el cierre.</p> : null}
+              <div className="flex flex-wrap items-end gap-2"><Field htmlFor="admin-close-notes" label="Nota opcional"><Input id="admin-close-notes" name="notes" /></Field><Button type="submit" disabled={hasKnownCloseBlockers}>Cerrar {periodLabel(period)}</Button></div>
             </form>
           ) : (
             <p className="md:col-span-3 text-xs text-[#64748b]">El cierre requiere las verificaciones del período y los permisos correspondientes.</p>
@@ -450,8 +449,9 @@ async function renderResults(session: AuthSession, period: Period, today: string
 }
 
 async function renderTreasury(session: AuthSession, period: Period, today: string) {
-  const [canReadObligations, canWriteTreasury] = await Promise.all([
+  const [canReadObligations, canReadSalaries, canWriteTreasury] = await Promise.all([
     sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION]),
+    sessionAllows(session, [ADMIN_SALARIES_READ_PERMISSION]),
     sessionAllows(session, [ADMIN_TREASURY_WRITE_PERMISSION]),
   ]);
   const { companyId } = session;
@@ -459,7 +459,7 @@ async function renderTreasury(session: AuthSession, period: Period, today: strin
   const { start, endExclusive } = collectionMonthRange(month);
   const [treasury, cashflow, reconciliation, reconciliationWorkspace, collections] = await Promise.all([
     getTreasuryBalances(companyId),
-    canReadObligations ? getCashflow(companyId, today) : null,
+    canReadObligations && canReadSalaries ? getCashflow(companyId, today) : null,
     getBankReconciliationSummary(companyId, period),
     getBankReconciliationWorkspace(companyId, period),
     getCollectionsBreakdown(companyId, start, endExclusive, today),
@@ -481,12 +481,13 @@ async function renderTreasury(session: AuthSession, period: Period, today: strin
 }
 
 async function renderObligations(session: AuthSession, period: Period, today: string) {
-  const [canWritePayables, canOpenPaymentWorkspace] = await Promise.all([
+  const [canWritePayables, canReadSalaries, canOpenPaymentWorkspace] = await Promise.all([
     sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION]),
+    sessionAllows(session, [ADMIN_SALARIES_READ_PERMISSION]),
     canAccessCostPayments(session),
   ]);
   const month = period.key;
-  const payables = await getAccountsPayable(session.companyId, today);
+  const payables = await getAccountsPayable(session.companyId, today, undefined, { includeSalaries: canReadSalaries });
   const overduePayables = payables.data.filter((item) => daysFromToday(item.date, today) < 0);
   const dueSoonPayables = payables.data.filter((item) => {
     const days = daysFromToday(item.date, today);
@@ -509,7 +510,7 @@ async function renderObligations(session: AuthSession, period: Period, today: st
         </CardContent>
       </Card> : null}
       <div className="grid gap-3 md:grid-cols-3">
-        <StatCard detail={`${payables.meta.count} registros`} label="Total pendiente" tone="warning" value={formatCurrency(payables.meta.total)} />
+        <StatCard detail={`${payables.meta.count} registros`} label={canReadSalaries ? "Total pendiente" : "Pendiente visible"} tone="warning" value={formatCurrency(payables.meta.total)} />
         <StatCard detail={`${overduePayables.length} obligaciones`} label="Vencido" tone={overduePayables.length > 0 ? "danger" : "success"} value={formatCurrency(overduePayables.reduce((sum, item) => sum + item.balance, 0))} />
         <StatCard detail={`${dueSoonPayables.length} obligaciones`} label="Próximos 7 días" tone="info" value={formatCurrency(dueSoonPayables.reduce((sum, item) => sum + item.balance, 0))} />
       </div>

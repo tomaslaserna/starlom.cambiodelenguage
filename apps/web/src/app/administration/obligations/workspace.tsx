@@ -5,7 +5,8 @@ import {SupplierPayments} from "./supplier-payments";
 import { PaymentCorrections } from "./payment-corrections";
 import type { CostObligation } from "@/lib/cost-obligations-core";
 import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeader, DataTableRow } from "@/components/ui";
-import { administrationHref, administrationPaths, validAdministrationMonth } from "../administration-routes";
+import { MAX_COST_MONTH, MIN_COST_MONTH, validCostMonth } from "@/lib/cost-month";
+import { administrationHref, administrationPaths } from "../administration-routes";
 import { useAdministrationMonth } from "../use-administration-month";
 const money = (n: number) =>
   new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS" }).format(
@@ -52,7 +53,11 @@ export function CostObligationsWorkspace({
     [confirm, setConfirm] = useState(false);
   const lock = useRef(false),
     request = useRef("");
-  const [month, setMonth] = useAdministrationMonth(local ? "2026-11" : initialMonth, local);
+  const minimumMonth = data?.baselineMonth ?? MIN_COST_MONTH;
+  const monthFallback = local ? "2026-11" : initialMonth;
+  const fallback = validCostMonth(monthFallback, minimumMonth) ?? data?.month ?? "";
+  const validateMonth = useCallback((value: unknown) => validCostMonth(value, minimumMonth), [minimumMonth]);
+  const [month, setMonth] = useAdministrationMonth(fallback, local, validateMonth);
   const load = useCallback(async () => {
     const r = await fetch(endpoint + (month ? "?month=" + month : ""), {
       cache: "no-store",
@@ -155,10 +160,11 @@ export function CostObligationsWorkspace({
               aria-label="Mes del costo"
               type="month"
               value={selectedMonth}
-              min={data.baselineMonth}
+              min={minimumMonth}
+              max={MAX_COST_MONTH}
               className={field}
               onChange={(e) => {
-                const value = validAdministrationMonth(e.currentTarget.value);
+                const value = validateMonth(e.currentTarget.value);
                 if (!value) return;
                 setMonth(value);
                 setCreating("");

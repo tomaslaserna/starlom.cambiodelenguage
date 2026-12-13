@@ -1,6 +1,6 @@
 import { withCompanyContext, queryWithCompanyContext } from "@/lib/db";
 import { readCostObligations } from "./cost-obligations-core";
-export async function readMonthlyExpenseObligations(companyId: number) {
+export async function readMonthlyExpenseObligations(companyId: number, includeSalaries = true) {
   if (process.env.COST_OBLIGATIONS_ENABLED !== "true") return [];
   const ready = await queryWithCompanyContext<{ ready: boolean }>(
     companyId,
@@ -10,6 +10,6 @@ export async function readMonthlyExpenseObligations(companyId: number) {
   );
   if (!ready.rows[0]?.ready) return [];
   return withCompanyContext(companyId, (tx) =>
-    readCostObligations(tx, companyId).then(rows=>rows.filter(o=>!o.cancelled)),
+    readCostObligations(tx, companyId, true, includeSalaries).then(rows=>rows.filter(o=>!o.cancelled)),
   );
 }

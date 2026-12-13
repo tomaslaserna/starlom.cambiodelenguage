@@ -1,6 +1,6 @@
 import { handleApiError, ok } from "@/lib/api-response";
 import { getAccountsPayable } from "@/lib/admin-metrics";
-import { requireApiSession } from "@/lib/route-auth";
+import { ADMIN_SALARIES_READ_PERMISSION, requireApiSession, sessionAllows } from "@/lib/route-auth";
 
 export const runtime = "nodejs";
 
@@ -10,7 +10,8 @@ export async function GET() {
       { resource: "admin.cuentas_por_pagar", action: "ver" },
       { resource: "compras", action: "ver" },
     ]);
-    const data = await getAccountsPayable(session.companyId);
+    const includeSalaries = await sessionAllows(session, [ADMIN_SALARIES_READ_PERMISSION]);
+    const data = await getAccountsPayable(session.companyId, undefined, undefined, { includeSalaries });
     return ok(data);
   } catch (error) {
     return handleApiError(error);

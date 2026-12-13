@@ -12,6 +12,7 @@ import { periodBounds, type Period } from "@/lib/period-range";
 import { canonicalSalesSourceSql } from "@/lib/sales-source-sql";
 import { netSalesAmountSql } from "@/lib/sales-vat";
 import { payrollDuplicateEmployeeSql } from "@/lib/operating-cost-source";
+import { readMonthlyCostAdjustment } from "@/lib/monthly-cost-aggregates";
 import { monthlyCostAdjustment, monthlyPayrollPayables } from "@/lib/monthly-cost-ledger";
 import { openSupplierPurchaseSql, supplierBalanceSql } from "@/lib/supplier-payments-core";
 
@@ -131,7 +132,8 @@ export async function getManagerialResultMetrics(companyId: number, period: Peri
 }
 
 async function loadAdminMetrics(companyId: number, bounds = monthBounds(), includePosition = true): Promise<AdminMetrics> {
-  const adjustment = await monthlyCostAdjustment(companyId, bounds.currentStart, bounds.nextStart);
+  const readAdjustment = includePosition ? monthlyCostAdjustment : readMonthlyCostAdjustment;
+  const adjustment = await readAdjustment(companyId, bounds.currentStart, bounds.nextStart);
   const result = await queryWithCompanyContext<{
     sales_current: string;
     sales_previous: string;
@@ -551,7 +553,7 @@ export async function getAccumulatedOperatingResult(
   const row = result.rows[0];
   const netSales = Number(row?.net_sales ?? 0);
   const grossCost = Number(row?.gross_cost ?? 0);
-  const costAdjustment = await monthlyCostAdjustment(companyId,`${row?.start_month??throughMonth}-01`,range.endExclusive);
+  const costAdjustment = await readMonthlyCostAdjustment(companyId, `${row?.start_month ?? throughMonth}-01`, range.endExclusive);
   const operatingCosts = Number(row?.operating_costs ?? 0)+costAdjustment.total;
 
   return {
@@ -572,9 +574,15 @@ type PayableSourceRow = {
   costId?: string; accountId?: string; currency?: string | null; sourceObligationId?: string | null; amountUnknown?: boolean;
 };
 
-export async function getAccountsPayable(companyId: number, today = localDateIso(), dailyCosts?: CostObligation[]) {
-  const schedules = await queryWithCompanyContext<{available: boolean}>(companyId,
-    "SELECT to_regclass('public.admin_supplier_payment_operations') IS NOT NULL AS available", [], {cache:false});
+export async function getAccountsPayable(
+  companyId: number,
+  today = localDateIso(),
+  dailyCosts?: CostObligation[],
+  { includeSalaries = true }: { includeSalaries?: boolean } = {},
+) {
+  const schedules = await queryWithCompanyContext<{ available: boolean; cost_obligations_available: boolean }>(companyId,
+    `SELECT to_regclass('public.admin_supplier_payment_operations') IS NOT NULL AS available,
+            to_regclass('public.admin_cost_obligations') IS NOT NULL AS cost_obligations_available`, [], {cache:false});
   const purchases = await queryWithCompanyContext<{
     id: string;
     provider: string;
@@ -641,7 +649,13 @@ export async function getAccountsPayable(companyId: number, today = localDateIso
        LEFT JOIN admin_treasury_accounts account
          ON account.id = cheque.account_id AND account.empresa_id = cheque.empresa_id
       WHERE cheque.empresa_id = $1 AND (cheque.status IN ('issued', 'accepted')
-        OR ($2::boolean AND to_jsonb(cheque)->>'source_id' IS NOT NULL))`,
+        OR ($2::boolean AND to_jsonb(cheque)->>'source_id' IS NOT NULL))
+        ${!includeSalaries && schedules.rows[0].cost_obligations_available ? `AND NOT EXISTS (
+          SELECT 1 FROM admin_cost_obligations salary
+          WHERE salary.empresa_id = cheque.empresa_id
+            AND salary.id::text = to_jsonb(cheque)->>'source_id'
+            AND salary.cost_id LIKE 'salary:%'
+        )` : ""}`,
     [companyId, dailyCosts !== undefined],
   );
 
@@ -649,7 +663,7 @@ export async function getAccountsPayable(companyId: number, today = localDateIso
   const currentStart = monthNow.start;
   const nextStart = monthNow.endExclusive;
 
-  const salaries = await queryWithCompanyContext<{
+  const salaries = includeSalaries ? await queryWithCompanyContext<{
     id: string;
     employee: string;
     monthly: string;
@@ -677,7 +691,7 @@ export async function getAccountsPayable(companyId: number, today = localDateIso
       ORDER BY employee ASC
     `,
     [companyId, currentStart, nextStart],
-  );
+  ) : { rows: [] };
 
   const taxes = await queryWithCompanyContext<{
     id: number;
@@ -740,10 +754,14 @@ export async function getAccountsPayable(companyId: number, today = localDateIso
     [companyId, today, dailyCosts !== undefined],
   );
 
-  const expenseObligations = (dailyCosts ?? await readMonthlyExpenseObligations(companyId)).filter(o => !o.cancelled);
-  const versionedPayroll = await monthlyPayrollPayables(companyId,currentStart.slice(0,7),expenseObligations);
+  const costs = (dailyCosts ?? await readMonthlyExpenseObligations(companyId, includeSalaries))
+    .filter((obligation) => includeSalaries || !obligation.costId.startsWith("salary:"));
+  const expenseObligations = costs.filter((obligation) => !obligation.cancelled);
+  const versionedPayroll = includeSalaries
+    ? await monthlyPayrollPayables(companyId, currentStart.slice(0, 7), expenseObligations)
+    : null;
   const data: PayableSourceRow[] = [
-    ...(dailyCosts ?? expenseObligations.filter(o => o.balanceCents > 0)).map(o => ({
+    ...(dailyCosts ? costs : expenseObligations.filter(o => o.balanceCents > 0)).map(o => ({
       id: o.id, provider: o.concept, concept: `Costo de ${o.month}`, total: o.amountCents / 100,
       paid: o.paidCents / 100, balance: o.balanceCents / 100, date: o.dueDate,
       status: o.cancelled ? "cancelled" : o.instrumented ? "instrumented" : o.balanceCents === 0 ? "paid" : o.paidCents ? "partial" : "pendiente",

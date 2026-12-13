@@ -23,6 +23,7 @@ import { localDateIso } from "@/lib/timezone";
 import { reconcileVendorCommissionsTx } from "@/lib/vendor-commissions";
 
 export type { CashMovementInput, PartnerInput, SalaryPlanInput };
+export { getTreasuryBalanceTotals } from "@/lib/treasury-read";
 
 export async function getBalanceDashboard(companyId: number, period?: Period) {
   const [metrics, payables, cashflow] = await Promise.all([

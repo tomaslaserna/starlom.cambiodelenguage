@@ -112,6 +112,7 @@ function loadPage(file, permissions, overrides = new Map()) {
     ["@/lib/route-auth", {
       ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION: { resource: "admin.cuentas_por_pagar", action: "ver" },
       ADMIN_BALANCE_READ_PERMISSION: { resource: "admin.balance", action: "ver" },
+      ADMIN_BALANCE_WRITE_PERMISSION: { resource: "admin.balance", action: "editar" },
       ADMIN_METRICS_READ_PERMISSION: { resource: "admin.metricas", action: "ver" },
       ADMIN_SALARIES_READ_PERMISSION: { resource: "admin.sueldos", action: "ver" },
       ADMIN_TREASURY_READ_PERMISSION: { resource: "admin.tesoreria", action: "ver" },
@@ -163,11 +164,15 @@ function financialReads() {
     ["@/lib/finance", {
       getBalanceDashboard: record("combined dashboard", { metrics }),
       getTreasuryBalances: record("treasury", { meta: { available: 100, echecks: 0, total: 100 } }),
+      getTreasuryBalanceTotals: record("treasury totals", { available: 100, echecks: 0, total: 100 }),
       getBankReconciliationSummary: record("reconciliation", reconciliation),
       getBankReconciliationWorkspace: record("reconciliation records", {}),
     }],
     ["@/lib/administration-closure", { getAdministrationMonthClosure: record("closure", null) }],
-    ["@/lib/monthly-cost-ledger", { readMonthlyCostLedger: record("cost ledger", null) }],
+    ["@/lib/monthly-cost-ledger", {
+      readMonthlyCostLedger: record("cost ledger", null),
+    }],
+    ["@/lib/monthly-cost-aggregates", { readMonthlyCostStatus: record("cost status", { initialized: false, totals: null }) }],
     ["@/lib/profitability", {
       getBreakEvenStatus: record("profitability", { complete: true }),
       listScheduledOperatingCosts: record("costs", []),
@@ -181,7 +186,7 @@ function financialReads() {
 test("a single destination permission authorizes only reads needed by that destination", async () => {
   for (const [file, permission, expected] of [
     ["page.tsx", "admin.balance.ver", ["position"]],
-    ["results/page.tsx", "admin.metricas.ver", ["accumulated", "closure", "cost ledger", "costs", "profitability", "results"]],
+    ["results/page.tsx", "admin.metricas.ver", ["accumulated", "closure", "cost status", "costs", "profitability", "results"]],
     ["treasury/page.tsx", "admin.tesoreria.ver", ["collections", "reconciliation", "reconciliation records", "treasury"]],
     ["obligations/page.tsx", "admin.cuentas_por_pagar.ver", ["payables"]],
   ]) {
@@ -189,6 +194,58 @@ test("a single destination permission authorizes only reads needed by that desti
     await loadPage(file, [permission], substitutes)({ searchParams: Promise.resolve({ month: "2026-11" }) });
     assert.deepEqual(calls.sort(), expected, file);
   }
+});
+
+test("Overview totals never open the detailed Treasury workspace reader", async () => {
+  const { calls, substitutes } = financialReads();
+  const page = loadPage("page.tsx", ["admin.balance.ver", "admin.tesoreria.ver"], substitutes);
+  await page({ searchParams: Promise.resolve({ month: "2026-11" }) });
+  assert.deepEqual(calls.sort(), ["position", "reconciliation", "treasury totals"]);
+});
+
+test("Obligations passes salary visibility to the reader before employee details are fetched", async () => {
+  for (const canReadSalaries of [false, true]) {
+    const { substitutes } = financialReads();
+    const permissions = ["admin.cuentas_por_pagar.ver"];
+    if (canReadSalaries) permissions.push("admin.sueldos.ver");
+    const selected = [];
+    substitutes.get("@/lib/admin-metrics").getAccountsPayable = async (_company, _today, _costs, { includeSalaries } = { includeSalaries: true }) => {
+      selected.push(includeSalaries);
+      return { data: includeSalaries ? [{ id: "74", source: "sueldo", provider: "Empleado reservado", concept: "Sueldo", date: "2026-11-27", status: "sueldo", balance: 1234 }] : [], meta: { count: 0, total: 0 } };
+    };
+    const page = loadPage("obligations/page.tsx", permissions, substitutes);
+    const output = await page({ searchParams: Promise.resolve({ month: "2026-11" }) });
+    assert.deepEqual(selected, [canReadSalaries]);
+    assert.equal(textContent(output).includes("Empleado reservado"), canReadSalaries);
+  }
+});
+
+test("the legacy payables API applies the same salary visibility as the Obligations page", async () => {
+  const { GET } = loadWebModule(resolve(webRoot, "src/app/api/admin/accounts-payable/route.ts"), new Map([
+    ["@/lib/route-auth", {
+      ADMIN_SALARIES_READ_PERMISSION: { resource: "admin.sueldos", action: "ver" },
+      requireApiSession: async () => ({ companyId: 1 }),
+      sessionAllows: async () => false,
+    }],
+    ["@/lib/admin-metrics", {
+      getAccountsPayable: async (_company, _today, _costs, { includeSalaries } = { includeSalaries: true }) =>
+        includeSalaries ? ["Proveedor", "Empleado reservado"] : ["Proveedor"],
+    }],
+    ["@/lib/api-response", { ok: (data) => data, handleApiError: (error) => { throw error; } }],
+  ]));
+  assert.deepEqual(await GET(), ["Proveedor"]);
+});
+
+test("Balance-write can submit the close form without opening restricted Treasury evidence", async () => {
+  const { substitutes, calls } = financialReads();
+  const closeAction = async () => {};
+  substitutes.set("./actions", { closeAdministrationMonthAction: closeAction });
+  const page = loadPage("results/page.tsx", ["admin.metricas.ver", "admin.balance.editar"], substitutes);
+  const output = await page({ searchParams: Promise.resolve({ month: "2026-11" }) });
+  const closeForm = [...elements(output)].find(({ type, props }) => type === "form" && props.action === closeAction);
+  assert.ok(closeForm, "Balance-write renders the existing close action");
+  assert.match(textContent(closeForm), /conciliación bancaria.*al enviar/i);
+  assert.equal(calls.includes("reconciliation"), false);
 });
 
 test("Results discloses reconciliation details only to a reader with Treasury access", async () => {
@@ -214,6 +271,7 @@ test("the scoped metrics readers query only their section's source tables", asyn
     ["@/lib/db", db],
     ["@/lib/cost-obligations", {}],
     ["@/lib/monthly-cost-ledger", { monthlyCostAdjustment: async () => ({ expenses: 0, salaries: 0 }) }],
+    ["@/lib/monthly-cost-aggregates", { readMonthlyCostAdjustment: async () => ({ expenses: 0, salaries: 0 }) }],
     ["@/lib/supplier-payments-core", {}],
     ["@/lib/cashflow-read", {}],
   ]);
@@ -291,6 +349,20 @@ test("changing the month in costs or payments updates the sidebar URL without ad
   }
 });
 
+test("the payment selector is bounded and refuses out-of-range formatted months", (t) => {
+  const originalWindow = globalThis.window;
+  t.after(() => { if (originalWindow === undefined) delete globalThis.window; else globalThis.window = originalWindow; });
+  const url = "https://starlim.test/administration/obligations?section=payments&month=2026-11";
+  const updates = [];
+  globalThis.window = { location: new URL(url), history: { replaceState: (_state, _unused, href) => updates.push(href) } };
+  const input = [...elements(renderMonthWorkspace("obligations", url))].find(({ props }) => props["aria-label"] === "Mes del costo");
+  input.props.onChange({ currentTarget: { value: "2100-01" }, target: { value: "2100-01" } });
+  input.props.onChange({ currentTarget: { value: "2025-12" }, target: { value: "2025-12" } });
+  assert.deepEqual(updates, []);
+  assert.equal(input.props.min, "2026-01");
+  assert.equal(input.props.max, "2099-12");
+});
+
 test("the Costs payment link is rendered only for the server-provided eligibility", () => {
   const url = "https://starlim.test/administration/costs?month=2026-11";
   for (const canAccessPayments of [false, true]) {
@@ -347,4 +419,6 @@ test("the transitional payments section requires all of its original permissions
   const page = await withAllPermissions(request);
   assert.equal(page.props.endpoint, "/api/administration/cost-obligations");
   assert.equal(page.props.initialMonth, "2026-11");
+  const unsupported = await withAllPermissions({ searchParams: Promise.resolve({ section: "payments", month: "2100-01" }) });
+  assert.equal(unsupported.props.initialMonth, undefined);
 });

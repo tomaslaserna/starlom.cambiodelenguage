@@ -4,7 +4,7 @@ import { getAccountsPayable } from "@/lib/admin-metrics";
 import { createManualPayableAction, programSupplierPaymentAction } from "@/app/treasury/accounts-payable/actions";
 import { requireStaffSession } from "@/lib/auth";
 import { requirePagePermission } from "@/lib/page-auth";
-import { ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION, PURCHASES_READ_PERMISSION } from "@/lib/route-auth";
+import { ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION, ADMIN_SALARIES_READ_PERMISSION, PURCHASES_READ_PERMISSION, sessionAllows } from "@/lib/route-auth";
 import { localDateIso } from "@/lib/timezone";
 import {
   Button,
@@ -34,8 +34,9 @@ export default async function AccountsPayablePage({ searchParams }: AccountsPaya
   const session = await requireStaffSession();
   await requirePagePermission(session, [ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION, PURCHASES_READ_PERMISSION]);
   const params = await searchParams;
-  const payables = await getAccountsPayable(session.companyId);
   const today = localDateIso();
+  const includeSalaries = await sessionAllows(session, [ADMIN_SALARIES_READ_PERMISSION]);
+  const payables = await getAccountsPayable(session.companyId, today, undefined, { includeSalaries });
 
   return (
     <ModulePage

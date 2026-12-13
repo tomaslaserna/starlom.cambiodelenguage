@@ -12,7 +12,8 @@ import {
 import { canonicalSalesSourceSql } from "@/lib/sales-source-sql";
 import { netSalesAmountSql } from "@/lib/sales-vat";
 import { payrollDuplicateEmployeeSql } from "@/lib/operating-cost-source";
-import { assertLegacyCostWritable, monthlyCostTotals } from "@/lib/monthly-cost-ledger";
+import { assertLegacyCostWritable } from "@/lib/monthly-cost-ledger";
+import { readMonthlyCostStatus } from "@/lib/monthly-cost-aggregates";
 
 export type OperatingCost = {
   id: string;
@@ -122,7 +123,7 @@ export function scheduledOperatingCostInputFromBody(body: Record<string, string>
   }
 }
 
-export async function listScheduledOperatingCosts(companyId: number, month: string): Promise<ScheduledOperatingCost[]> {
+export async function listScheduledOperatingCosts(companyId: number, month: string, includePayroll = true): Promise<ScheduledOperatingCost[]> {
   const normalizedMonth = normalizeMonthKey(month);
   const result = await queryWithCompanyContext<{
     id: string;
@@ -146,18 +147,20 @@ export async function listScheduledOperatingCosts(companyId: number, month: stri
             c.start_month::text AS start_month,
             c.duration_months,
             monthly.included AS override_included,
-            ${payrollDuplicateEmployeeSql("c")} AS payroll_employee
+            payroll.employee AS payroll_employee
        FROM costos_operativos c
+       CROSS JOIN LATERAL (SELECT ${payrollDuplicateEmployeeSql("c")} AS employee) payroll
        LEFT JOIN admin_operating_cost_month_status monthly
          ON monthly.empresa_id = c.empresa_id
         AND monthly.cost_id = c.id
         AND monthly.month = $2::date
       WHERE c.empresa_id = $1
+        AND ($3::boolean OR payroll.employee IS NULL)
         AND c.active = true
         AND c.start_month <= $2::date
         AND (c.duration_months IS NULL OR c.start_month + make_interval(months => c.duration_months) > $2::date)
       ORDER BY c.start_month DESC, c.id DESC`,
-    [companyId, `${normalizedMonth}-01`],
+    [companyId, `${normalizedMonth}-01`, includePayroll],
   );
 
   return result.rows.map((row) => ({
@@ -261,8 +264,8 @@ export async function getBreakEvenStatus(companyId: number, month: string): Prom
         AND COALESCE(monthly.included, CASE WHEN c.duration_months IS NULL THEN c.start_month = $2::date ELSE true END)`,
     [companyId, start],
   );
-  const monthly = await monthlyCostTotals(companyId,normalizedMonth);
-  const fixedCosts = monthly?.total ?? Number(costsResult.rows[0].total);
+  const { totals } = await readMonthlyCostStatus(companyId, normalizedMonth);
+  const fixedCosts = totals?.total ?? Number(costsResult.rows[0].total);
 
   const marginResult = await queryWithCompanyContext<{
     gross_revenue: string;

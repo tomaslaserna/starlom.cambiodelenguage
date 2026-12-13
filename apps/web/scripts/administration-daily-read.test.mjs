@@ -5,7 +5,7 @@ import test from "node:test";
 import ts from "typescript";
 import { PGlite } from "@electric-sql/pglite";
 import { obligationFixtureSql } from "../src/lib/cost-obligations-fixture.ts";
-import { importMonthlyCostSource } from "../src/lib/monthly-cost-erp-domain.ts";
+import { applyMonthlyCostCommand, importMonthlyCostSource } from "../src/lib/monthly-cost-erp-domain.ts";
 import {
   createOccasionalExpense,
   instrumentObligationWithEcheq,
@@ -24,7 +24,8 @@ const manual = "10000000-0000-4000-8000-000000000001";
 
 function readers(db) {
   const modules = new Map();
-  const client = { query: (sql, params) => db.query(sql, params), release() {} };
+  const queries = [];
+  const client = { query: (sql, params) => { queries.push(sql); return db.query(sql, params); }, release() {} };
   function load(name) {
     if (modules.has(name)) return modules.get(name).exports;
     const compiled = { exports: {} };
@@ -61,6 +62,11 @@ function readers(db) {
   return {
     ...load("administration-daily-read"),
     metrics: load("admin-metrics"),
+    finance: load("finance"),
+    costLedger: load("monthly-cost-aggregates"),
+    legacyCostLedger: load("monthly-cost-ledger"),
+    costPayments: load("cost-obligations-read"),
+    queries,
     db: load("db"),
     customerAccounts: load("customer-accounts").listOpenCustomerAccounts,
   };
@@ -257,6 +263,65 @@ test("daily readers reconcile real payments, costs, currencies and due dates in 
     const result = await api.metrics.getManagerialResultMetrics(1, period);
     assert.deepEqual(position, { stock: complete.stock, receivables: complete.receivables });
     assert.deepEqual(result, { sales: complete.sales, margin: complete.margin });
+  });
+  await t.test("managerial totals use ledger aggregates without selecting raw salary-bearing documents", async () => {
+    api.queries.length = 0;
+    const status = await api.costLedger.readMonthlyCostStatus(1, month);
+    const result = await api.metrics.getManagerialResultMetrics(1, period);
+    assert.deepEqual(status, { initialized: true, totals: { total: 271, salaries: 50, expenses: 221, pending: 0 } });
+    assert.equal(result.margin.operatingCosts, 271);
+    assert.ok(api.queries.every((sql) => !/SELECT\s+(?:state\s*,\s*source_snapshot|source_snapshot\s*,\s*state)\s+FROM/i.test(sql)));
+  });
+  await t.test("ledger aggregates preserve decisions, stored months, expiry and payroll rounding", async () => {
+    const { rows: [original] } = await db.query("SELECT state, source_snapshot FROM admin_monthly_cost_ledger WHERE empresa_id=1");
+    const source = {
+      companyId: 1, capturedAt: today, baselineMonth: month,
+      salaries: [{ id: "9", name: "Empleado", active: true, bonus: true, chargesPercent: 13.25, monthly: 500000.51 }],
+      expenses: [
+        { id: "9", name: "Sueldo Empleado", amount: 500000.51, start: month, durationMonths: null, active: true },
+        { id: "10", name: "Alquiler", amount: 80.12, start: month, durationMonths: null, active: true },
+        { id: "11", name: "Servicio", amount: 33.33, start: month, durationMonths: 1, active: true },
+      ],
+      decisions: [{ costId: "10", month: "2027-01", included: false }],
+    };
+    let state = importMonthlyCostSource(source);
+    state = applyMonthlyCostCommand(state, { intent: "save", month, expectedRevision: state.revision }, actor);
+    state = applyMonthlyCostCommand(state, { intent: "edit", id: "salary:9", month: "2026-12", amountCents: 51000092, active: true, expectedRevision: state.revision }, actor);
+    try {
+      await db.query("UPDATE admin_monthly_cost_ledger SET state=$1, source_snapshot=$2 WHERE empresa_id=1", [JSON.stringify(state), JSON.stringify(source)]);
+      for (const monthKey of ["2026-10", month, "2026-12", "2027-01"]) {
+        const legacyTotals = await api.legacyCostLedger.monthlyCostTotals(1, monthKey);
+        const scoped = await api.costLedger.readMonthlyCostStatus(1, monthKey);
+        assert.deepEqual(scoped.totals && [scoped.totals.salaries, scoped.totals.expenses, scoped.totals.pending],
+          legacyTotals && [legacyTotals.salaries, legacyTotals.expenses, legacyTotals.pending], monthKey);
+      }
+      const legacyAdjustment = await api.legacyCostLedger.monthlyCostAdjustment(1, "2026-10-01", "2027-02-01");
+      const adjustment = await api.costLedger.readMonthlyCostAdjustment(1, "2026-10-01", "2027-02-01");
+      for (const key of ["total", "salaries", "expenses"]) assert.ok(Math.abs(adjustment[key] - legacyAdjustment[key]) < 0.000001, key);
+    } finally {
+      await db.query("UPDATE admin_monthly_cost_ledger SET state=$1, source_snapshot=$2 WHERE empresa_id=1", [JSON.stringify(original.state), JSON.stringify(original.source_snapshot)]);
+    }
+  });
+  await t.test("payables without salary rights skips the named payroll and salary-bearing ledger reads", async () => {
+    api.queries.length = 0;
+    const payables = await api.metrics.getAccountsPayable(1, today, undefined, { includeSalaries: false });
+    assert.ok(payables.data.some(({ source }) => source === "compra"));
+    assert.ok(payables.data.every(({ provider, costId, source }) => !provider.includes("Empleado") && !costId?.startsWith("salary:") && source !== "sueldo"));
+    assert.ok(api.queries.every((sql) => !/admin_sueldo_movimientos|SELECT\s+state\s*,\s*source_snapshot/i.test(sql)));
+  });
+  await t.test("Treasury totals match the workspace without selecting cheque or account detail rows", async () => {
+    api.queries.length = 0;
+    const totals = await api.finance.getTreasuryBalanceTotals(1, today);
+    assert.equal(totals.available, 1008);
+    assert.equal(totals.total, totals.available + totals.echecks);
+    assert.ok(api.queries.every((sql) => !/received_from_cuit|beneficiary_cuit|account\.name|cheque_number/i.test(sql)));
+  });
+  await t.test("the payments reader falls back to a supported month before looking up costs", async () => {
+    for (const invalid of ["2100-01", "2026-10"]) {
+      const result = await api.costPayments.readCostPaymentWorkspace(db, 1, invalid, today);
+      assert.equal(result.month, month);
+      assert.equal(result.baselineMonth, month);
+    }
   });
   await t.test("ARS and USD balances use posted movements through today", async () => {
     const treasury = await api.readTreasuryWorkspace(1, period, today);
