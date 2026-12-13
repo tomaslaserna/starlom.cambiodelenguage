@@ -11,7 +11,7 @@ import { normalizedOrderStatusSql } from "@/lib/order-status";
 import { periodBounds, type Period } from "@/lib/period-range";
 import { canonicalSalesSourceSql } from "@/lib/sales-source-sql";
 import { netSalesAmountSql } from "@/lib/sales-vat";
-import { payrollDuplicateEmployeeSql } from "@/lib/operating-cost-source";
+import { payrollDuplicateEmployeeSql, salaryCostObligationSql } from "@/lib/operating-cost-source";
 import { readMonthlyCostAdjustment } from "@/lib/monthly-cost-aggregates";
 import { monthlyCostAdjustment, monthlyPayrollPayables } from "@/lib/monthly-cost-ledger";
 import { openSupplierPurchaseSql, supplierBalanceSql } from "@/lib/supplier-payments-core";
@@ -651,10 +651,10 @@ export async function getAccountsPayable(
       WHERE cheque.empresa_id = $1 AND (cheque.status IN ('issued', 'accepted')
         OR ($2::boolean AND to_jsonb(cheque)->>'source_id' IS NOT NULL))
         ${!includeSalaries && schedules.rows[0].cost_obligations_available ? `AND NOT EXISTS (
-          SELECT 1 FROM admin_cost_obligations salary
-          WHERE salary.empresa_id = cheque.empresa_id
-            AND salary.id::text = to_jsonb(cheque)->>'source_id'
-            AND salary.cost_id LIKE 'salary:%'
+          SELECT 1 FROM admin_cost_obligations linked
+          WHERE linked.empresa_id = cheque.empresa_id
+            AND linked.id = (to_jsonb(cheque)->>'source_id')::uuid
+            AND ${salaryCostObligationSql("linked")}
         )` : ""}`,
     [companyId, dailyCosts !== undefined],
   );
@@ -735,11 +735,12 @@ export async function getAccountsPayable(
              monto::text AS balance,
              fecha::text AS date,
              'proyectado' AS status
-      FROM costos_operativos
-      WHERE empresa_id = $1
+      FROM costos_operativos service
+      WHERE service.empresa_id = $1
         AND (fecha >= $2::date OR ($3::boolean AND categoria='cuenta_por_pagar'))
         AND (NOT $3::boolean OR active)
         AND monto > 0
+        ${includeSalaries ? "" : `AND ${payrollDuplicateEmployeeSql("service")} IS NULL`}
         AND (
           categoria ILIKE '%servicio%'
           OR categoria ILIKE '%cuenta_por_pagar%'
@@ -754,8 +755,15 @@ export async function getAccountsPayable(
     [companyId, today, dailyCosts !== undefined],
   );
 
+  const suppliedLegacyCostIds = !includeSalaries ? dailyCosts?.map(({ costId }) => costId).filter((id) => /^expense:\d+$/.test(id)) : undefined;
+  const hiddenLegacyCosts = suppliedLegacyCostIds?.length ? await queryWithCompanyContext<{ cost_id: string }>(companyId,
+    `SELECT 'expense:' || legacy.id::text AS cost_id
+     FROM costos_operativos legacy
+     WHERE legacy.empresa_id = $1 AND ('expense:' || legacy.id::text) = ANY($2::text[])
+       AND ${payrollDuplicateEmployeeSql("legacy")} IS NOT NULL`, [companyId, suppliedLegacyCostIds]) : { rows: [] };
+  const hiddenCostIds = new Set(hiddenLegacyCosts.rows.map(({ cost_id }) => cost_id));
   const costs = (dailyCosts ?? await readMonthlyExpenseObligations(companyId, includeSalaries))
-    .filter((obligation) => includeSalaries || !obligation.costId.startsWith("salary:"));
+    .filter(({ costId }) => includeSalaries || (!costId.startsWith("salary:") && !hiddenCostIds.has(costId)));
   const expenseObligations = costs.filter((obligation) => !obligation.cancelled);
   const versionedPayroll = includeSalaries
     ? await monthlyPayrollPayables(companyId, currentStart.slice(0, 7), expenseObligations)

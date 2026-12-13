@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { ApiError } from "@/lib/api-response";
-import { closeAdministrationMonth, reopenAdministrationMonth } from "@/lib/administration-closure";
+import { AdministrationCloseConflict, closeAdministrationMonth, reopenAdministrationMonth } from "@/lib/administration-closure";
 import {
   cashMovementInputFromBody,
   createBankAccount,
@@ -225,7 +225,13 @@ export async function scheduleAdministrationSupplierPaymentAction(formData: Form
 export async function closeAdministrationMonthAction(formData: FormData) {
   const session = await requireApiSession([ADMIN_BALANCE_WRITE_PERMISSION]);
   const month = selectedMonth(formData);
-  await closeAdministrationMonth(session, month, String(formData.get("notes") ?? ""));
+  try {
+    await closeAdministrationMonth(session, month, String(formData.get("notes") ?? ""));
+  } catch (error) {
+    if (!(error instanceof AdministrationCloseConflict)) throw error;
+    const query = new URLSearchParams({ month, closeError: error.reason });
+    redirect(`${administrationPaths.results}?${query}`);
+  }
   refreshAdministration();
   redirect(administrationUrl("results", month, "Período cerrado y fotografía gerencial guardada"));
 }

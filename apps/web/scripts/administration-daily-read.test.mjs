@@ -15,6 +15,7 @@ import { readSupplierPayments } from "../src/lib/supplier-payments-core.ts";
 
 const require = createRequire(import.meta.url);
 const lib = new URL("../src/lib/", import.meta.url);
+const src = new URL("../src/", import.meta.url);
 const migrations = new URL("../../../supabase/migrations/", import.meta.url);
 const actor = "11111111-1111-4111-8111-111111111111";
 const today = "2026-11-24";
@@ -22,17 +23,19 @@ const month = "2026-11";
 const period = { kind: "month", key: month };
 const manual = "10000000-0000-4000-8000-000000000001";
 
-function readers(db) {
+function readers(db, substitutes = new Map()) {
   const modules = new Map();
   const queries = [];
   const client = { query: (sql, params) => { queries.push(sql); return db.query(sql, params); }, release() {} };
-  function load(name) {
-    if (modules.has(name)) return modules.get(name).exports;
+  function load(name, directory = lib) {
+    const extension = /\.(ts|tsx)$/.test(name) ? "" : ".ts";
+    const candidate = new URL(name + extension, directory);
+    const file = existsSync(candidate) ? candidate : new URL(name + ".tsx", directory);
+    if (modules.has(file.href)) return modules.get(file.href).exports;
     const compiled = { exports: {} };
-    modules.set(name, compiled);
-    const file = new URL(name + ".ts", lib);
+    modules.set(file.href, compiled);
     const js = ts.transpileModule(readFileSync(file, "utf8"), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
     }).outputText;
     Function(
       "require",
@@ -41,6 +44,7 @@ function readers(db) {
       js,
     )(
       (path) => {
+        if (substitutes.has(path)) return substitutes.get(path);
         if (path === "pg")
           return {
             Pool: class {
@@ -50,8 +54,8 @@ function readers(db) {
             },
           };
         if (path === "@/lib/env") return { envValue: () => "", getDatabaseEnv: () => ({}) };
-        if (path.startsWith("@/lib/") || path.startsWith("./"))
-          return load(path.replace(/^(@\/lib\/|\.\/)/, "").replace(/\.ts$/, ""));
+        if (path.startsWith("@/")) return load(path.slice(2), src);
+        if (path.startsWith(".")) return load(path, new URL("./", file));
         return require(path);
       },
       compiled,
@@ -69,7 +73,17 @@ function readers(db) {
     queries,
     db: load("db"),
     customerAccounts: load("customer-accounts").listOpenCustomerAccounts,
+    app: (name) => load(`app/${name}`, src),
   };
+}
+
+function* renderedElements(tree) {
+  if (Array.isArray(tree)) {
+    for (const value of tree) yield* renderedElements(value);
+  } else if (tree?.props) {
+    yield tree;
+    yield* renderedElements(tree.props.children);
+  }
 }
 
 async function fixture(db) {
@@ -308,6 +322,142 @@ test("daily readers reconcile real payments, costs, currencies and due dates in 
     assert.ok(payables.data.some(({ source }) => source === "compra"));
     assert.ok(payables.data.every(({ provider, costId, source }) => !provider.includes("Empleado") && !costId?.startsWith("salary:") && source !== "sueldo"));
     assert.ok(api.queries.every((sql) => !/admin_sueldo_movimientos|SELECT\s+state\s*,\s*source_snapshot/i.test(sql)));
+  });
+  await t.test("the payables API omits legacy payroll duplicates in service and manual categories", async () => {
+    const previousFlag = process.env.COST_OBLIGATIONS_ENABLED;
+    process.env.COST_OBLIGATIONS_ENABLED = "true";
+    await db.exec(`RESET ROLE;
+      INSERT INTO admin_sueldos_config(id,empresa_id,employee_name,sueldo_mensual,activo) VALUES
+        (910,1,'Luz Ruiz',1234.56,true),(911,1,'Bruno Díaz',987.65,true);
+      INSERT INTO costos_operativos(id,empresa_id,concepto,fecha,monto,categoria,active,start_month,duration_months) VALUES
+        (910,1,'Sueldo Luz','2026-12-20',1234.56,'fijo',true,'2026-12-01',1),
+        (911,1,'Salario Bruno Díaz','2026-12-20',987.65,'cuenta_por_pagar',true,'2026-12-01',1),
+        (912,1,'Servicio de luz','2026-12-20',1234.56,'servicio',true,'2026-12-01',1);
+      INSERT INTO admin_cost_obligations(id,empresa_id,cost_id,month,concept,amount_cents,due_date,source_revision) VALUES
+        ('10000000-0000-4000-8000-000000000910',1,'expense:910','2026-12','Sueldo Luz materializado',123456,'2026-12-20',0),
+        ('10000000-0000-4000-8000-000000000911',1,'expense:911','2026-12','Salario Bruno materializado',98765,'2026-12-20',0);
+      INSERT INTO admin_outgoing_echeqs(empresa_id,cheque_number,beneficiary,account_id,due_date,amount,source_type,source_id)
+        VALUES (1,'34911','Bruno Díaz reservado',1,'2026-12-20',987.65,'cost_obligation','10000000-0000-4000-8000-000000000911');
+      SET ROLE starlim_app;`);
+    try {
+      for (const [paymentsEnabled, includeSalaries] of [[false, false], [false, true], [true, false], [true, true]]) {
+        process.env.COST_OBLIGATIONS_ENABLED = String(paymentsEnabled);
+        const client = readers(db, new Map([["@/lib/route-auth", {
+          ADMIN_SALARIES_READ_PERMISSION: { resource: "admin.sueldos", action: "ver" },
+          requireApiSession: async () => ({ companyId: 1 }),
+          sessionAllows: async () => includeSalaries,
+        }], ["@/lib/timezone", { localDateIso: () => "2026-12-13" }]]));
+        const response = await client.app("api/admin/accounts-payable/route").GET();
+        assert.equal(response.status, 200);
+        const { data } = await response.json();
+        assert.ok(data.some(({ concept }) => concept === "Servicio de luz"));
+        for (const name of ["Sueldo Luz", "Salario Bruno Díaz"]) {
+          assert.equal(data.some(({ concept }) => concept === name), includeSalaries && !paymentsEnabled, name);
+        }
+        assert.equal(data.some(({ provider }) => provider === "Sueldo Luz materializado"), includeSalaries && paymentsEnabled);
+        assert.equal(data.some(({ concept }) => concept.includes("Bruno Díaz reservado")), includeSalaries);
+      }
+      const dailyCosts = [{
+        id: "10000000-0000-4000-8000-000000000910",
+        costId: "expense:910",
+        concept: "Sueldo Luz materializado",
+        month: "2026-12",
+        amountCents: 123456,
+        balanceCents: 123456,
+        paidCents: 0,
+        dueDate: "2026-12-20",
+        cancelled: false,
+      }];
+      const { data } = await api.metrics.getAccountsPayable(1, "2026-12-13", dailyCosts, { includeSalaries: false });
+      assert.ok(data.every(({ costId }) => costId !== "expense:910"));
+    } finally {
+      if (previousFlag === undefined) delete process.env.COST_OBLIGATIONS_ENABLED;
+      else process.env.COST_OBLIGATIONS_ENABLED = previousFlag;
+      await db.exec(`RESET ROLE;
+        DELETE FROM admin_outgoing_echeqs WHERE empresa_id=1 AND cheque_number='34911';
+        DELETE FROM admin_cost_obligations WHERE empresa_id=1 AND cost_id IN ('expense:910','expense:911');
+        DELETE FROM costos_operativos WHERE empresa_id=1 AND id IN (910,911,912);
+        DELETE FROM admin_sueldos_config WHERE empresa_id=1 AND id IN (910,911);
+        SET ROLE starlim_app;`);
+    }
+  });
+  await t.test("the real close action returns to Results with a warning for unreconciled evidence", async () => {
+    const session = { companyId: 1, userId: actor, username: "balance-editor" };
+    const balanceWrite = { resource: "admin.balance", action: "editar" };
+    const resultsRead = { resource: "admin.metricas", action: "ver" };
+    const revalidations = [];
+    const client = readers(db, new Map([
+      ["@/lib/route-auth", {
+        ADMIN_BALANCE_WRITE_PERMISSION: balanceWrite,
+        ADMIN_METRICS_READ_PERMISSION: resultsRead,
+        ADMIN_TREASURY_READ_PERMISSION: { resource: "admin.tesoreria", action: "ver" },
+        requireApiSession: async (permissions) => { assert.deepEqual(permissions, [balanceWrite]); return session; },
+        sessionAllows: async (_session, permissions) => permissions.some((permission) => [resultsRead, balanceWrite].includes(permission)),
+      }],
+      ["@/lib/auth", { requireStaffSession: async () => session }],
+      ["@/lib/timezone", { localDateIso: () => "2026-12-13" }],
+      ["next/cache", { revalidatePath: (...params) => revalidations.push(params) }],
+      ["@/components/ui", { cn: (...classes) => classes.join(" ") }],
+      ["@/lib/purchases", {}],
+      ["./administration-demo", {}],
+      ["./treasury-workspace", {}],
+    ]));
+    await db.exec(`RESET ROLE;
+      ALTER TABLE admin_finance_monthly_closures ALTER COLUMN status SET DEFAULT 'closed', ADD version integer,
+        ADD closed_by_username text, ADD closed_at timestamptz DEFAULT now(), ADD snapshot jsonb, ADD notes text, ADD closed_by uuid;
+      INSERT INTO admin_bank_accounts VALUES(901,1,true);
+      INSERT INTO admin_bank_statement_lines VALUES(901,1,'pending','2026-11-21',9123.45,now());
+      SET ROLE starlim_app;`);
+    try {
+      const { closeAdministrationMonthAction } = client.app("administration/actions");
+      const { default: results } = client.app("administration/results/page");
+      const request = { searchParams: Promise.resolve({ month }) };
+      const initialPage = await results(request);
+      const form = [...renderedElements(initialPage)].find(({ type, props }) => type === "form" && props.action === closeAdministrationMonthAction);
+      assert.ok(form, "Results renders the real close action for Balance-write");
+      const formData = new FormData();
+      formData.set("month", month);
+      let destination;
+      await assert.rejects(form.props.action(formData), (error) => {
+        assert.match(error.digest ?? "", /^NEXT_REDIRECT;replace;\/administration\/results\?month=2026-11&closeError=checks;307;$/, String(error));
+        destination = error.digest.split(";")[2];
+        return true;
+      });
+      const query = Object.fromEntries(new URL(destination, "https://starlim.test").searchParams);
+      const redirectedPage = await results({ searchParams: Promise.resolve(query) });
+      const alert = [...renderedElements(redirectedPage)].find(({ props }) => props.role === "alert");
+      assert.match(alert?.props.children, /revisá las condiciones de cierre/i);
+      assert.match(alert.props.children, /tesorería/i);
+      assert.doesNotMatch(alert.props.children, /9123|movimientos a revisar/i);
+      assert.deepEqual(revalidations, []);
+      assert.equal((await db.query("SELECT COUNT(*)::integer AS count FROM admin_finance_monthly_closures WHERE empresa_id=1")).rows[0].count, 0);
+
+      await db.exec(`RESET ROLE;
+        UPDATE admin_bank_statement_lines SET status='matched' WHERE id=901 AND empresa_id=1;
+        INSERT INTO admin_bank_reconciliation_matches VALUES(1,901,9123.45,'confirmed');
+        SET ROLE starlim_app;`);
+      client.db.clearReadQueryCache();
+      await assert.rejects(form.props.action(formData), (error) => {
+        assert.match(error.digest ?? "", /^NEXT_REDIRECT;/, String(error));
+        const success = new URL(error.digest.split(";")[2], "https://starlim.test");
+        assert.equal(success.pathname, "/administration/results");
+        assert.equal(success.searchParams.get("month"), month);
+        assert.match(success.searchParams.get("notice"), /período cerrado/i);
+        return true;
+      });
+      assert.ok(revalidations.some(([path]) => path === "/administration"));
+      assert.equal((await db.query("SELECT COUNT(*)::integer AS count FROM admin_finance_monthly_closures WHERE empresa_id=1 AND status='closed'")).rows[0].count, 1);
+      await assert.rejects(form.props.action(formData), {
+        digest: "NEXT_REDIRECT;replace;/administration/results?month=2026-11&closeError=already-closed;307;",
+      });
+    } finally {
+      await db.exec(`RESET ROLE;
+        DELETE FROM admin_finance_monthly_closures WHERE empresa_id=1 AND month='2026-11-01';
+        DELETE FROM admin_bank_reconciliation_matches WHERE statement_line_id=901 AND empresa_id=1;
+        DELETE FROM admin_bank_statement_lines WHERE id=901 AND empresa_id=1;
+        DELETE FROM admin_bank_accounts WHERE id=901 AND empresa_id=1;
+        SET ROLE starlim_app;`);
+    }
   });
   await t.test("Treasury totals match the workspace without selecting cheque or account detail rows", async () => {
     api.queries.length = 0;

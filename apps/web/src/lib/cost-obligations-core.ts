@@ -1,5 +1,6 @@
 import { assertTreasuryFunds, lockTreasuryAccounts } from "./treasury-funds.ts";
 import { readCostMonth } from "./monthly-costs.ts";
+import { salaryCostObligationSql } from "./operating-cost-source.ts";
 
 import type { ErpCostState } from "./monthly-cost-erp-domain.ts";
 
@@ -399,8 +400,8 @@ export async function readCostObligations(
     cancelled: boolean;
     instrumented: boolean;
   }>(
-    `SELECT o.id,o.cost_id,o.month,o.concept,o.amount_cents::text,o.due_date::text,(o.cancelled_at IS NOT NULL) AS cancelled,${hasInstrumentLinks ? instrumentForObligation : "false"} AS instrumented,COALESCE(SUM(p.amount_cents) FILTER (WHERE r.payment_id IS NULL),0)::text AS paid_cents FROM admin_cost_obligations o LEFT JOIN admin_cost_obligation_payments p ON p.obligation_id=o.id AND p.empresa_id=o.empresa_id LEFT JOIN admin_cost_payment_reversals r ON r.payment_id=p.id AND r.empresa_id=o.empresa_id WHERE o.empresa_id=$1 AND ($2::boolean OR o.cost_id NOT LIKE 'salary:%') GROUP BY o.id ORDER BY o.due_date,o.id`,
-    [companyId, includeSalaries],
+    `SELECT o.id,o.cost_id,o.month,o.concept,o.amount_cents::text,o.due_date::text,(o.cancelled_at IS NOT NULL) AS cancelled,${hasInstrumentLinks ? instrumentForObligation : "false"} AS instrumented,COALESCE(SUM(p.amount_cents) FILTER (WHERE r.payment_id IS NULL),0)::text AS paid_cents FROM admin_cost_obligations o LEFT JOIN admin_cost_obligation_payments p ON p.obligation_id=o.id AND p.empresa_id=o.empresa_id LEFT JOIN admin_cost_payment_reversals r ON r.payment_id=p.id AND r.empresa_id=o.empresa_id WHERE o.empresa_id=$1 ${includeSalaries ? "" : `AND NOT ${salaryCostObligationSql("o")}`} GROUP BY o.id ORDER BY o.due_date,o.id`,
+    [companyId],
   );
 
   return r.rows.map((o) => ({

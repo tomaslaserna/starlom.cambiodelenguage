@@ -17,6 +17,12 @@ import { getBreakEvenStatus, listScheduledOperatingCosts } from "@/lib/profitabi
 
 const READ = { cache: false } as const;
 
+export class AdministrationCloseConflict extends ApiError {
+  constructor(public readonly reason: "checks" | "already-closed", message: string) {
+    super(409, message);
+  }
+}
+
 export type AdministrationClosureSnapshot = {
   schemaVersion: 1;
   generatedAt: string;
@@ -192,14 +198,17 @@ export async function closeAdministrationMonth(session: AuthSession, month: stri
     await client.query("SELECT pg_advisory_xact_lock($1::integer,hashtext($2))",[session.companyId,`administration-close:${month}`]);
     await client.query("SELECT empresa_id FROM admin_monthly_cost_ledger WHERE empresa_id=$1 FOR UPDATE",[session.companyId]);
     const preview = await getAdministrationClosePreview(session.companyId, month);
-    if(!preview.ready) throw new ApiError(409,`No se puede cerrar el período: ${preview.checks.filter(c=>!c.ready).map(c=>c.label).join(", ")}`);
+    if (!preview.ready) {
+      const missing = preview.checks.filter((check) => !check.ready).map((check) => check.label);
+      throw new AdministrationCloseConflict("checks", `No se puede cerrar el período: ${missing.join(", ")}`);
+    }
     const existing = await client.query(
       `SELECT id FROM admin_finance_monthly_closures
         WHERE empresa_id = $1 AND month = $2::date AND status = 'closed'
         FOR UPDATE`,
       [session.companyId, `${month}-01`],
     );
-    if (existing.rows[0]) throw new ApiError(409, "El período ya está cerrado");
+    if (existing.rows[0]) throw new AdministrationCloseConflict("already-closed", "El período ya está cerrado");
 
     const versionResult = await client.query<{ next_version: number }>(
       `SELECT COALESCE(MAX(version), 0) + 1 AS next_version

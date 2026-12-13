@@ -15,3 +15,12 @@ export function payrollDuplicateEmployeeSql(costAlias: string) {
       AND ${concept} IN ('sueldo ' || ${name}, 'salario ' || ${name},
         'sueldo ' || split_part(${name}, ' ', 1), 'salario ' || split_part(${name}, ' ', 1)))`;
 }
+
+export function salaryCostObligationSql(obligationAlias: string) {
+  return `(${obligationAlias}.cost_id LIKE 'salary:%' OR EXISTS (
+    SELECT 1 FROM costos_operativos legacy
+    WHERE legacy.empresa_id = ${obligationAlias}.empresa_id
+      AND ${obligationAlias}.cost_id = 'expense:' || legacy.id::text
+      AND ${payrollDuplicateEmployeeSql("legacy")} IS NOT NULL
+  ))`;
+}

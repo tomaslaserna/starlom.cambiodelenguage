@@ -144,9 +144,22 @@ export async function LegacyAdministrationWorkspace({ params, view }: {
     obligations: renderObligations,
   }[view];
   const content = await renderView(session, period, today);
+  let closeError: string | undefined;
+  if (view === "results") {
+    if (params.closeError === "checks") {
+      closeError = "No se pudo cerrar el período. Revisá las condiciones de cierre y, si hace falta, pedí a Tesorería que verifique la conciliación antes de reintentar.";
+    } else if (params.closeError === "already-closed") {
+      closeError = "El período ya está cerrado. Consultá el cierre registrado en Condiciones de cierre.";
+    }
+  }
 
   return (
     <div className="grid gap-5">
+        {closeError ? (
+          <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950">
+            {closeError}
+          </div>
+        ) : null}
         {typeof params.notice === "string" && params.notice ? (
           <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900">
             {params.notice}
