@@ -114,8 +114,11 @@ function loadPage(file, permissions, overrides = new Map()) {
       ADMIN_BALANCE_READ_PERMISSION: { resource: "admin.balance", action: "ver" },
       ADMIN_BALANCE_WRITE_PERMISSION: { resource: "admin.balance", action: "editar" },
       ADMIN_METRICS_READ_PERMISSION: { resource: "admin.metricas", action: "ver" },
+      ADMIN_METRICS_WRITE_PERMISSION: { resource: "admin.metricas", action: "editar" },
+      ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION: { resource: "admin.cuentas_por_pagar", action: "editar" },
       ADMIN_SALARIES_READ_PERMISSION: { resource: "admin.sueldos", action: "ver" },
       ADMIN_TREASURY_READ_PERMISSION: { resource: "admin.tesoreria", action: "ver" },
+      ADMIN_TREASURY_WRITE_PERMISSION: { resource: "admin.tesoreria", action: "editar" },
       sessionAllows: async (_session, required) => required.some((permission) => permission && permissions.includes(`${permission.resource}.${permission.action}`)),
     }],
     ["@/components/module-page", {}],
@@ -154,6 +157,18 @@ function financialReads() {
   const metrics = { sales: { current: 100, grossCurrent: 121, deltaPercent: null }, margin: { grossCost: 50, grossProfit: 50, operatingCosts: 20, scheduledCosts: 15, payrollCosts: 5, operatingResult: 30 }, stock: { value: 80, units: 8 }, receivables: { openTotal: 60 } };
   const reconciliation = { ready: false, pendingLines: 912, partialLines: 7, activeAccounts: 1, coveragePercent: 25 };
   const substitutes = new Map([
+    ["@/lib/administration-daily-read", {
+      readManagerialResults: record("daily results", {
+        month: "2026-11", netSales: 100, cogs: 50, grossMargin: 50, marginPercent: 50,
+        recurringCosts: 15, occasionalCosts: 5, vatCredit: 1, result: 30,
+        payrollCosts: 0, previousResult: 20, changePercent: 50, missingCostSales: 0,
+        pendingCosts: 0, recurringItems: [{
+          id: "salary:reserved", name: "Sueldo Persona Reservada", source: "salary", sourceLabel: "Sueldos",
+          status: "included", totalCents: 5000, href: "/administration/results?month=2026-11&cost=salary%3Areserved",
+        }], occasionalExpenses: [], qualityIssues: [],
+        sourceLabel: "Resultado gerencial", href: "/administration/results?month=2026-11",
+      }),
+    }],
     ["@/lib/admin-metrics", {
       getAdministrationPositionMetrics: record("position", { stock: metrics.stock, receivables: metrics.receivables }),
       getManagerialResultMetrics: record("results", { sales: metrics.sales, margin: metrics.margin }),
@@ -177,7 +192,10 @@ function financialReads() {
       getBreakEvenStatus: record("profitability", { complete: true }),
       listScheduledOperatingCosts: record("costs", []),
     }],
-    ["@/lib/treasury-read", { getCollectionsBreakdown: record("collections", {}) }],
+    ["@/lib/treasury-read", {
+      getCollectionsBreakdown: record("collections", {}),
+      readTreasuryAccounts: record("daily accounts", []),
+    }],
     ["./treasury-workspace", { TreasuryWorkspace: () => null }],
   ]);
   return { calls, substitutes };
@@ -186,7 +204,7 @@ function financialReads() {
 test("a single destination permission authorizes only reads needed by that destination", async () => {
   for (const [file, permission, expected] of [
     ["page.tsx", "admin.balance.ver", ["position"]],
-    ["results/page.tsx", "admin.metricas.ver", ["accumulated", "closure", "cost status", "costs", "profitability", "results"]],
+    ["results/page.tsx", "admin.metricas.ver", ["daily results"]],
     ["treasury/page.tsx", "admin.tesoreria.ver", ["collections", "reconciliation", "reconciliation records", "treasury"]],
     ["obligations/page.tsx", "admin.cuentas_por_pagar.ver", ["payables"]],
   ]) {
@@ -236,28 +254,35 @@ test("the legacy payables API applies the same salary visibility as the Obligati
   assert.deepEqual(await GET(), ["Proveedor"]);
 });
 
-test("Balance-write can submit the close form without opening restricted Treasury evidence", async () => {
+test("Results removes the legacy close conditions and does not open Treasury evidence", async () => {
   const { substitutes, calls } = financialReads();
-  const closeAction = async () => {};
-  substitutes.set("./actions", { closeAdministrationMonthAction: closeAction });
   const page = loadPage("results/page.tsx", ["admin.metricas.ver", "admin.balance.editar"], substitutes);
   const output = await page({ searchParams: Promise.resolve({ month: "2026-11" }) });
-  const closeForm = [...elements(output)].find(({ type, props }) => type === "form" && props.action === closeAction);
-  assert.ok(closeForm, "Balance-write renders the existing close action");
-  assert.match(textContent(closeForm), /conciliación bancaria.*al enviar/i);
+  assert.doesNotMatch(textContent(output), /Condiciones de cierre/);
   assert.equal(calls.includes("reconciliation"), false);
+  assert.equal(calls.includes("reconciliation records"), false);
 });
 
-test("Results discloses reconciliation details only to a reader with Treasury access", async () => {
-  for (const canReadTreasury of [false, true]) {
-    const permissions = ["admin.metricas.ver"];
-    if (canReadTreasury) permissions.push("admin.tesoreria.ver");
+test("Results reads account names only when the expense writer can pay from Treasury", async () => {
+  for (const canPayNow of [false, true]) {
+    const permissions = ["admin.metricas.ver", "admin.metricas.editar"];
+    if (canPayNow) permissions.push("admin.tesoreria.editar");
     const { calls, substitutes } = financialReads();
     const page = loadPage("results/page.tsx", permissions, substitutes);
+    await page({ searchParams: Promise.resolve({ month: "2026-11" }) });
+    assert.equal(calls.includes("daily accounts"), canPayNow);
+    assert.equal(calls.includes("reconciliation"), false);
+  }
+});
+
+test("Results keeps individual salary rows hidden without the salary read permission", async () => {
+  for (const canReadSalaries of [false, true]) {
+    const permissions = ["admin.metricas.ver"];
+    if (canReadSalaries) permissions.push("admin.sueldos.ver");
+    const { substitutes } = financialReads();
+    const page = loadPage("results/page.tsx", permissions, substitutes);
     const output = await page({ searchParams: Promise.resolve({ month: "2026-11" }) });
-    assert.equal(calls.includes("reconciliation"), canReadTreasury);
-    assert.equal(calls.includes("reconciliation records"), false);
-    assert.equal(textContent(output).includes("919 movimientos a revisar"), canReadTreasury);
+    assert.equal(output.props.data.recurringItems.some(({ name }) => name.includes("Persona Reservada")), canReadSalaries);
   }
 });
 
