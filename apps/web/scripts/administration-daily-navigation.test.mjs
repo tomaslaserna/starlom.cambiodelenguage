@@ -168,6 +168,11 @@ function financialReads() {
         }], occasionalExpenses: [], qualityIssues: [],
         sourceLabel: "Resultado gerencial", href: "/administration/results?month=2026-11",
       }),
+      readTreasuryWorkspace: record("daily treasury", {
+        period: { kind: "month", key: "2026-11" }, asOf: "2026-11-24", accounts: [], byCurrency: [], movements: [],
+        differences: [], pendingReconciliations: 0, sourceLabel: "Cuentas de tesorería",
+        href: "/administration/treasury?month=2026-11",
+      }),
     }],
     ["@/lib/admin-metrics", {
       getAdministrationPositionMetrics: record("position", { stock: metrics.stock, receivables: metrics.receivables }),
@@ -205,7 +210,7 @@ test("a single destination permission authorizes only reads needed by that desti
   for (const [file, permission, expected] of [
     ["page.tsx", "admin.balance.ver", ["position"]],
     ["results/page.tsx", "admin.metricas.ver", ["daily results"]],
-    ["treasury/page.tsx", "admin.tesoreria.ver", ["collections", "reconciliation", "reconciliation records", "treasury"]],
+    ["treasury/page.tsx", "admin.tesoreria.ver", ["daily treasury"]],
     ["obligations/page.tsx", "admin.cuentas_por_pagar.ver", ["payables"]],
   ]) {
     const { calls, substitutes } = financialReads();

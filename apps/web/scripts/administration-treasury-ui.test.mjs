@@ -1,0 +1,161 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
+
+const require = createRequire(import.meta.url);
+const webRoot = fileURLToPath(new URL("../", import.meta.url));
+
+function loadWebModule(file, substitutes = new Map(), modules = new Map()) {
+  const path = [file, `${file}.ts`, `${file}.tsx`, resolve(file, "index.ts"), resolve(file, "index.tsx")]
+    .find((candidate) => existsSync(candidate) && statSync(candidate).isFile());
+  assert.ok(path, `Expected source module ${file}`);
+  if (modules.has(path)) return modules.get(path).exports;
+  const loaded = { exports: {} };
+  modules.set(path, loaded);
+  const compiled = ts.transpileModule(readFileSync(path, "utf8"), {
+    compilerOptions: { esModuleInterop: true, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  const localRequire = (specifier) => {
+    if (substitutes.has(specifier)) return substitutes.get(specifier);
+    if (specifier.startsWith("@/")) return loadWebModule(resolve(webRoot, "src", specifier.slice(2)), substitutes, modules);
+    if (specifier.startsWith(".")) return loadWebModule(resolve(dirname(path), specifier), substitutes, modules);
+    return require(specifier);
+  };
+  Function("module", "exports", "require", compiled)(loaded, loaded.exports, localRequire);
+  return loaded.exports;
+}
+
+const data = {
+  period: { kind: "month", key: "2026-11" },
+  asOf: "2026-11-24",
+  byCurrency: [
+    { currency: "ARS", balance: 425000, recordedBalance: 425000, missingOpening: 0 },
+    { currency: "USD", balance: 1500, recordedBalance: 1500, missingOpening: 0 },
+  ],
+  accounts: [
+    { id: "1", name: "Santander", accountType: "bank", institution: "Santander", currency: "ARS", balance: 400000, recordedBalance: 400000, statementDate: "2026-11-20", inflows: 500000, outflows: 100000, lastActivity: "2026-11-22", sourceLabel: "Santander", href: "/administration/treasury?month=2026-11&account=1" },
+    { id: "2", name: "Caja", accountType: "cash", institution: "", currency: "ARS", balance: 25000, recordedBalance: 25000, statementDate: "2026-11-01", inflows: 50000, outflows: 25000, lastActivity: "2026-11-21", sourceLabel: "Caja", href: "/administration/treasury?month=2026-11&account=2" },
+    { id: "3", name: "Dólares", accountType: "bank", institution: "Santander", currency: "USD", balance: 1500, recordedBalance: 1500, statementDate: "2026-11-01", inflows: 1500, outflows: 0, lastActivity: "2026-11-18", sourceLabel: "Dólares", href: "/administration/treasury?month=2026-11&account=3" },
+  ],
+  movements: [
+    { id: "91", accountId: "1", account: "Santander", currency: "ARS", date: "2026-11-22", direction: "inflow", amount: 120000, concept: "Pago La Cascada", reference: "OP-1", sourceType: "customer_payment", sourceId: "p-1", sourceLabel: "Cobro de cliente", href: "/administration/treasury?month=2026-11&movement=91" },
+    { id: "92", accountId: "1", account: "Santander", currency: "ARS", date: "2026-11-23", direction: "outflow", amount: 10000, concept: "Flete", reference: "", sourceType: "manual", sourceId: "m-1", sourceLabel: "Movimiento manual", href: "/administration/treasury?month=2026-11&movement=92" },
+    { id: "93", accountId: "1", account: "Santander", currency: "ARS", date: "2026-11-23", direction: "outflow", amount: 5000, concept: "Transferencia entre cuentas", reference: "", sourceType: "transfer", sourceId: "t:out", sourceLabel: "Transferencia", href: "/administration/treasury?month=2026-11&movement=93" },
+  ],
+  differences: [{ paymentId: "p-2", reference: "MP-2", difference: 50, sourceLabel: "Conciliación de E-cheqs", href: "/administration/treasury?month=2026-11&payment=p-2" }],
+  pendingReconciliations: 2,
+  sourceLabel: "Cuentas de tesorería",
+  href: "/administration/treasury?month=2026-11",
+};
+
+test("Treasury keeps currencies separate and exposes all daily actions inline", () => {
+  const { TreasuryWorkspace } = loadWebModule(resolve(webRoot, "src/app/administration/treasury/treasury-workspace"));
+  const html = renderToStaticMarkup(createElement(TreasuryWorkspace, {
+    canWrite: true,
+    data,
+    month: "2026-11",
+    requestIds: { account: "11111111-1111-4111-8111-111111111111", movement: "22222222-2222-4222-8222-222222222222", transfer: "33333333-3333-4333-8333-333333333333" },
+    today: "2026-11-24",
+  }));
+  assert.match(html, /Tesorería/);
+  assert.match(html, /ARS[^]*425[\s.]?000/);
+  assert.match(html, /USD[^]*1[\s.]?500/);
+  assert.doesNotMatch(html, /426[\s.]?500/);
+  assert.match(html, /Santander/);
+  assert.match(html, /Ingresos del período/);
+  assert.match(html, /Egresos del período/);
+  assert.match(html, /Última actividad/);
+  assert.match(html, /Agregar cuenta/);
+  assert.match(html, /Editar datos/);
+  assert.doesNotMatch(html, /Editar saldo/);
+  assert.match(html, /Registrar egreso/);
+  assert.match(html, /Transferir fondos/);
+  assert.match(html, /Cobro de cliente/);
+  assert.match(html, /automático/i);
+  assert.match(html, /Confirmo.*saldo negativo/s);
+  assert.match(html, /Conciliación/);
+  assert.match(html, /<details/);
+  assert.match(html, /name="month" value="2026-11"/);
+  assert.match(html, /Filtrar por fecha/);
+});
+
+test("Treasury actions use authoritative commands, preserve the selected month, and require explicit overdraft confirmation", async () => {
+  const calls = [];
+  const revalidated = [];
+  const permission = { resource: "admin.tesoreria", action: "editar" };
+  const substitutes = new Map([
+    ["next/cache", { revalidatePath: (path) => revalidated.push(path) }],
+    ["@/lib/route-auth", {
+      ADMIN_TREASURY_WRITE_PERMISSION: permission,
+      requireApiSession: async (required) => {
+        assert.deepEqual(required, [permission]);
+        return { companyId: 1, userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
+      },
+    }],
+    ["@/lib/db", { withCompanyContext: async (_companyId, operation) => operation({}) }],
+    ["@/lib/administration-daily-core", {
+      createTreasuryAccount: async (...args) => calls.push(["createAccount", ...args]),
+      updateTreasuryAccount: async (...args) => calls.push(["updateAccount", ...args]),
+      recordTreasuryMovement: async (...args) => {
+        const input = args.at(-1);
+        if (!input.allowNegativeConfirmed) throw Error("Saldo insuficiente. Confirmá para dejar el saldo negativo.");
+        calls.push(["movement", ...args]);
+      },
+      transferTreasuryFunds: async (...args) => calls.push(["transfer", ...args]),
+    }],
+  ]);
+  const actions = loadWebModule(resolve(webRoot, "src/app/administration/treasury/actions"), substitutes);
+
+  const movement = new FormData();
+  movement.set("month", "2026-11");
+  movement.set("requestId", "22222222-2222-4222-8222-222222222222");
+  movement.set("accountId", "1");
+  movement.set("date", "2026-11-24");
+  movement.set("amount", "20.000,00");
+  movement.set("concept", "Flete");
+  movement.set("notes", "Viaje especial");
+  const warning = await actions.createManualOutflowAction(actions.initialTreasuryActionState, movement);
+  assert.equal(warning.status, "confirm-negative");
+  assert.match(warning.message, /saldo negativo/i);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(revalidated, []);
+
+  movement.set("allowNegativeConfirmed", "on");
+  const saved = await actions.createManualOutflowAction(warning, movement);
+  assert.equal(saved.status, "success");
+  assert.deepEqual(calls[0].at(-1), {
+    requestId: "22222222-2222-4222-8222-222222222222",
+    accountId: "1",
+    date: "2026-11-24",
+    direction: "outflow",
+    amountCents: 2000000,
+    concept: "Flete",
+    notes: "Viaje especial",
+    allowNegativeConfirmed: true,
+  });
+  assert.deepEqual(revalidated, ["/administration", "/administration/results", "/administration/treasury", "/administration/obligations"]);
+
+  const wrongMonth = new FormData();
+  for (const [key, value] of movement.entries()) wrongMonth.set(key, value);
+  wrongMonth.set("date", "2026-12-01");
+  const rejected = await actions.createManualOutflowAction(actions.initialTreasuryActionState, wrongMonth);
+  assert.equal(rejected.status, "error");
+  assert.match(rejected.message, /período seleccionado/i);
+  assert.equal(calls.length, 1);
+});
+
+test("account metadata action cannot accept a free balance and transfers keep one currency", async () => {
+  const source = readFileSync(resolve(webRoot, "src/app/administration/treasury/actions.ts"), "utf8");
+  assert.match(source, /createTreasuryAccount/);
+  assert.match(source, /updateTreasuryAccount/);
+  assert.match(source, /transferTreasuryFunds/);
+  assert.doesNotMatch(source, /formData\.get\(["']balance["']\)/);
+  assert.match(source, /No se pudo transferir/);
+  assert.match(source, /La transferencia requiere cuentas de la misma moneda/);
+});
