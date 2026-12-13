@@ -10,7 +10,7 @@ import {
   createOccasionalExpense,
   instrumentObligationWithEcheq,
 } from "../src/lib/administration-daily-core.ts";
-import { cancelCostObligation, payCostObligation } from "../src/lib/cost-obligations-core.ts";
+import { cancelCostObligation, payCostObligation, readCostObligations } from "../src/lib/cost-obligations-core.ts";
 import { readSupplierPayments } from "../src/lib/supplier-payments-core.ts";
 
 const require = createRequire(import.meta.url);
@@ -66,6 +66,7 @@ function readers(db, substitutes = new Map()) {
   return {
     ...load("administration-daily-read"),
     metrics: load("admin-metrics"),
+    scheduledCosts: load("profitability").listScheduledOperatingCosts,
     finance: load("finance"),
     costLedger: load("monthly-cost-aggregates"),
     legacyCostLedger: load("monthly-cost-ledger"),
@@ -236,6 +237,75 @@ async function fixture(db) {
   );
   return cheque.id;
 }
+
+test("legacy salaries stay private after a profile rename, raise and deactivation", async (t) => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await fixture(db);
+  const api = readers(db);
+  await db.exec(`RESET ROLE;
+    UPDATE profiles SET full_name='Luz Ruiz' WHERE id='${actor}';
+    INSERT INTO costos_operativos VALUES
+      (910,1,'Sueldo Luz','2026-11-25',50,'servicio',true,'2026-11-01',1),
+      (911,1,'Salario Luz Ruiz','2026-11-25',50,'cuenta_por_pagar',true,'2026-11-01',1),
+      (912,1,'Servicio de luz','2026-11-25',50,'servicio',true,'2026-11-01',1),
+      (910,2,'Internet','2026-11-25',50,'servicio',true,'2026-11-01',1);
+    INSERT INTO admin_cost_obligations(id,empresa_id,cost_id,month,concept,amount_cents,due_date,source_revision) VALUES
+      ('10000000-0000-4000-8000-000000000910',1,'expense:910','2026-11','Cuota reservada',5000,'2026-11-25',0),
+      ('10000000-0000-4000-8000-000000000911',1,'expense:911','2026-11','Cuota instrumentada',5000,'2026-11-25',0);
+    INSERT INTO admin_outgoing_echeqs(empresa_id,cheque_number,beneficiary,account_id,due_date,amount,source_type,source_id)
+      VALUES (1,'34911','Luz Ruiz',1,'2026-11-25',50,'cost_obligation','10000000-0000-4000-8000-000000000911');
+    SET ROLE starlim_app;`);
+  const source = await api.legacyCostLedger.readMonthlyCostSource(1, month);
+  const ledger = importMonthlyCostSource(source);
+  assert.deepEqual(ledger.excluded.map(({ costId }) => costId), ["expense:910", "expense:911"]);
+  await db.query("UPDATE admin_monthly_cost_ledger SET state=$1,source_snapshot=$2 WHERE empresa_id=1",
+    [JSON.stringify(ledger), JSON.stringify(source)]);
+  await db.exec(`RESET ROLE;
+    UPDATE profiles SET full_name='Ana Pérez' WHERE id='${actor}';
+    UPDATE admin_sueldos_config SET sueldo_mensual=75,activo=false WHERE empresa_id=1 AND id=9;
+    SET ROLE starlim_app;`);
+
+  const payroll = new Set(["expense:910", "expense:911"]);
+  const supplied = await readCostObligations(db, 1);
+  async function verifyReaders(expectedConcepts) {
+    for (const includeSalaries of [false, true]) {
+      const { data } = await api.metrics.getAccountsPayable(1, today, [], { includeSalaries });
+      assert.equal(data.find(({ concept }) => concept === "Servicio de luz")?.total, 50);
+      for (const name of expectedConcepts) {
+        assert.equal(data.find(({ concept }) => concept === name)?.total, includeSalaries ? 50 : undefined, name);
+      }
+      assert.equal(data.some(({ concept }) => concept.includes("34911")), includeSalaries);
+      const daily = await api.metrics.getAccountsPayable(1, today, supplied, { includeSalaries });
+      assert.equal(daily.data.filter(({ costId }) => payroll.has(costId)).length, includeSalaries ? 2 : 0);
+      const recorded = await readCostObligations(db, 1, true, includeSalaries);
+      assert.equal(recorded.filter(({ costId }) => payroll.has(costId)).length, includeSalaries ? 2 : 0);
+      const costs = await api.scheduledCosts(1, month, includeSalaries);
+      assert.equal(costs.filter(({ id }) => payroll.has("expense:" + id)).length, includeSalaries ? expectedConcepts.length : 0);
+    }
+  }
+  await t.test("imported duplicates remain hidden under the original concepts", async () => {
+    await verifyReaders(["Sueldo Luz", "Salario Luz Ruiz"]);
+  });
+  await t.test("a pre-ledger database still protects explicitly named salaries", async () => {
+    await db.exec("RESET ROLE; ALTER TABLE admin_monthly_cost_ledger RENAME TO unavailable; SET ROLE starlim_app");
+    try {
+      await verifyReaders(["Sueldo Luz", "Salario Luz Ruiz"]);
+    } finally {
+      await db.exec("RESET ROLE; ALTER TABLE unavailable RENAME TO admin_monthly_cost_ledger; SET ROLE starlim_app");
+    }
+  });
+  await t.test("recorded expense IDs survive renamed or missing sources and are scoped to the tenant", async () => {
+    await db.exec(`RESET ROLE;
+      UPDATE costos_operativos SET concepto='Cuota mensual' WHERE id=910 AND empresa_id=1;
+      DELETE FROM costos_operativos WHERE id=911 AND empresa_id=1;
+      SET ROLE starlim_app;`);
+    api.db.clearReadQueryCache();
+    await verifyReaders(["Cuota mensual"]);
+    const other = await api.metrics.getAccountsPayable(2, today, [], { includeSalaries: false });
+    assert.equal(other.data.find(({ concept }) => concept === "Internet")?.total, 50);
+  });
+});
 
 test("daily readers reconcile real payments, costs, currencies and due dates in one tenant", async (t) => {
   assert.ok(existsSync(new URL("administration-daily-read.ts", lib)), "the daily read module exists");

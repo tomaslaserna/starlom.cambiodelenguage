@@ -11,7 +11,7 @@ import { normalizedOrderStatusSql } from "@/lib/order-status";
 import { periodBounds, type Period } from "@/lib/period-range";
 import { canonicalSalesSourceSql } from "@/lib/sales-source-sql";
 import { netSalesAmountSql } from "@/lib/sales-vat";
-import { payrollDuplicateEmployeeSql, salaryCostObligationSql } from "@/lib/operating-cost-source";
+import { payrollDuplicateEmployeeSql, salaryCostSql } from "@/lib/operating-cost-source";
 import { readMonthlyCostAdjustment } from "@/lib/monthly-cost-aggregates";
 import { monthlyCostAdjustment, monthlyPayrollPayables } from "@/lib/monthly-cost-ledger";
 import { openSupplierPurchaseSql, supplierBalanceSql } from "@/lib/supplier-payments-core";
@@ -580,9 +580,11 @@ export async function getAccountsPayable(
   dailyCosts?: CostObligation[],
   { includeSalaries = true }: { includeSalaries?: boolean } = {},
 ) {
-  const schedules = await queryWithCompanyContext<{ available: boolean; cost_obligations_available: boolean }>(companyId,
+  const schedules = await queryWithCompanyContext<{ available: boolean; cost_obligations_available: boolean; ledger: boolean }>(companyId,
     `SELECT to_regclass('public.admin_supplier_payment_operations') IS NOT NULL AS available,
-            to_regclass('public.admin_cost_obligations') IS NOT NULL AS cost_obligations_available`, [], {cache:false});
+            to_regclass('public.admin_cost_obligations') IS NOT NULL AS cost_obligations_available,
+            to_regclass('public.admin_monthly_cost_ledger') IS NOT NULL AS ledger`, [], {cache:false});
+  const hasLedger = schedules.rows[0].ledger;
   const purchases = await queryWithCompanyContext<{
     id: string;
     provider: string;
@@ -654,9 +656,10 @@ export async function getAccountsPayable(
           SELECT 1 FROM admin_cost_obligations linked
           WHERE linked.empresa_id = cheque.empresa_id
             AND linked.id = (to_jsonb(cheque)->>'source_id')::uuid
-            AND ${salaryCostObligationSql("linked")}
+            AND ${salaryCostSql("linked.cost_id", hasLedger)}
         )` : ""}`,
     [companyId, dailyCosts !== undefined],
+    { cache: includeSalaries },
   );
 
   const monthNow = monthRange(today.slice(0, 7));
@@ -740,7 +743,7 @@ export async function getAccountsPayable(
         AND (fecha >= $2::date OR ($3::boolean AND categoria='cuenta_por_pagar'))
         AND (NOT $3::boolean OR active)
         AND monto > 0
-        ${includeSalaries ? "" : `AND ${payrollDuplicateEmployeeSql("service")} IS NULL`}
+        ${includeSalaries ? "" : `AND NOT ${salaryCostSql("'expense:' || service.id::text", hasLedger)}`}
         AND (
           categoria ILIKE '%servicio%'
           OR categoria ILIKE '%cuenta_por_pagar%'
@@ -753,17 +756,18 @@ export async function getAccountsPayable(
       ORDER BY fecha ASC, id ASC
     `,
     [companyId, today, dailyCosts !== undefined],
+    { cache: includeSalaries },
   );
 
-  const suppliedLegacyCostIds = !includeSalaries ? dailyCosts?.map(({ costId }) => costId).filter((id) => /^expense:\d+$/.test(id)) : undefined;
-  const hiddenLegacyCosts = suppliedLegacyCostIds?.length ? await queryWithCompanyContext<{ cost_id: string }>(companyId,
-    `SELECT 'expense:' || legacy.id::text AS cost_id
-     FROM costos_operativos legacy
-     WHERE legacy.empresa_id = $1 AND ('expense:' || legacy.id::text) = ANY($2::text[])
-       AND ${payrollDuplicateEmployeeSql("legacy")} IS NOT NULL`, [companyId, suppliedLegacyCostIds]) : { rows: [] };
-  const hiddenCostIds = new Set(hiddenLegacyCosts.rows.map(({ cost_id }) => cost_id));
-  const costs = (dailyCosts ?? await readMonthlyExpenseObligations(companyId, includeSalaries))
-    .filter(({ costId }) => includeSalaries || (!costId.startsWith("salary:") && !hiddenCostIds.has(costId)));
+  let costs = dailyCosts ?? await readMonthlyExpenseObligations(companyId, includeSalaries);
+  if (!includeSalaries && dailyCosts?.length) {
+    const { rows } = await queryWithCompanyContext<{ cost_id: string }>(companyId,
+      `SELECT cost_id FROM unnest($2::text[]) AS supplied(cost_id)
+       WHERE NOT ${salaryCostSql("supplied.cost_id", hasLedger)}`,
+      [companyId, dailyCosts.map(({ costId }) => costId)], { cache: false });
+    const visibleIds = new Set(rows.map(({ cost_id }) => cost_id));
+    costs = dailyCosts.filter(({ costId }) => visibleIds.has(costId));
+  }
   const expenseObligations = costs.filter((obligation) => !obligation.cancelled);
   const versionedPayroll = includeSalaries
     ? await monthlyPayrollPayables(companyId, currentStart.slice(0, 7), expenseObligations)

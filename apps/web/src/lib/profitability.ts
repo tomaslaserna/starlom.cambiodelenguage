@@ -11,7 +11,7 @@ import {
 } from "@/lib/operating-cost-schedule";
 import { canonicalSalesSourceSql } from "@/lib/sales-source-sql";
 import { netSalesAmountSql } from "@/lib/sales-vat";
-import { payrollDuplicateEmployeeSql } from "@/lib/operating-cost-source";
+import { payrollDuplicateEmployeeSql, salaryCostSql } from "@/lib/operating-cost-source";
 import { assertLegacyCostWritable } from "@/lib/monthly-cost-ledger";
 import { readMonthlyCostStatus } from "@/lib/monthly-cost-aggregates";
 
@@ -125,6 +125,9 @@ export function scheduledOperatingCostInputFromBody(body: Record<string, string>
 
 export async function listScheduledOperatingCosts(companyId: number, month: string, includePayroll = true): Promise<ScheduledOperatingCost[]> {
   const normalizedMonth = normalizeMonthKey(month);
+  const hasLedger = !includePayroll && (await queryWithCompanyContext<{ available: boolean }>(
+    companyId, "SELECT to_regclass('public.admin_monthly_cost_ledger') IS NOT NULL AS available", [], { cache: false },
+  )).rows[0].available;
   const result = await queryWithCompanyContext<{
     id: string;
     concepto: string;
@@ -147,20 +150,20 @@ export async function listScheduledOperatingCosts(companyId: number, month: stri
             c.start_month::text AS start_month,
             c.duration_months,
             monthly.included AS override_included,
-            payroll.employee AS payroll_employee
+            ${includePayroll ? payrollDuplicateEmployeeSql("c") : "NULL::text"} AS payroll_employee
        FROM costos_operativos c
-       CROSS JOIN LATERAL (SELECT ${payrollDuplicateEmployeeSql("c")} AS employee) payroll
        LEFT JOIN admin_operating_cost_month_status monthly
          ON monthly.empresa_id = c.empresa_id
         AND monthly.cost_id = c.id
         AND monthly.month = $2::date
       WHERE c.empresa_id = $1
-        AND ($3::boolean OR payroll.employee IS NULL)
+        ${includePayroll ? "" : `AND NOT ${salaryCostSql("'expense:' || c.id::text", hasLedger)}`}
         AND c.active = true
         AND c.start_month <= $2::date
         AND (c.duration_months IS NULL OR c.start_month + make_interval(months => c.duration_months) > $2::date)
       ORDER BY c.start_month DESC, c.id DESC`,
-    [companyId, `${normalizedMonth}-01`, includePayroll],
+    [companyId, `${normalizedMonth}-01`],
+    { cache: includePayroll },
   );
 
   return result.rows.map((row) => ({

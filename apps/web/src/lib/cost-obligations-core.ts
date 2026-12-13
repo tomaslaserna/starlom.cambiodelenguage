@@ -1,6 +1,6 @@
 import { assertTreasuryFunds, lockTreasuryAccounts } from "./treasury-funds.ts";
 import { readCostMonth } from "./monthly-costs.ts";
-import { salaryCostObligationSql } from "./operating-cost-source.ts";
+import { salaryCostSql } from "./operating-cost-source.ts";
 
 import type { ErpCostState } from "./monthly-cost-erp-domain.ts";
 
@@ -389,6 +389,9 @@ export async function readCostObligations(
   hasInstrumentLinks = true,
   includeSalaries = true,
 ): Promise<CostObligation[]> {
+  const hasLedger = !includeSalaries && (await tx.query<{ available: boolean }>(
+    "SELECT to_regclass('public.admin_monthly_cost_ledger') IS NOT NULL AS available",
+  )).rows[0].available;
   const r = await tx.query<{
     id: string;
     cost_id: string;
@@ -400,7 +403,15 @@ export async function readCostObligations(
     cancelled: boolean;
     instrumented: boolean;
   }>(
-    `SELECT o.id,o.cost_id,o.month,o.concept,o.amount_cents::text,o.due_date::text,(o.cancelled_at IS NOT NULL) AS cancelled,${hasInstrumentLinks ? instrumentForObligation : "false"} AS instrumented,COALESCE(SUM(p.amount_cents) FILTER (WHERE r.payment_id IS NULL),0)::text AS paid_cents FROM admin_cost_obligations o LEFT JOIN admin_cost_obligation_payments p ON p.obligation_id=o.id AND p.empresa_id=o.empresa_id LEFT JOIN admin_cost_payment_reversals r ON r.payment_id=p.id AND r.empresa_id=o.empresa_id WHERE o.empresa_id=$1 ${includeSalaries ? "" : `AND NOT ${salaryCostObligationSql("o")}`} GROUP BY o.id ORDER BY o.due_date,o.id`,
+    `SELECT o.id, o.cost_id, o.month, o.concept, o.amount_cents::text, o.due_date::text,
+            (o.cancelled_at IS NOT NULL) AS cancelled,
+            ${hasInstrumentLinks ? instrumentForObligation : "false"} AS instrumented,
+            COALESCE(SUM(p.amount_cents) FILTER (WHERE r.payment_id IS NULL),0)::text AS paid_cents
+     FROM admin_cost_obligations o
+     LEFT JOIN admin_cost_obligation_payments p ON p.obligation_id=o.id AND p.empresa_id=o.empresa_id
+     LEFT JOIN admin_cost_payment_reversals r ON r.payment_id=p.id AND r.empresa_id=o.empresa_id
+     WHERE o.empresa_id=$1 ${includeSalaries ? "" : `AND NOT ${salaryCostSql("o.cost_id", hasLedger)}`}
+     GROUP BY o.id ORDER BY o.due_date,o.id`,
     [companyId],
   );
 
