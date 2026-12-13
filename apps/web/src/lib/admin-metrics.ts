@@ -760,7 +760,7 @@ export async function getAccountsPayable(
         AND (fecha >= $2::date OR ($3::boolean AND categoria='cuenta_por_pagar'))
         AND (NOT $3::boolean OR active)
         AND monto-COALESCE(paid.amount,0) > 0
-        ${includeSalaries ? "" : `AND NOT ${salaryCostSql("'expense:' || service.id::text", hasLedger)}`}
+        AND NOT ${salaryCostSql("'expense:' || service.id::text", hasLedger)}
         AND ${projectedOperatingCostSql("service")}
       ORDER BY fecha ASC, id ASC
     `,

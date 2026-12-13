@@ -422,8 +422,10 @@ test("daily readers reconcile real payments, costs, currencies and due dates in 
         const { data } = await response.json();
         assert.ok(data.some(({ concept }) => concept === "Servicio de luz"));
         for (const name of ["Sueldo Luz", "Salario Bruno Díaz"]) {
-          assert.equal(data.some(({ concept }) => concept === name), includeSalaries && !paymentsEnabled, name);
+          assert.equal(data.some(({ concept }) => concept === name), false, `${name} must never be projected as a service`);
         }
+        assert.equal(data.some(({ source }) => source === "sueldo"), includeSalaries,
+          "salary-authorized users retain the canonical payroll obligation");
         assert.equal(data.some(({ provider }) => provider === "Sueldo Luz materializado"), includeSalaries && paymentsEnabled);
         assert.equal(data.some(({ concept }) => concept.includes("Bruno Díaz reservado")), includeSalaries);
       }
