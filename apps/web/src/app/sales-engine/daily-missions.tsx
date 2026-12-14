@@ -56,6 +56,7 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
   const [openActionsFor, setOpenActionsFor] = useState<string | null>(null);
   const [dismissMission, setDismissMission] = useState<CrmMission | null>(null);
   const [dismissError, setDismissError] = useState<string | null>(null);
+  const [completionError, setCompletionError] = useState<{ missionId: string; message: string } | null>(null);
   const visibleMissions = activeInbox
     ? missionsForInbox(missions, activeInbox)
     : activeLane === "prospectos" ? [] : missionsForLane(missions, activeLane);
@@ -74,6 +75,20 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
     }
     setDismissError(null);
     setDismissMission(null);
+  }
+
+  async function submitMissionCompletion(formData: FormData) {
+    const missionId = String(formData.get("missionKey") ?? "");
+    try {
+      const result = await completeSalesMissionAction(formData);
+      if (result.error) {
+        setCompletionError({ missionId, message: result.error });
+        return;
+      }
+      setCompletionError(null);
+    } catch {
+      setCompletionError({ missionId, message: "No se pudo guardar el recontacto. Intentá nuevamente." });
+    }
   }
 
   return (
@@ -189,7 +204,7 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
                       </>
                     )}
                     </div>
-                    <form action={completeSalesMissionAction} className="flex flex-wrap items-end gap-2 rounded-xl border border-[#cfe0f4] bg-[#f8fbff] p-2.5">
+                    <form action={submitMissionCompletion} className="flex flex-wrap items-end gap-2 rounded-xl border border-[#cfe0f4] bg-[#f8fbff] p-2.5">
                       <input name="missionKey" type="hidden" value={mission.id} />
                       <input name="kind" type="hidden" value={mission.kind} />
                       <input name="entityId" type="hidden" value={mission.entityId} />
@@ -202,6 +217,7 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
                         <input className="h-9 rounded-lg border border-[#cbd8e8] bg-white px-2 text-sm font-bold text-[#0f172a]" defaultValue={defaultNextFollowupOn} min={minFollowupOn} name="nextFollowupOn" required type="date" />
                       </label>
                       <Button size="sm" type="submit">Guardar</Button>
+                      {completionError?.missionId === mission.id ? <p className="basis-full rounded-lg border border-red-200 bg-red-50 p-2 text-xs font-bold text-red-800" role="alert">{completionError.message}</p> : null}
                     </form>
                   </div>
                 </li>

@@ -105,3 +105,16 @@ test("los presupuestos permiten cerrar su recontacto sin borrar el documento", (
   assert.match(missions, /El cliente rechazó el presupuesto/);
   assert.match(missions, /Eliminar recontacto/);
 });
+
+test("un administrador puede reprogramar cualquier presupuesto visible sin que la acción derribe la página", () => {
+  assert.match(source, /if \(input\.kind === "presupuesto"\)[\s\S]*assertQuoteAccess\(session, input\.entityId\)/);
+  assert.doesNotMatch(
+    source,
+    /if \(input\.kind === "presupuesto"\)[\s\S]*\(\$4::uuid\[\] IS NULL AND \(seller_id = \$3::uuid OR visible_to_all = true\)\)/,
+  );
+  assert.match(actions, /completeSalesMissionAction\(formData: FormData\): Promise<\{ error\?: string \}>/);
+  assert.match(actions, /No se pudo reprogramar la misión/);
+  assert.match(missions, /submitMissionCompletion/);
+  assert.match(missions, /No se pudo guardar el recontacto/);
+  assert.match(missions, /role="alert"/);
+});
