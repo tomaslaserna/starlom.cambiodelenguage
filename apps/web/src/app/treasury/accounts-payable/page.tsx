@@ -73,7 +73,9 @@ export default async function AccountsPayablePage({ searchParams }: AccountsPaya
         </Card>
 
         <div className="grid gap-3 md:grid-cols-3">
-          <StatCard label="Saldo abierto total" tone="warning" value={formatCurrency(payables.meta.total)} />
+          {payables.meta.byCurrency.map(({ currency, balance }) =>
+            <StatCard key={currency} label={`Saldo abierto ${currency}`} tone="warning" value={formatCurrency(balance, currency)} />,
+          )}
         </div>
 
         <Card className="overflow-hidden">
@@ -90,7 +92,7 @@ export default async function AccountsPayablePage({ searchParams }: AccountsPaya
                   <DataTableHead className="w-[16%]">Origen</DataTableHead>
                   <DataTableHead className="w-[23%]">Concepto</DataTableHead>
                   <DataTableHead className="w-[10%]">Estado</DataTableHead>
-                  <DataTableHead align="right" className="w-[12%]">Saldo</DataTableHead>
+                  <DataTableHead align="right" className="w-[12%]">Saldo o estimación</DataTableHead>
                   <DataTableHead align="right" className="w-[13%]">Programado</DataTableHead>
                   <DataTableHead align="center" className="w-[10%] px-2">Opciones</DataTableHead>
                 </DataTableRow>
@@ -103,26 +105,28 @@ export default async function AccountsPayablePage({ searchParams }: AccountsPaya
                     </DataTableCell>
                   </DataTableRow>
                 ) : (
-                  payables.data.map((item) => (
+                  payables.data.map((item) => {
+                    const currency = item.source === "echeq" ? item.currency : "ARS";
+                    return (
                     <DataTableRow key={`${item.source}-${item.id}`}>
                       <DataTableCell className="whitespace-nowrap">{formatDate(item.date)}</DataTableCell>
                       <DataTableCell className="break-words">{item.provider}</DataTableCell>
                       <DataTableCell>
                         <div className="break-words">{item.concept}</div>
                         <div className="mt-1 text-xs text-[color:var(--muted)]">
-                          Total {formatCurrency(item.total)} - pagado {formatCurrency(item.paid)}
+                          {currency ? <>Total {formatCurrency(item.total, currency)} · pagado {formatCurrency(item.paid, currency)}</> : "Moneda sin identificar"}
                         </div>
                       </DataTableCell>
                       <DataTableCell className="break-words">
-                        <StatusBadge tone="warning">{item.status}</StatusBadge>
+                        <StatusBadge tone="warning">{item.source === "sueldo" ? "Estimado" : item.status}</StatusBadge>
                       </DataTableCell>
                       <DataTableCell align="right" className="whitespace-nowrap font-mono text-xs">
-                        {formatCurrency(item.balance)}
+                        {currency ? formatCurrency(item.balance, currency) : "—"}
                       </DataTableCell>
                       <DataTableCell align="right" className="whitespace-nowrap font-mono text-xs">
                         {item.scheduledAmount > 0 ? (
                           <div>
-                            <div>{formatCurrency(item.scheduledAmount)}</div>
+                            <div>{currency ? formatCurrency(item.scheduledAmount, currency) : "—"}</div>
                             <div className="text-[color:var(--muted)]">{formatDate(item.scheduledDate)}</div>
                           </div>
                         ) : (
@@ -167,7 +171,8 @@ export default async function AccountsPayablePage({ searchParams }: AccountsPaya
                         )}
                       </DataTableCell>
                     </DataTableRow>
-                  ))
+                    );
+                  })
                 )}
               </DataTableBody>
           </DataTable>

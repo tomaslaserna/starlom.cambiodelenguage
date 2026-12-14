@@ -320,12 +320,13 @@ async function unifiedObligations(
   const rows = data
     .map((r) => {
       let kind = kinds[r.source] ?? "manual";
-      const costId = r.costId ?? (r.sourceObligationId ? costsById.get(String(r.sourceObligationId))?.costId : null);
+      const linkedCost = r.sourceObligationId ? costsById.get(String(r.sourceObligationId)) : undefined;
+      const costId = r.costId ?? linkedCost?.costId;
       if (r.source !== "echeq" && costId?.startsWith("salary:")) kind = "salary";
       if (r.source !== "echeq" && costId?.startsWith("expense:occasional:")) kind = "occasional";
       const id = String(r.id);
       const balance = r.amountUnknown ? null : cents(r.balance) / 100;
-      const bucket = dueBucket(r.date, balance === null || balance > 0, today, limit);
+      const bucket = r.source === "sueldo" ? "estimate" as const : dueBucket(r.date, balance === null || balance > 0, today, limit);
       const status = balance !== null && balance > 0 && r.paid > 0 ? "partial" : r.status;
       const currency = r.source === "echeq" ? (r.currency ?? null) : "ARS";
       const key = r.source + ":" + id;
@@ -334,7 +335,7 @@ async function unifiedObligations(
         id,
         kind,
         costId: costId ?? null,
-        salaryPeriod: r.source === "sueldo" ? today.slice(0, 7) : kind === "salary" ? costsById.get(id)?.month ?? null : null,
+        salaryPeriod: r.source === "sueldo" ? today.slice(0, 7) : costId?.startsWith("salary:") ? (linkedCost ?? costsById.get(id))?.month ?? null : null,
         source: r.source,
         sourceLabel: obligationLabels[kind],
         concept: r.concept,

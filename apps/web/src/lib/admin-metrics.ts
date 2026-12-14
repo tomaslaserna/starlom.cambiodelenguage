@@ -1,9 +1,8 @@
 import { stockMovementDeltaSql } from "@/lib/stock-balance-sql";
-import {readMonthlyExpenseObligations} from '@/lib/cost-obligations';
-import type { CostObligation } from "@/lib/cost-obligations-core";
+import { readCostObligations, type CostObligation } from "@/lib/cost-obligations-core";
 import { localDateIso } from "@/lib/timezone";
 import { validCustomerPaymentSql } from "@/lib/treasury-read";
-import { queryWithCompanyContext } from "@/lib/db";
+import { queryWithCompanyContext, withCompanyContext } from "@/lib/db";
 import { activeAccountMovementWhereSql } from "@/lib/accounts";
 import { fillYearMonths, type MonthlyPoint } from "@/lib/metrics-series";
 import { currentMonth, monthRange, shiftMonthKey } from "@/lib/month-range";
@@ -580,9 +579,12 @@ export async function getAccountsPayable(
   dailyCosts?: CostObligation[],
   { includeSalaries = true }: { includeSalaries?: boolean } = {},
 ) {
-  const schedules = await queryWithCompanyContext<{ available: boolean; cost_obligations_available: boolean; ledger: boolean }>(companyId,
+  const schedules = await queryWithCompanyContext<{ available: boolean; cost_obligations_available: boolean; cost_reversals_available: boolean; instrument_links: boolean; ledger: boolean }>(companyId,
     `SELECT to_regclass('public.admin_supplier_payment_operations') IS NOT NULL AS available,
             to_regclass('public.admin_cost_obligations') IS NOT NULL AS cost_obligations_available,
+            to_regclass('public.admin_cost_payment_reversals') IS NOT NULL AS cost_reversals_available,
+            EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public'
+              AND table_name='admin_outgoing_echeqs' AND column_name='source_type') AS instrument_links,
             to_regclass('public.admin_monthly_cost_ledger') IS NOT NULL AS ledger`, [], {cache:false});
   const hasLedger = schedules.rows[0].ledger;
   const purchases = await queryWithCompanyContext<{
@@ -642,8 +644,12 @@ export async function getAccountsPayable(
     beneficiary: string;
   }>(
     companyId,
-    `SELECT cheque.id::text, account.name AS provider, cheque.account_id::text, account.currency,
-            cheque.beneficiary, to_jsonb(cheque)->>'source_id' AS source_id, cheque.status AS cheque_status,
+    `SELECT cheque.id::text, account.name AS provider, cheque.account_id::text,
+            COALESCE(to_jsonb(cheque)->>'currency', account.currency) AS currency,
+            cheque.beneficiary,
+            CASE WHEN to_jsonb(cheque)->>'source_type' = 'cost_obligation'
+              THEN to_jsonb(cheque)->>'source_id' END AS source_id,
+            cheque.status AS cheque_status,
             'Débito E-cheq ' || cheque.cheque_number || ' · ' || cheque.beneficiary AS concept,
             cheque.amount::text AS balance, cheque.due_date::text AS date,
             CASE cheque.status WHEN 'accepted' THEN 'Aceptado' ELSE 'Emitido' END AS status
@@ -655,6 +661,7 @@ export async function getAccountsPayable(
         ${!includeSalaries && schedules.rows[0].cost_obligations_available ? `AND NOT EXISTS (
           SELECT 1 FROM admin_cost_obligations linked
           WHERE linked.empresa_id = cheque.empresa_id
+            AND to_jsonb(cheque)->>'source_type' = 'cost_obligation'
             AND linked.id = (to_jsonb(cheque)->>'source_id')::uuid
             AND ${salaryCostSql("linked.cost_id", hasLedger)}
         )` : ""}`,
@@ -768,14 +775,19 @@ export async function getAccountsPayable(
     { cache: includeSalaries },
   );
 
-  let costs = dailyCosts ?? await readMonthlyExpenseObligations(companyId, includeSalaries);
-  if (!includeSalaries && dailyCosts?.length) {
+  const { cost_obligations_available, cost_reversals_available, instrument_links } = schedules.rows[0];
+  let costs = dailyCosts ?? (cost_obligations_available && cost_reversals_available
+    ? await withCompanyContext(companyId, (tx) => readCostObligations(tx, companyId, instrument_links, includeSalaries))
+    : []);
+  const filterRestrictedCosts = !includeSalaries && dailyCosts !== undefined;
+  const filterLegacySalaryAliases = includeSalaries && dailyCosts === undefined && process.env.COST_OBLIGATIONS_ENABLED !== "true";
+  if (costs.length && (filterRestrictedCosts || filterLegacySalaryAliases)) {
     const { rows } = await queryWithCompanyContext<{ cost_id: string }>(companyId,
       `SELECT cost_id FROM unnest($2::text[]) AS supplied(cost_id)
-       WHERE NOT ${salaryCostSql("supplied.cost_id", hasLedger)}`,
-      [companyId, dailyCosts.map(({ costId }) => costId)], { cache: false });
+       WHERE ${filterLegacySalaryAliases ? "supplied.cost_id LIKE 'salary:%' OR " : ""}NOT ${salaryCostSql("supplied.cost_id", hasLedger)}`,
+      [companyId, costs.map(({ costId }) => costId)], { cache: false });
     const visibleIds = new Set(rows.map(({ cost_id }) => cost_id));
-    costs = dailyCosts.filter(({ costId }) => visibleIds.has(costId));
+    costs = costs.filter(({ costId }) => visibleIds.has(costId));
   }
   const expenseObligations = costs.filter((obligation) => !obligation.cancelled);
   const versionedPayroll = includeSalaries
@@ -865,11 +877,20 @@ export async function getAccountsPayable(
     })),
   ].sort((a, b) => String(a.date ?? "").localeCompare(String(b.date ?? "")));
 
+  const balanceByCurrency = new Map<string, number>([["ARS", 0]]);
+  for (const item of data) {
+    if (item.source === "sueldo") continue;
+    const currency = item.source === "echeq" ? item.currency : "ARS";
+    if (!currency) continue;
+    balanceByCurrency.set(currency, (balanceByCurrency.get(currency) ?? 0) + Math.round(item.balance * 100));
+  }
   return {
     data,
     meta: {
       count: data.length,
-      total: data.reduce((sum, item) => sum + item.balance, 0),
+      total: (balanceByCurrency.get("ARS") ?? 0) / 100,
+      byCurrency: [...balanceByCurrency].sort(([left], [right]) => left.localeCompare(right))
+        .map(([currency, cents]) => ({ currency, balance: cents / 100 })),
     },
   };
 }

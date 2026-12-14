@@ -43,6 +43,7 @@ const SAFE_ERRORS = [
   /^Obligación no encontrada$/,
   /^El importe de la obligación no está confirmado$/,
   /^Confirmá el pago anticipado del período salarial$/,
+  /^Sin permiso para pagar sueldos$/,
   /^Elegí una cuenta en pesos$/,
   /^La obligación ya está instrumentada/,
   /^El reintento tiene datos diferentes$/,
@@ -93,7 +94,7 @@ function parseDraft(formData: FormData): ObligationPaymentDraft {
     date,
     amount: String(formData.get("amount") ?? ""),
     expectedPaidCents: String(formData.get("expectedPaidCents") ?? ""),
-    ...(kind === "cost" && formData.get("earlyPaymentConfirmed") === "on" ? { earlyPaymentConfirmed: true } : {}),
+    ...((kind === "cost" || kind === "echeq") && formData.get("earlyPaymentConfirmed") === "on" ? { earlyPaymentConfirmed: true } : {}),
     reference: String(formData.get("reference") ?? "").trim(),
   };
 }
@@ -200,7 +201,7 @@ export async function payObligationAction(
                  linked.cost_id AS source_cost_id
           FROM admin_outgoing_echeqs cheque
           LEFT JOIN admin_cost_obligations linked
-            ON linked.empresa_id=cheque.empresa_id AND linked.id=cheque.source_id
+            ON linked.empresa_id=cheque.empresa_id AND cheque.source_type='cost_obligation' AND linked.id=cheque.source_id
          WHERE cheque.empresa_id=$1 AND cheque.id=$2`, [session.companyId, draft!.obligationId]));
       const current = instrument.rows[0];
       if (!current || !["issued", "accepted"].includes(current.status))
@@ -213,6 +214,7 @@ export async function payObligationAction(
         echeqId: draft.obligationId,
         settlementDate: draft.date,
         allowNegativeConfirmed,
+        ...(draft.earlyPaymentConfirmed ? { earlyPaymentConfirmed: true } : {}),
       });
     }
     revalidateAdministration();

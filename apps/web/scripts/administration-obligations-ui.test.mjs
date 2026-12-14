@@ -238,7 +238,7 @@ test("a salary-linked E-cheq remains visible but hides payment without salary wr
 const salaryProjection = {
   ...obligations.rows[0], key: "sueldo:9", id: "9", costId: null, source: "sueldo",
   concept: "Sueldo base estimado · pendiente de confirmar", original: 800000, paid: 0, balance: 800000,
-  dueDate: "2026-12-01", bucket: "sevenDays", status: "sueldo", estimated: true,
+  dueDate: "2026-12-01", bucket: "estimate", status: "sueldo", estimated: true,
 };
 
 test("salary estimates show the earned month and the two confirmation options", () => {
@@ -261,6 +261,8 @@ test("salary estimates show the earned month and the two confirmation options", 
   assert.equal([...html.matchAll(/name="earlyPaymentConfirmed"/g)].length, 2);
   assert.match(html, /Pago parcial o total/);
   assert.doesNotMatch(html, /Dólares · USD/);
+  const debtsOnly = renderToStaticMarkup(createElement(ObligationsWorkspace, { ...props, filters: { due: "sevenDays" } }));
+  assert.doesNotMatch(debtsOnly, /Sueldo correspondiente a noviembre de 2026/);
 
   const atMonthEnd = renderToStaticMarkup(createElement(ObligationsWorkspace, { ...props, today: "2026-11-30" }));
   assert.doesNotMatch(atMonthEnd, /name="earlyPaymentConfirmed"/);
@@ -403,4 +405,88 @@ test("the audit route only requests salary receipts for a session with salary re
   allowSalaryRead = true;
   await AuditPage({ searchParams: Promise.resolve({}) });
   assert.deepEqual(calls, [["log", false], ["actions", false], ["log", true], ["actions", true]]);
+});
+
+
+test("early salary E-cheq confirmation is required and bound to the overdraft challenge", async () => {
+  const requests = [];
+  const actions = loadWebModule(resolve(webRoot, "src/app/administration/obligations/actions"), new Map([
+    ["next/cache", { revalidatePath: () => {} }],
+    ["@/lib/route-auth", {
+      ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION: {}, ADMIN_SALARIES_WRITE_PERMISSION: {}, ADMIN_TREASURY_WRITE_PERMISSION: {},
+      requireApiSession: async () => ({ companyId: 1, userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }),
+      requireSessionPermission: async () => {},
+    }],
+    ["@/lib/db", { withCompanyContext: async (_company, run) => run({ query: async () => ({
+      rows: [{ cost_id: "salary:9", source_cost_id: "salary:9", amount_cents: "27000000", account_id: "1", status: "issued" }],
+    }) }) }],
+    ["@/lib/finance", { settleOutgoingEcheq: async (_session, input) => {
+      requests.push(input);
+      if (!input.earlyPaymentConfirmed) throw Error("Confirmá el pago anticipado del período salarial");
+      if (!input.allowNegativeConfirmed) throw Error("Saldo insuficiente. Confirmá para dejar el saldo negativo.");
+    } }],
+    ["@/lib/timezone", { localDateIso: () => "2026-11-24" }],
+  ]));
+  const form = new FormData();
+  for (const [name, value] of Object.entries({
+    kind: "echeq", obligationId: "91", requestId: "81111111-1111-4111-8111-111111111112",
+    month: "2026-11", date: "2026-11-24", amount: "270.000,00", accountId: "1",
+    expectedPaidCents: "0", allowNegativeConfirmed: "on",
+  })) form.set(name, value);
+
+  assert.equal((await actions.payObligationAction(initialObligationPaymentState, form)).status, "error");
+  form.set("earlyPaymentConfirmed", "on");
+  const warning = await actions.payObligationAction(initialObligationPaymentState, form);
+  assert.equal(warning.status, "confirm-negative");
+  form.delete("earlyPaymentConfirmed");
+  assert.equal((await actions.payObligationAction(warning, form)).status, "error");
+  assert.equal(requests[2].allowNegativeConfirmed, false);
+  form.set("earlyPaymentConfirmed", "on");
+  assert.equal((await actions.payObligationAction(warning, form)).status, "success");
+  assert.equal(requests[3].allowNegativeConfirmed, true);
+});
+
+
+test("movement register route independently checks salary read access", async () => {
+  const calls = [];
+  const salaryRead = {};
+  const movementsRead = {};
+  const treasuryRead = {};
+  let includePayroll = false;
+  const MovementsPage = loadWebModule(resolve(webRoot, "src/app/treasury/movements/page"), new Map([
+    ["@/components/module-page", { ModulePage: "main" }],
+    ["@/components/pagination-links", { PaginationLinks: "nav" }],
+    ["@/lib/auth", { requireStaffSession: async () => ({ companyId: 1 }) }],
+    ["@/lib/page-auth", { requirePagePermission: async (_session, required) => assert.deepEqual(required, [movementsRead, treasuryRead]) }],
+    ["@/lib/route-auth", {
+      ADMIN_MOVEMENTS_READ_PERMISSION: movementsRead, ADMIN_TREASURY_READ_PERMISSION: treasuryRead,
+      ADMIN_SALARIES_READ_PERMISSION: salaryRead,
+      sessionAllows: async (_session, required) => {
+        assert.deepEqual(required, [salaryRead]);
+        return includePayroll;
+      },
+    }],
+    ["@/lib/finance", { getMovementRegister: async (options) => {
+      calls.push(options.includeSalaries);
+      return { data: [], meta: { total: 0, page: 1, totalPages: 1 } };
+    } }],
+  ])).default;
+  await MovementsPage({ searchParams: Promise.resolve({}) });
+  includePayroll = true;
+  await MovementsPage({ searchParams: Promise.resolve({}) });
+  assert.deepEqual(calls, [false, true]);
+});
+
+test("confirmed salary E-cheq shows the early confirmation for its earned period", () => {
+  const { ObligationsWorkspace } = loadWebModule(resolve(webRoot, "src/app/administration/obligations/obligations-workspace"));
+  const cheque = { ...obligations.rows[2], costId: "salary:9", salaryPeriod: "2026-11" };
+  const props = {
+    accounts: [{ id: "1", name: "Santander", currency: "ARS" }], canWrite: true, canWriteSalaries: true,
+    data: { ...obligations, rows: [cheque] }, month: "2026-11", requestIds: {},
+  };
+  const early = renderToStaticMarkup(createElement(ObligationsWorkspace, { ...props, today: "2026-11-24" }));
+  assert.match(early, /Confirmo el pago anticipado del período salarial 2026-11/);
+  assert.match(early, /name="earlyPaymentConfirmed"/);
+  const periodEnd = renderToStaticMarkup(createElement(ObligationsWorkspace, { ...props, today: "2026-11-30" }));
+  assert.doesNotMatch(periodEnd, /name="earlyPaymentConfirmed"/);
 });

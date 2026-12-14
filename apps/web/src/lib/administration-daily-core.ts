@@ -18,6 +18,7 @@ import {
 import {
   assertAdministrationWrite,
   assertObligationUninstrumented,
+  assertSalaryPaymentDate,
   createCostObligation,
   type CostSql,
 } from "./cost-obligations-core.ts";
@@ -345,6 +346,7 @@ export async function clearOutgoingEcheq(
   actor: string,
   raw: OutgoingClearInput,
   today: string,
+  canWriteSalaries = false,
 ) {
   const input = outgoingClearInput.parse(raw);
   dailyDate.parse(today);
@@ -359,12 +361,22 @@ export async function clearOutgoingEcheq(
     cleared_on: string | null;
     cheque_number: string;
     beneficiary: string;
+    salary_period: string | null;
   }>(
-    `SELECT account_id::text,(amount*100)::bigint::text AS amount_cents,status,cleared_on::text,cheque_number,beneficiary
-       FROM admin_outgoing_echeqs WHERE empresa_id=$1 AND id=$2 FOR UPDATE`,
+    `SELECT cheque.account_id::text,(cheque.amount*100)::bigint::text AS amount_cents,cheque.status,
+            cheque.cleared_on::text,cheque.cheque_number,cheque.beneficiary,
+            CASE WHEN linked.cost_id LIKE 'salary:%' THEN linked.month END AS salary_period
+       FROM admin_outgoing_echeqs cheque
+       LEFT JOIN admin_cost_obligations linked ON linked.empresa_id=cheque.empresa_id
+         AND cheque.source_type='cost_obligation' AND linked.id=cheque.source_id
+      WHERE cheque.empresa_id=$1 AND cheque.id=$2 FOR UPDATE OF cheque`,
     [companyId, input.echeqId],
   );
   const cheque = rows[0];
+  if (cheque?.salary_period) {
+    if (!canWriteSalaries) throw Error("Sin permiso para pagar sueldos");
+    assertSalaryPaymentDate(cheque.salary_period, input.settlementDate, input.earlyPaymentConfirmed);
+  }
   if (cheque?.status === "cleared" && cheque.cleared_on === input.settlementDate)
     return { id: input.echeqId };
   if (!cheque || !["issued", "accepted"].includes(cheque.status))

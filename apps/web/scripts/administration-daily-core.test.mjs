@@ -408,3 +408,27 @@ test("E-cheq replaces only the unpaid balance, blocks direct payment and reversa
   await assert.rejects(checkBlocked(), /cheq/i);
   assert.equal((await readCostObligations(db, 1))[0].balanceCents, 0);
 });
+
+
+test("salary E-cheq clearing requires salary authorization and explicit early confirmation", async (t) => {
+  const db = await setup(t);
+  const obligation = await db.transaction((tx) => createCostObligation(tx, 1, actor, {
+    costId: "salary:9", month: "2026-11", dueDate: "2026-12-01", expectedRevision: 0,
+    salaryConfirmed: true, payableCents: 80000000,
+  }, date));
+  const instrument = await db.transaction((tx) => instrumentObligationWithEcheq(tx, 1, actor, {
+    requestId: crypto.randomUUID(), obligationId: obligation.id, accountId: "1",
+    chequeNumber: "000013", beneficiary: "Empleado", dueDate: date, expectedPaidCents: 0,
+  }, date));
+  const clear = (earlyPaymentConfirmed, canWriteSalaries) => db.transaction((tx) => clearOutgoingEcheq(tx, 1, actor, {
+    echeqId: instrument.id, settlementDate: date, earlyPaymentConfirmed, allowNegativeConfirmed: true,
+  }, date, canWriteSalaries));
+  const movements = () => rows(db, "SELECT id FROM admin_treasury_movements WHERE source_type='outgoing_echeq_clearing'");
+
+  await assert.rejects(clear(true), /permiso/i);
+  await assert.rejects(clear(false, true), /pago anticipado/i);
+  assert.deepEqual(await movements(), []);
+  const approved = await clear(true, true);
+  assert.deepEqual(await clear(true, true), approved);
+  assert.equal((await movements()).length, 1);
+});

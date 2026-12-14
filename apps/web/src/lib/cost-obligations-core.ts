@@ -186,6 +186,12 @@ export async function createCostObligation(
   return { id };
 }
 
+export function assertSalaryPaymentDate(period: string, date: string, earlyPaymentConfirmed?: boolean) {
+  if (date < period + "-01") throw Error("La fecha de pago debe estar entre el inicio del período salarial y hoy");
+  if (date < lastDayOfMonth(period) && earlyPaymentConfirmed !== true)
+    throw Error("Confirmá el pago anticipado del período salarial");
+}
+
 export async function payCostObligation(
   tx: CostSql,
   companyId: number,
@@ -264,11 +270,7 @@ export async function payCostObligation(
   ).rows[0];
 
   if (!o) throw Error("Obligación no encontrada");
-  if (o.cost_id.startsWith("salary:")) {
-    if (input.date < o.month + "-01") throw Error("La fecha de pago debe estar entre el inicio del período salarial y hoy");
-    if (input.date < lastDayOfMonth(o.month) && input.earlyPaymentConfirmed !== true)
-      throw Error("Confirmá el pago anticipado del período salarial");
-  }
+  if (o.cost_id.startsWith("salary:")) assertSalaryPaymentDate(o.month, input.date, input.earlyPaymentConfirmed);
   await assertObligationUninstrumented(tx, companyId, o.id);
 
   const baseline = (
@@ -388,7 +390,7 @@ export async function payCostObligation(
 
 // A cleared cheque still discharges the source. A returned or cancelled one releases it.
 const instrumentForObligation = `EXISTS (SELECT 1 FROM admin_outgoing_echeqs e
-  WHERE e.empresa_id=o.empresa_id AND e.source_id=o.id AND e.status IN ('issued','accepted','cleared'))`;
+  WHERE e.empresa_id=o.empresa_id AND e.source_type='cost_obligation' AND e.source_id=o.id AND e.status IN ('issued','accepted','cleared'))`;
 
 export async function assertObligationUninstrumented(tx: CostSql, companyId: number, id: string) {
   const { rows } = await tx.query(`SELECT o.id FROM admin_cost_obligations o

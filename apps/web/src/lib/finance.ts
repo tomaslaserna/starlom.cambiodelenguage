@@ -18,6 +18,8 @@ import {
   type SalaryPlanInput,
 } from "@/lib/finance-inputs";
 import { parsePagination } from "@/lib/pagination";
+import { ADMIN_SALARIES_WRITE_PERMISSION, sessionAllows } from "@/lib/route-auth";
+import { SALARY_CONFIRMATION_AUDIT_ACTION } from "@/lib/salary-obligations";
 import { periodBounds, type Period } from "@/lib/period-range";
 import { localDateIso } from "@/lib/timezone";
 import { reconcileVendorCommissionsTx } from "@/lib/vendor-commissions";
@@ -861,7 +863,10 @@ export async function settleEcheq(session: AuthSession, input: {
 }
 
 export async function settleOutgoingEcheq(session: AuthSession, input: OutgoingClearInput) {
-  return withCompanyContext(session.companyId, tx => clearOutgoingEcheq(tx,session.companyId,session.userId,input,localDateIso()));
+  const canWriteSalaries = await sessionAllows(session, [ADMIN_SALARIES_WRITE_PERMISSION]);
+  return withCompanyContext(session.companyId, (tx) =>
+    clearOutgoingEcheq(tx, session.companyId, session.userId, input, localDateIso(), canWriteSalaries),
+  );
 }
 
 const CASH_MOVEMENT_ENTITY_TYPES = ["caja_entrada", "caja_salida", "pago", "compra_aprobada"];
@@ -961,6 +966,7 @@ export async function getCashMovements(input: {
 
 export async function getMovementRegister(input: {
   companyId: number;
+  includeSalaries?: boolean;
   type?: string | null;
   page?: string | null;
   pageSize?: string | null;
@@ -1008,7 +1014,7 @@ export async function getMovementRegister(input: {
                a.created_at AS sort_at
         FROM audit_log a
         LEFT JOIN profiles p ON p.id = a.actor_id
-        WHERE a.empresa_id = $1
+        WHERE a.empresa_id = $1 AND ($5::boolean OR a.action <> $6)
 
         UNION ALL
 
@@ -1031,7 +1037,7 @@ export async function getMovementRegister(input: {
       ORDER BY sort_at DESC
       LIMIT $3 OFFSET $4
     `,
-    [input.companyId, normalizedType, pagination.pageSize, pagination.offset],
+    [input.companyId, normalizedType, pagination.pageSize, pagination.offset, input.includeSalaries === true, SALARY_CONFIRMATION_AUDIT_ACTION],
   );
 
   const total = Number(rows.rows[0]?.total_count ?? 0);

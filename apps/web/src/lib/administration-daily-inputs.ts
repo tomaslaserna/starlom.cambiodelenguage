@@ -33,6 +33,7 @@ export const movementInput = z.strictObject({
 export const outgoingClearInput = z.strictObject({
   echeqId: accountId,
   settlementDate: dailyDate,
+  earlyPaymentConfirmed: z.boolean().default(false),
   allowNegativeConfirmed,
 });
 export type TreasuryMovementInput = z.input<typeof movementInput>;
