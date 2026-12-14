@@ -55,6 +55,7 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
   const [activeInbox, setActiveInbox] = useState<SalesInboxKey | null>(null);
   const [openActionsFor, setOpenActionsFor] = useState<string | null>(null);
   const [dismissMission, setDismissMission] = useState<CrmMission | null>(null);
+  const [dismissError, setDismissError] = useState<string | null>(null);
   const visibleMissions = activeInbox
     ? missionsForInbox(missions, activeInbox)
     : activeLane === "prospectos" ? [] : missionsForLane(missions, activeLane);
@@ -64,7 +65,12 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
   const urgent = visibleMissions.filter((mission) => mission.urgency === "ahora").length;
 
   async function submitRecontactDismissal(formData: FormData) {
-    await dismissCustomerRecontactAction(formData);
+    const result = await dismissCustomerRecontactAction(formData);
+    if (result.error) {
+      setDismissError(result.error);
+      return;
+    }
+    setDismissError(null);
     setDismissMission(null);
   }
 
@@ -160,6 +166,7 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
                             <Button
                               className="text-[#b42318]"
                               onClick={() => {
+                                setDismissError(null);
                                 setDismissMission(mission);
                                 setOpenActionsFor(null);
                               }}
@@ -223,6 +230,7 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
                   <span><strong className="block text-sm text-[#0f172a]">El cliente rechazó el servicio</strong><span className="mt-0.5 block text-xs leading-relaxed text-[#64748b]">No volverá a aparecer automáticamente como recontacto.</span></span>
                 </label>
               </fieldset>
+              {dismissError ? <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-800" role="alert">{dismissError}</p> : null}
               <div className="flex justify-end gap-2">
                 <Button onClick={() => setDismissMission(null)} type="button" variant="secondary">Cancelar</Button>
                 <Button type="submit">Confirmar eliminación</Button>

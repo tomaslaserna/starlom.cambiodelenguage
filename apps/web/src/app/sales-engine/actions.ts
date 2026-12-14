@@ -60,17 +60,24 @@ export async function completeSalesMissionAction(formData: FormData) {
   (await cookies()).set(`starlim-sound-${session.companyId}-${session.userId}`, "mission", { path: "/", sameSite: "lax", maxAge: 30 });
 }
 
-export async function dismissCustomerRecontactAction(formData: FormData) {
-  const session = await requireApiSession([{ resource: "crm", action: "ver" }]);
-  const reason = String(formData.get("reason") ?? "") as CustomerRecontactDismissalReason;
-  if (!DISMISSAL_REASONS.has(reason)) throw new ApiError(400, "Tipo de eliminación inválido");
-  await dismissCustomerRecontact(session, {
-    missionKey: String(formData.get("missionKey") ?? ""),
-    customerId: String(formData.get("customerId") ?? ""),
-    reason,
-  });
-  revalidatePath("/sales-engine");
-  (await cookies()).set(`starlim-sound-${session.companyId}-${session.userId}`, "mission", { path: "/", sameSite: "lax", maxAge: 30 });
+export async function dismissCustomerRecontactAction(formData: FormData): Promise<{ error?: string }> {
+  try {
+    const session = await requireApiSession([{ resource: "crm", action: "ver" }]);
+    const reason = String(formData.get("reason") ?? "") as CustomerRecontactDismissalReason;
+    if (!DISMISSAL_REASONS.has(reason)) throw new ApiError(400, "Tipo de eliminación inválido");
+    await dismissCustomerRecontact(session, {
+      missionKey: String(formData.get("missionKey") ?? ""),
+      customerId: String(formData.get("customerId") ?? ""),
+      reason,
+    });
+    revalidatePath("/sales-engine");
+    (await cookies()).set(`starlim-sound-${session.companyId}-${session.userId}`, "mission", { path: "/", sameSite: "lax", maxAge: 30 });
+    return {};
+  } catch (error) {
+    if (error instanceof ApiError) return { error: error.message };
+    console.error("No se pudo eliminar el recontacto", error);
+    return { error: "No se pudo eliminar el recontacto. Intentá nuevamente." };
+  }
 }
 
 export async function markProspectContactedAction(_state: { error?: string }, formData: FormData) {

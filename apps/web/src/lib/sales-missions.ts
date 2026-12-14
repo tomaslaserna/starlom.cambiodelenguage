@@ -10,7 +10,7 @@ import {
   type CustomerRecontactDismissalReason,
   type SalesMissionResolution,
 } from "@/lib/sales-mission-resolution";
-import { CUSTOMER_MISSION_LOOKUP_SQL } from "@/lib/sales-mission-queries";
+import { CUSTOMER_MISSION_LOOKUP_SQL, CUSTOMER_RECONTACT_HISTORY_SQL } from "@/lib/sales-mission-queries";
 import { localDateIso } from "@/lib/timezone";
 
 export type { CustomerRecontactDismissalReason, SalesMissionResolution } from "@/lib/sales-mission-resolution";
@@ -136,15 +136,7 @@ export async function dismissCustomerRecontact(session: AuthSession, input: Dism
 
   await withCompanyContext(session.companyId, async (client) => {
     const customer = await client.query<{ dates: string[] }>(
-      `SELECT COALESCE(array_agg(DISTINCT s.sale_date ORDER BY s.sale_date)
-                         FILTER (WHERE s.sale_date IS NOT NULL), '{}'::date[])::text[] AS dates
-         FROM clients c
-         LEFT JOIN sales s
-           ON s.client_id = c.id
-          AND s.empresa_id = c.empresa_id
-          AND ${normalizedOrderStatusSql("s")} = 'entregado'
-        WHERE c.id = $1::uuid AND c.empresa_id = $2 AND c.active = true
-        GROUP BY c.id`,
+      CUSTOMER_RECONTACT_HISTORY_SQL,
       [input.customerId, session.companyId],
     );
     if (!customer.rows[0]) throw new ApiError(404, "Cliente no encontrado");

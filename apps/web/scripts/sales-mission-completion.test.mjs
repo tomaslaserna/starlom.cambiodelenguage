@@ -75,6 +75,7 @@ test("la acción acepta únicamente los dos motivos aprobados para clientes", ()
   assert.match(actions, /service_rejected/);
   assert.match(actions, /dismissCustomerRecontact\(session/);
   assert.match(actions, /Tipo de eliminación inválido/);
+  assert.match(actions, /catch \(error\)[\s\S]*error instanceof ApiError[\s\S]*return \{ error: error\.message \}/);
 });
 
 test("las misiones de cliente concentran sus acciones en un menú y permiten eliminar el recontacto", () => {
@@ -89,6 +90,7 @@ test("las misiones de cliente concentran sus acciones en un menú y permiten eli
   assert.match(missions, /value="already_customer"/);
   assert.match(missions, /value="service_rejected"/);
   assert.match(missions, /mission\.phone \?/);
-  assert.match(missions, /await dismissCustomerRecontactAction\(formData\)[\s\S]*setDismissMission\(null\)/);
+  assert.match(missions, /await dismissCustomerRecontactAction\(formData\)[\s\S]*result\.error[\s\S]*setDismissMission\(null\)/);
+  assert.match(missions, /role="alert"/);
   assert.doesNotMatch(missions, /onSubmit=\{\(\) => setDismissMission\(null\)\}/);
 });
