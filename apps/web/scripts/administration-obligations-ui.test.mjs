@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { initialObligationPaymentState } from "../src/app/administration/obligations/state.ts";
 
 const require = createRequire(import.meta.url);
 const webRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -101,16 +102,16 @@ test("typed actions dispatch cost, supplier and E-cheq payments and preserve con
     result.set("accountId", "1"); result.set("date", "2026-11-24"); result.set("amount", "25.000,00"); result.set("expectedPaidCents", "3000000"); result.set("reference", "Pago parcial");
     return result;
   };
-  const cost = await actions.payObligationAction(actions.initialObligationPaymentState, form("cost", "11111111-1111-4111-8111-111111111111", "41111111-1111-4111-8111-111111111111"));
+  const cost = await actions.payObligationAction(initialObligationPaymentState, form("cost", "11111111-1111-4111-8111-111111111111", "41111111-1111-4111-8111-111111111111"));
   assert.equal(cost.status, "success");
   assert.equal(calls[0][0], "cost");
   assert.deepEqual(calls[0].at(-2), { obligationId: "11111111-1111-4111-8111-111111111111", requestId: "41111111-1111-4111-8111-111111111111", accountId: "1", date: "2026-11-24", amountCents: 2500000, expectedPaidCents: 3000000, allowNegativeConfirmed: false, reference: "Pago parcial" });
-  const supplier = await actions.payObligationAction(actions.initialObligationPaymentState, form("supplier", "22222222-2222-4222-8222-222222222222", "51111111-1111-4111-8111-111111111111"));
+  const supplier = await actions.payObligationAction(initialObligationPaymentState, form("supplier", "22222222-2222-4222-8222-222222222222", "51111111-1111-4111-8111-111111111111"));
   assert.equal(supplier.status, "success");
   assert.equal(calls[1][0], "supplier");
   assert.equal(calls[1].at(-2).expectedPaidCents, 3000000);
   const chequeForm = form("echeq", "91", "61111111-1111-4111-8111-111111111111"); chequeForm.set("amount", "270.000,00"); chequeForm.set("expectedPaidCents", "0");
-  const cheque = await actions.payObligationAction(actions.initialObligationPaymentState, chequeForm);
+  const cheque = await actions.payObligationAction(initialObligationPaymentState, chequeForm);
   assert.equal(cheque.status, "success");
   assert.equal(calls[2][0], "echeq");
   assert.deepEqual(calls[2].at(-1), { echeqId: "91", settlementDate: "2026-11-24", allowNegativeConfirmed: false });
@@ -131,7 +132,7 @@ test("negative obligation payment requires a signed retry and preserves values",
   const data = new FormData();
   for (const [key, value] of Object.entries({ kind: "cost", obligationId: "11111111-1111-4111-8111-111111111111", requestId: "41111111-1111-4111-8111-111111111111", month: "2026-11", accountId: "1", date: "2026-11-24", amount: "25.000,00", expectedPaidCents: "3000000", reference: "Pago parcial" })) data.set(key, value);
   data.set("allowNegativeConfirmed", "on");
-  const warning = await actions.payObligationAction(actions.initialObligationPaymentState, data);
+  const warning = await actions.payObligationAction(initialObligationPaymentState, data);
   assert.equal(warning.status, "confirm-negative");
   assert.ok(warning.confirmationToken);
   assert.equal(warning.values.amount, "25.000,00");
@@ -183,7 +184,7 @@ test("projected obligations dispatch through an authoritative typed command", as
   const actions = loadWebModule(resolve(webRoot, "src/app/administration/obligations/actions"), substitutes);
   const data = new FormData();
   for (const [key, value] of Object.entries({ kind: "projected", source: "impuesto", obligationId: "12", requestId: "71111111-1111-4111-8111-111111111111", month: "2026-11", accountId: "1", date: "2026-11-24", amount: "25.000,00", expectedPaidCents: "2500000", reference: "Pago parcial" })) data.set(key, value);
-  const result = await actions.payObligationAction(actions.initialObligationPaymentState, data);
+  const result = await actions.payObligationAction(initialObligationPaymentState, data);
   assert.equal(result.status, "success");
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].at(-2), { source: "impuesto", sourceId: "12", requestId: "71111111-1111-4111-8111-111111111111", accountId: "1", date: "2026-11-24", amountCents: 2500000, expectedPaidCents: 2500000, allowNegativeConfirmed: false, reference: "Pago parcial" });
@@ -205,7 +206,7 @@ test("a salary-linked E-cheq requires salary write permission", async () => {
   const actions = loadWebModule(resolve(webRoot, "src/app/administration/obligations/actions"), substitutes);
   const data = new FormData();
   for (const [key, value] of Object.entries({ kind: "echeq", obligationId: "91", requestId: "81111111-1111-4111-8111-111111111111", month: "2026-11", accountId: "1", date: "2026-11-24", amount: "270.000,00", expectedPaidCents: "0", reference: "" })) data.set(key, value);
-  const result = await actions.payObligationAction(actions.initialObligationPaymentState, data);
+  const result = await actions.payObligationAction(initialObligationPaymentState, data);
   assert.equal(result.status, "success");
   assert.ok(permissions.some((required) => required.includes(salaryPermission)));
 });

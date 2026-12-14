@@ -4,7 +4,8 @@ import { useActionState, useState } from "react";
 import { Button, Field, Input, MoneyInput, Select } from "@/components/ui";
 import type { TreasuryWorkspaceData } from "@/lib/administration-daily-read";
 import { AdministrationActionPanel } from "../administration-action-panel";
-import { initialTreasuryActionState, transferTreasuryFundsAction } from "./actions";
+import { transferTreasuryFundsAction } from "./actions";
+import { initialTreasuryActionState } from "./state";
 
 export function TransferPanel({ accounts, month, requestId, today }: { accounts: TreasuryWorkspaceData["accounts"]; month: string; requestId: string; today: string }) {
   const [open, setOpen] = useState(false);

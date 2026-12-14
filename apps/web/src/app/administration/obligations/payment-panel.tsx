@@ -3,7 +3,8 @@
 import { useActionState, useState } from "react";
 import type { UnifiedObligationsData } from "@/lib/administration-daily-read";
 import { AdministrationActionPanel } from "../administration-action-panel";
-import { initialObligationPaymentState, payObligationAction } from "./actions";
+import { payObligationAction } from "./actions";
+import { initialObligationPaymentState } from "./state";
 
 type Row = UnifiedObligationsData["rows"][number];
 type Account = { id: string; name: string; currency: string };

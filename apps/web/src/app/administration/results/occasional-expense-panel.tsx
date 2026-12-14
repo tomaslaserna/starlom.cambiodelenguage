@@ -5,8 +5,8 @@ import { Button, Field, Input, MoneyInput, Select, Textarea } from "@/components
 import { AdministrationActionPanel } from "../administration-action-panel";
 import {
   createOccasionalExpenseAction,
-  initialOccasionalExpenseState,
 } from "./actions";
+import { initialOccasionalExpenseState } from "./state";
 
 type TreasuryAccountOption = {
   id: string;

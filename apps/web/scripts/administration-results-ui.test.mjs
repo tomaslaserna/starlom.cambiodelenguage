@@ -7,6 +7,10 @@ import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import {
+  initialOccasionalExpenseState,
+  initialRecurringCostState,
+} from "../src/app/administration/results/state.ts";
 
 const require = createRequire(import.meta.url);
 const webRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -238,7 +242,7 @@ test("the occasional-expense action keeps validation errors inline and revalidat
     }],
     ["@/lib/timezone", { localDateIso: () => "2026-11-24" }],
   ]);
-  const { createOccasionalExpenseAction, initialOccasionalExpenseState } = loadWebModule(
+  const { createOccasionalExpenseAction } = loadWebModule(
     resolve(webRoot, "src/app/administration/results/actions"),
     substitutes,
   );
@@ -312,7 +316,7 @@ test("unexpected occasional-expense failures are logged server-side and hidden f
       }],
       ["@/lib/timezone", { localDateIso: () => "2026-11-24" }],
     ]);
-    const { createOccasionalExpenseAction, initialOccasionalExpenseState } = loadWebModule(
+    const { createOccasionalExpenseAction } = loadWebModule(
       resolve(webRoot, "src/app/administration/results/actions"),
       substitutes,
     );
@@ -367,7 +371,7 @@ test("recurring expense management rejects salary ids and sends expense commands
     ["@/lib/administration-daily-core", { createOccasionalExpense: async () => {} }],
     ["@/lib/timezone", { localDateIso: () => "2026-11-24" }],
   ]);
-  const { manageRecurringCostAction, initialRecurringCostState } = loadWebModule(
+  const { manageRecurringCostAction } = loadWebModule(
     resolve(webRoot, "src/app/administration/results/actions"),
     substitutes,
   );
@@ -440,7 +444,7 @@ test("recurring expense management initializes the authoritative ledger inline w
     ["@/lib/administration-daily-core", { createOccasionalExpense: async () => {} }],
     ["@/lib/timezone", { localDateIso: () => "2026-11-24" }],
   ]);
-  const { manageRecurringCostAction, initialRecurringCostState } = loadWebModule(
+  const { manageRecurringCostAction } = loadWebModule(
     resolve(webRoot, "src/app/administration/results/actions"),
     substitutes,
   );

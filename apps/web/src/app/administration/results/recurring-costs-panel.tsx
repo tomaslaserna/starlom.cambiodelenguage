@@ -4,9 +4,9 @@ import { useActionState, useState } from "react";
 import { Button, Input, StatusBadge } from "@/components/ui";
 import { formatCurrency } from "@/lib/format";
 import {
-  initialRecurringCostState,
   manageRecurringCostAction,
 } from "./actions";
+import { initialRecurringCostState } from "./state";
 
 export type RecurringCostManagement = {
   canInitialize: boolean;

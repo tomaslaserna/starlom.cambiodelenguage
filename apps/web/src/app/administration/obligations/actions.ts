@@ -20,27 +20,9 @@ import {
   type TreasuryOverdraftBinding,
 } from "@/lib/treasury-overdraft-challenge.server";
 import { administrationPaths, validAdministrationMonth } from "../administration-routes";
+import type { ObligationPaymentDraft, ObligationPaymentState } from "./state";
 
 type PaymentKind = "cost" | "supplier" | "echeq" | "projected";
-export type ObligationPaymentDraft = {
-  kind: PaymentKind;
-  source: "" | "impuesto" | "servicio" | "manual";
-  obligationId: string;
-  requestId: string;
-  month: string;
-  accountId: string;
-  date: string;
-  amount: string;
-  expectedPaidCents: string;
-  reference: string;
-};
-export type ObligationPaymentState = {
-  status: "idle" | "error" | "confirm-negative" | "success";
-  message: string;
-  confirmationToken?: string;
-  values?: ObligationPaymentDraft;
-};
-export const initialObligationPaymentState: ObligationPaymentState = { status: "idle", message: "" };
 
 const SAFE_ERRORS = [
   /^Saldo insuficiente\. Confirmá para dejar el saldo negativo\.$/,

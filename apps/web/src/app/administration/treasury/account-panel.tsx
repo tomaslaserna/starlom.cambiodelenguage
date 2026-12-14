@@ -4,7 +4,8 @@ import { useActionState, useState } from "react";
 import { Button, Field, Input, Select } from "@/components/ui";
 import type { TreasuryWorkspaceData } from "@/lib/administration-daily-read";
 import { AdministrationActionPanel } from "../administration-action-panel";
-import { initialTreasuryActionState, saveTreasuryAccountAction } from "./actions";
+import { saveTreasuryAccountAction } from "./actions";
+import { initialTreasuryActionState } from "./state";
 
 type Account = TreasuryWorkspaceData["accounts"][number];
 

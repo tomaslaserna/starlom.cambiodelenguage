@@ -20,19 +20,7 @@ import {
 } from "@/lib/route-auth";
 import { localDateIso } from "@/lib/timezone";
 import { administrationPaths, validAdministrationMonth } from "../administration-routes";
-
-export type OccasionalExpenseActionState = {
-  status: "idle" | "error" | "success";
-  message: string;
-};
-
-export const initialOccasionalExpenseState: OccasionalExpenseActionState = {
-  status: "idle",
-  message: "",
-};
-
-export type RecurringCostActionState = OccasionalExpenseActionState;
-export const initialRecurringCostState: RecurringCostActionState = initialOccasionalExpenseState;
+import type { OccasionalExpenseActionState, RecurringCostActionState } from "./state";
 
 const SAFE_ERRORS = [
   /^Ingresá /,

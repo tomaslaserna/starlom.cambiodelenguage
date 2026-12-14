@@ -4,7 +4,8 @@ import { useActionState, useState } from "react";
 import { Button, Field, Input, MoneyInput, Select, Textarea } from "@/components/ui";
 import type { TreasuryWorkspaceData } from "@/lib/administration-daily-read";
 import { AdministrationActionPanel } from "../administration-action-panel";
-import { createManualOutflowAction, initialTreasuryActionState } from "./actions";
+import { createManualOutflowAction } from "./actions";
+import { initialTreasuryActionState } from "./state";
 
 export function MovementPanel({ accounts, month, requestId, today }: { accounts: TreasuryWorkspaceData["accounts"]; month: string; requestId: string; today: string }) {
   const [open, setOpen] = useState(false);

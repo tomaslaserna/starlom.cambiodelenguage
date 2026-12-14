@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { initialTreasuryActionState } from "../src/app/administration/treasury/state.ts";
 
 const require = createRequire(import.meta.url);
 const webRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -127,7 +128,7 @@ test("Treasury actions use authoritative commands, preserve the selected month, 
   movement.set("concept", "Flete");
   movement.set("notes", "Viaje especial");
   movement.set("allowNegativeConfirmed", "on");
-  const warning = await actions.createManualOutflowAction(actions.initialTreasuryActionState, movement);
+  const warning = await actions.createManualOutflowAction(initialTreasuryActionState, movement);
   assert.equal(warning.status, "confirm-negative");
   assert.match(warning.message, /saldo negativo/i);
   assert.ok(warning.confirmationToken, "The server must issue a signed confirmation challenge");
@@ -161,7 +162,7 @@ test("Treasury actions use authoritative commands, preserve the selected month, 
   const wrongMonth = new FormData();
   for (const [key, value] of movement.entries()) wrongMonth.set(key, value);
   wrongMonth.set("date", "2026-12-01");
-  const rejected = await actions.createManualOutflowAction(actions.initialTreasuryActionState, wrongMonth);
+  const rejected = await actions.createManualOutflowAction(initialTreasuryActionState, wrongMonth);
   assert.equal(rejected.status, "error");
   assert.match(rejected.message, /período seleccionado/i);
   assert.equal(calls.length, 1);
@@ -169,7 +170,7 @@ test("Treasury actions use authoritative commands, preserve the selected month, 
   const future = new FormData();
   for (const [key, value] of movement.entries()) future.set(key, value);
   future.set("date", "2026-11-25");
-  const futureRejected = await actions.createManualOutflowAction(actions.initialTreasuryActionState, future);
+  const futureRejected = await actions.createManualOutflowAction(initialTreasuryActionState, future);
   assert.equal(futureRejected.status, "error");
   assert.match(futureRejected.message, /fecha del movimiento no puede ser futura/i);
   assert.equal(calls.length, 1);
@@ -183,7 +184,7 @@ test("Treasury actions use authoritative commands, preserve the selected month, 
   transfer.set("amount", "3.000,00");
   transfer.set("concept", "Caja chica");
   transfer.set("allowNegativeConfirmed", "on");
-  const transferWarning = await actions.transferTreasuryFundsAction(actions.initialTreasuryActionState, transfer);
+  const transferWarning = await actions.transferTreasuryFundsAction(initialTreasuryActionState, transfer);
   assert.equal(transferWarning.status, "confirm-negative");
   assert.equal(calls.length, 1);
   const transferSaved = await actions.transferTreasuryFundsAction(transferWarning, transfer);
