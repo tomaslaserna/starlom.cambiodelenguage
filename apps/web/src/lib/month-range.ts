@@ -29,3 +29,9 @@ export function monthRange(month: string): MonthRange {
   const endExclusive = `${String(nextYear).padStart(4, "0")}-${String(nextMonth).padStart(2, "0")}-01`;
   return { month: normalized, start, endExclusive };
 }
+
+export function lastDayOfMonth(month: string) {
+  const date = new Date(`${monthRange(month).endExclusive}T00:00:00Z`);
+  date.setUTCDate(0);
+  return date.toISOString().slice(0, 10);
+}

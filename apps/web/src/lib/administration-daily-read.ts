@@ -290,7 +290,7 @@ async function unifiedObligations(
       .filter((r) => r.sourceObligationId && ["issued", "accepted", "cleared"].includes(r.status))
       .map((r) => [r.sourceObligationId, String(r.id)]),
   );
-  const linkedCostIds = new Map(costs.map((cost) => [String(cost.id), cost.costId]));
+  const costsById = new Map(costs.map((cost) => [String(cost.id), cost]));
   const end = new Date(today + "T12:00:00Z");
   end.setUTCDate(end.getUTCDate() + 7);
   const limit = end.toISOString().slice(0, 10);
@@ -320,7 +320,7 @@ async function unifiedObligations(
   const rows = data
     .map((r) => {
       let kind = kinds[r.source] ?? "manual";
-      const costId = r.costId ?? (r.sourceObligationId ? linkedCostIds.get(String(r.sourceObligationId)) : null);
+      const costId = r.costId ?? (r.sourceObligationId ? costsById.get(String(r.sourceObligationId))?.costId : null);
       if (r.source !== "echeq" && costId?.startsWith("salary:")) kind = "salary";
       if (r.source !== "echeq" && costId?.startsWith("expense:occasional:")) kind = "occasional";
       const id = String(r.id);
@@ -334,6 +334,7 @@ async function unifiedObligations(
         id,
         kind,
         costId: costId ?? null,
+        salaryPeriod: r.source === "sueldo" ? today.slice(0, 7) : kind === "salary" ? costsById.get(id)?.month ?? null : null,
         source: r.source,
         sourceLabel: obligationLabels[kind],
         concept: r.concept,
@@ -355,9 +356,10 @@ async function unifiedObligations(
       };
     })
     .sort((a, b) => (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999") || a.key.localeCompare(b.key));
+  const debtRows = rows.filter((row) => row.source !== "sueldo");
   function totalFor(currency: string, bucket?: DueBucket, estimatesOnly = false) {
     if (!schema.costs) return null;
-    const group = rows.filter(
+    const group = (estimatesOnly ? rows : debtRows).filter(
       (r) =>
         r.bucket !== "closed" &&
         (!estimatesOnly || r.estimated) &&
@@ -379,7 +381,7 @@ async function unifiedObligations(
     byCurrency: [...new Set(rows.map((r) => r.currency).filter((c) => c !== null))]
       .sort()
       .map((currency) => ({ currency, balance: totalFor(currency) })),
-    next: rows.find((r) => r.bucket === "today" || r.bucket === "sevenDays" || r.bucket === "later") ?? null,
+    next: debtRows.find((r) => r.bucket === "today" || r.bucket === "sevenDays" || r.bucket === "later") ?? null,
     sourceLabel: "Obligaciones pendientes",
     href,
   };
@@ -415,7 +417,7 @@ export function readAdministrationOverview(
     const obligations = debts.total;
     const salaryComplete = includeSalaries;
     const missingObligationRegister = debts.qualityIssues.some((issue) => issue.kind === "costObligations");
-    const openDebtRows = debts.rows.filter((row) => row.bucket !== "closed");
+    const openDebtRows = debts.rows.filter((row) => row.bucket !== "closed" && row.source !== "sueldo");
     const availability = {
       available: !arsTreasury
         ? ("no-ars-account" as const)
@@ -451,8 +453,8 @@ export function readAdministrationOverview(
         ? null
         : sumCents([cents(available), cents(receivables), cents(stock), -cents(obligations)]) / 100;
     const priorities: Priority[] = [];
-    for (const r of debts.rows) {
-      if (r.bucket === "closed" || (r.bucket === "later" && r.balance !== null && r.currency !== null))
+    for (const r of openDebtRows) {
+      if (r.bucket === "later" && r.balance !== null && r.currency !== null)
         continue;
       const missing =
         r.balance === null

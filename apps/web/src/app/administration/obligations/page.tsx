@@ -41,6 +41,7 @@ export default async function AdministrationObligationsPage({ searchParams }: { 
     accounts={accounts}
     canWrite={canWrite}
     canWriteSalaries={canWriteSalaries}
+    canConfirmSalaries={canWritePayables && canWriteSalaries && isCurrentMonth}
     data={data}
     filters={{ type: single(params.type), due: single(params.due), beneficiary: single(params.beneficiary), account: single(params.account) }}
     month={month}

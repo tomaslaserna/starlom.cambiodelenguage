@@ -1,5 +1,6 @@
 import { queryWithCompanyContext } from "@/lib/db";
 import { parsePagination } from "@/lib/pagination";
+import { SALARY_CONFIRMATION_AUDIT_ACTION } from "@/lib/salary-obligations";
 
 const ACTION_LABELS: Record<string, string> = {
   "purchase.created": "Compra creada",
@@ -39,24 +40,27 @@ function summarizeChanges(data: unknown): string {
     .join(" | ");
 }
 
-export async function listAuditActions(companyId: number) {
+export async function listAuditActions(companyId: number, { includeSalaries = false } = {}) {
   const result = await queryWithCompanyContext<{ action: string }>(
     companyId,
-    `SELECT DISTINCT action FROM audit_log WHERE empresa_id = $1 AND action <> '' ORDER BY action ASC`,
-    [companyId],
+    `SELECT DISTINCT action FROM audit_log
+      WHERE empresa_id = $1 AND action <> '' AND ($2::boolean OR action <> $3)
+      ORDER BY action ASC`,
+    [companyId, includeSalaries, SALARY_CONFIRMATION_AUDIT_ACTION],
   );
   return result.rows.map((row) => ({ value: row.action, label: auditActionLabel(row.action) }));
 }
 
 export async function listAuditLog(input: {
   companyId: number;
+  includeSalaries?: boolean;
   action?: string | null;
   page?: string | null;
   pageSize?: string | null;
 }) {
   const pagination = parsePagination(input);
-  const params: unknown[] = [input.companyId];
-  const filters = ["a.empresa_id = $1"];
+  const params: unknown[] = [input.companyId, input.includeSalaries === true, SALARY_CONFIRMATION_AUDIT_ACTION];
+  const filters = ["a.empresa_id = $1", "($2::boolean OR a.action <> $3)"];
 
   const action = input.action?.trim() ?? "";
   if (action) {

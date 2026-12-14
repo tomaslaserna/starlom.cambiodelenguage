@@ -32,7 +32,7 @@ async function setup() {
     ),
   );
   await db.exec(readFileSync("../../supabase/migrations/20261125164631_administration_payment_lifecycle.sql", "utf8"));
-  for (const migration of ["20261016130345_outgoing_echeqs", "20261213183308_administration_daily_workspace"]) {
+  for (const migration of ["20261016130345_outgoing_echeqs", "20261214152010_administration_daily_workspace"]) {
     await db.exec(readFileSync(`../../supabase/migrations/${migration}.sql`, "utf8"));
   }
   return db;
@@ -340,7 +340,8 @@ test('salary requires a confirmed amount and excludes bonus and charges from cas
  await assert.rejects(db.transaction(tx=>create(tx,{costId:'salary:9'})),/confirm/i);
  const o=await db.transaction(tx=>create(tx,{costId:'salary:9',salaryConfirmed:true,payableCents:75000000,salaryNote:'Descuentos según liquidación revisada'}));
  assert.equal((await readCostObligations(db,1))[0].amountCents,75000000);
- await db.transaction(tx=>pay(tx,o.id,{amountCents:75000000}));
+ await assert.rejects(db.transaction(tx=>pay(tx,o.id,{amountCents:75000000})),/confirm.*anticipado/i);
+ await db.transaction(tx=>pay(tx,o.id,{amountCents:75000000,earlyPaymentConfirmed:true}));
  assert.equal((await readCostObligations(db,1))[0].balanceCents,0);
  assert.equal((await db.query("select amount::text from admin_treasury_movements where source_type='monthly_cost_payment'")).rows[0].amount,'750000.00');
  assert.equal((await db.query('select state from admin_monthly_cost_ledger')).rows[0].state.costs.find(c=>c.id==="salary:9").versions[0].amountCents,80000000);

@@ -1,4 +1,5 @@
 import { assertTreasuryFunds, lockTreasuryAccounts } from "./treasury-funds.ts";
+import { lastDayOfMonth } from "./month-range.ts";
 import { readCostMonth } from "./monthly-costs.ts";
 import { salaryCostSql } from "./operating-cost-source.ts";
 
@@ -29,6 +30,7 @@ export type PayObligation = {
   amountCents: number;
   expectedPaidCents: number;
   existingMovementId?: string;
+  earlyPaymentConfirmed?: boolean;
   allowNegativeConfirmed?: boolean;
   reference?: string;
 };
@@ -75,6 +77,7 @@ export async function createCostObligation(
   input: CreateObligation,
   today: string,
   occasionalGrossCents?: number,
+  options?: { allowSalaryAboveBase: boolean },
 ) {
   company(companyId);
   uuid(actor);
@@ -122,7 +125,7 @@ export async function createCostObligation(
     throw Error("Importe bruto de gasto ocasional inválido");
   let payableCents = occasionalGrossCents ?? row.totalCents;
   if (row.source === "salary") {
-    if (input.salaryConfirmed !== true || !Number.isSafeInteger(input.payableCents) || input.payableCents! <= 0 || input.payableCents! > row.amountCents)
+    if (input.salaryConfirmed !== true || !Number.isSafeInteger(input.payableCents) || input.payableCents! <= 0 || (input.payableCents! > row.amountCents && !options?.allowSalaryAboveBase))
       throw Error("Confirmá el importe del sueldo a pagar, sin provisiones ni cargas");
     if (input.payableCents !== row.amountCents && (!input.salaryNote || input.salaryNote.trim().length < 5))
       throw Error("Indicá el motivo de la diferencia con el sueldo base");
@@ -219,6 +222,7 @@ export async function payCostObligation(
     amountCents: input.amountCents,
     expectedPaidCents: input.expectedPaidCents,
     existingMovementId: input.existingMovementId ?? null,
+    ...(input.earlyPaymentConfirmed === true ? { earlyPaymentConfirmed: true } : {}),
   };
 
   await tx.query("SELECT pg_advisory_xact_lock($1::integer,hashtext($2))", [
@@ -235,6 +239,7 @@ export async function payCostObligation(
 
   if (prior) {
     if (
+      payload.earlyPaymentConfirmed !== prior.request_payload.earlyPaymentConfirmed ||
       Object.keys(payload).some(
         (k) =>
           payload[k as keyof typeof payload] !==
@@ -251,13 +256,19 @@ export async function payCostObligation(
       amount_cents: string;
       concept: string;
       month: string;
+      cost_id: string;
     }>(
-      "SELECT id,amount_cents::text,concept,month FROM admin_cost_obligations WHERE empresa_id=$1 AND id=$2 AND cancelled_at IS NULL FOR UPDATE",
+      "SELECT id,amount_cents::text,concept,month,cost_id FROM admin_cost_obligations WHERE empresa_id=$1 AND id=$2 AND cancelled_at IS NULL FOR UPDATE",
       [companyId, input.obligationId],
     )
   ).rows[0];
 
   if (!o) throw Error("Obligación no encontrada");
+  if (o.cost_id.startsWith("salary:")) {
+    if (input.date < o.month + "-01") throw Error("La fecha de pago debe estar entre el inicio del período salarial y hoy");
+    if (input.date < lastDayOfMonth(o.month) && input.earlyPaymentConfirmed !== true)
+      throw Error("Confirmá el pago anticipado del período salarial");
+  }
   await assertObligationUninstrumented(tx, companyId, o.id);
 
   const baseline = (

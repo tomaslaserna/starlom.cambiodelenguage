@@ -27,7 +27,7 @@ import { projectedOperatingCostSql, salaryCostSql } from "./operating-cost-sourc
 import { localDateIso } from "./timezone.ts";
 import { assertTreasuryFunds, lockTreasuryAccounts } from "./treasury-funds.ts";
 
-async function auditedCommand<T extends Record<string, unknown>>(
+export async function auditedCommand<T extends Record<string, unknown>>(
   tx: CostSql,
   companyId: number,
   actor: string,

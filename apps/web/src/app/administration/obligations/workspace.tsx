@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CostPaymentWorkspace } from "@/lib/cost-obligations-read";
 import {SupplierPayments} from "./supplier-payments";
 import { PaymentCorrections } from "./payment-corrections";
+import { lastDayOfMonth } from "@/lib/month-range";
 import type { CostObligation } from "@/lib/cost-obligations-core";
 import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeader, DataTableRow } from "@/components/ui";
 import { MAX_COST_MONTH, MIN_COST_MONTH, validCostMonth } from "@/lib/cost-month";
@@ -50,7 +51,8 @@ export function CostObligationsWorkspace({
     [amount, setAmount] = useState(""),
     [mode, setMode] = useState("new"),
     [existing, setExisting] = useState(""),
-    [confirm, setConfirm] = useState(false);
+    [confirm, setConfirm] = useState(false),
+    [earlyConfirmed, setEarlyConfirmed] = useState(false);
   const lock = useRef(false),
     request = useRef("");
   const minimumMonth = data?.baselineMonth ?? MIN_COST_MONTH;
@@ -135,6 +137,7 @@ export function CostObligationsWorkspace({
   );
   const selectedCost = data.costs.find(c => c.id === creating);
   const isSalary = selectedCost?.source === "salary";
+  const earlySalaryPayment = paying?.costId.startsWith("salary:") && date < lastDayOfMonth(paying.month);
   const manual = data.movements.filter(
     (m) =>
       m.sourceType === "manual" && !m.linked &&
@@ -493,9 +496,13 @@ export function CostObligationsWorkspace({
                   Quedará pendiente {money(paying.balanceCents - cents(amount))}
                   . El costo mensual no cambia.
                 </p>
+                {earlySalaryPayment ? <label className="mt-3 flex items-start gap-2 text-sm">
+                  <input type="checkbox" checked={earlyConfirmed} onChange={(event) => setEarlyConfirmed(event.currentTarget.checked)} />
+                  Confirmo el pago anticipado del período salarial {paying.month}.
+                </label> : null}
                 <div className="mt-4 flex gap-3">
                   <button
-                    disabled={busy}
+                    disabled={busy || (earlySalaryPayment && !earlyConfirmed)}
                     className={primary}
                     onClick={async () => {
                       if (
@@ -507,6 +514,7 @@ export function CostObligationsWorkspace({
                           amountCents: cents(amount),
                           accountId: account,
                           date,
+                          earlyPaymentConfirmed: earlySalaryPayment && earlyConfirmed,
                           ...(mode === "existing"
                             ? { existingMovementId: existing }
                             : {}),
@@ -546,7 +554,7 @@ export function CostObligationsWorkspace({
                     cents(amount) > paying.balanceCents ||
                     (mode === "existing" && !existing)
                   }
-                  onClick={() => setConfirm(true)}
+                  onClick={() => { setEarlyConfirmed(false); setConfirm(true); }}
                 >
                   Revisar pago
                 </button>

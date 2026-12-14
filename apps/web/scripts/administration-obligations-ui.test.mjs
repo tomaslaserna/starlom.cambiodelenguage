@@ -233,3 +233,174 @@ test("a salary-linked E-cheq remains visible but hides payment without salary wr
   assert.match(html, /Requiere permiso para pagar sueldos/);
   assert.doesNotMatch(html, /<summary[^>]*>Pagar<\/summary>/);
 });
+
+
+const salaryProjection = {
+  ...obligations.rows[0], key: "sueldo:9", id: "9", costId: null, source: "sueldo",
+  concept: "Sueldo base estimado · pendiente de confirmar", original: 800000, paid: 0, balance: 800000,
+  dueDate: "2026-12-01", bucket: "sevenDays", status: "sueldo", estimated: true,
+};
+
+test("salary estimates show the earned month and the two confirmation options", () => {
+  const { ObligationsWorkspace } = loadWebModule(resolve(webRoot, "src/app/administration/obligations/obligations-workspace"));
+  const props = {
+    accounts: [{ id: "1", name: "Santander", currency: "ARS" }, { id: "2", name: "Dólares", currency: "USD" }],
+    canWrite: true, canConfirmSalaries: true, canWriteSalaries: true,
+    data: { ...obligations, rows: [salaryProjection, { ...obligations.rows[0], salaryPeriod: "2026-11" }] },
+    month: "2026-11", requestIds: {}, today: "2026-11-24",
+  };
+  const html = renderToStaticMarkup(createElement(ObligationsWorkspace, props));
+
+  assert.match(html, /Sueldo correspondiente a noviembre de 2026/);
+  assert.match(html, />Estimado</);
+  assert.match(html, /Confirmar como obligación/);
+  assert.match(html, /Confirmar y pagar/);
+  assert.match(html, /Período salarial/);
+  assert.match(html, /name="period" value="2026-11"/);
+  assert.match(html, /pago anticipado del período/);
+  assert.equal([...html.matchAll(/name="earlyPaymentConfirmed"/g)].length, 2);
+  assert.match(html, /Pago parcial o total/);
+  assert.doesNotMatch(html, /Dólares · USD/);
+
+  const atMonthEnd = renderToStaticMarkup(createElement(ObligationsWorkspace, { ...props, today: "2026-11-30" }));
+  assert.doesNotMatch(atMonthEnd, /name="earlyPaymentConfirmed"/);
+  const confirmOnly = renderToStaticMarkup(createElement(ObligationsWorkspace, { ...props, canWrite: false }));
+  assert.match(confirmOnly, /Confirmar como obligación/);
+  assert.doesNotMatch(confirmOnly, /Confirmar y pagar/);
+});
+
+test("salary action checks each permission and only accepts a signed overdraft retry for the same values", async () => {
+  const checked = [];
+  const transactions = [];
+  const updatedPaths = [];
+  const permissions = { payable: {}, salary: {}, treasury: {} };
+  let denied;
+  function check(required) {
+    checked.push(...required);
+    if (required.includes(denied)) throw Error("Sin permiso");
+  }
+  const actions = loadWebModule(resolve(webRoot, "src/app/administration/obligations/actions"), new Map([
+    ["next/cache", { revalidatePath: (path) => updatedPaths.push(path) }],
+    ["@/lib/route-auth", {
+      ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION: permissions.payable,
+      ADMIN_SALARIES_WRITE_PERMISSION: permissions.salary,
+      ADMIN_TREASURY_WRITE_PERMISSION: permissions.treasury,
+      requireApiSession: async (required) => { check(required); return { companyId: 1, userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }; },
+      requireSessionPermission: async (_session, required) => check(required),
+    }],
+    ["@/lib/finance", {}],
+    ["@/lib/db", { withCompanyContext: async (_company, run) => run({}) }],
+    ["@/lib/timezone", { localDateIso: () => "2026-11-24" }],
+    ["@/lib/salary-obligations", { confirmSalaryObligation: async (_tx, _company, _actor, input) => {
+      transactions.push(input);
+      if (input.payment && !input.payment.allowNegativeConfirmed) throw Error("Saldo insuficiente. Confirmá para dejar el saldo negativo.");
+      return { obligationId: "11111111-1111-4111-8111-111111111111", paidCents: input.payment?.amountCents ?? 0 };
+    } }],
+  ]));
+  const form = new FormData();
+  for (const [key, value] of Object.entries({
+    intent: "confirm", salaryCostId: "salary:9", period: "2026-11", amount: "800.000,00", expectedBaseCents: "80000000",
+    note: "", requestId: "22222222-2222-4222-8222-222222222222", date: "2026-11-24",
+    accountId: "1", paymentAmount: "300.000,00", reference: "Pago parcial", earlyPaymentConfirmed: "on",
+    allowNegativeConfirmed: "on",
+  })) form.set(key, value);
+  denied = permissions.treasury;
+  assert.equal((await actions.confirmSalaryAction(initialObligationPaymentState, form)).status, "success");
+  assert.deepEqual(checked, [permissions.payable, permissions.salary]);
+  assert.equal(transactions[0].payment, undefined);
+  assert.ok(updatedPaths.includes("/administration/obligations"));
+
+  form.set("intent", "pay");
+  assert.equal((await actions.confirmSalaryAction(initialObligationPaymentState, form)).status, "error");
+  assert.equal(transactions.length, 1);
+  denied = undefined;
+  const warning = await actions.confirmSalaryAction(initialObligationPaymentState, form);
+  assert.equal(warning.status, "confirm-negative");
+  assert.ok(warning.confirmationToken);
+  assert.equal(warning.values.paymentAmount, "300.000,00");
+  const intended = { accountId: "1", date: "2026-11-24", amountCents: 30000000, reference: "Pago parcial", allowNegativeConfirmed: false };
+  assert.deepEqual(transactions[1].payment, intended);
+
+  form.set("note", "Distinto");
+  const changed = await actions.confirmSalaryAction(warning, form);
+  assert.equal(changed.status, "confirm-negative");
+  assert.equal(transactions[2].payment.allowNegativeConfirmed, false);
+  form.set("note", "");
+  assert.equal((await actions.confirmSalaryAction(warning, form)).status, "success");
+  assert.deepEqual(transactions[3].payment, { ...intended, allowNegativeConfirmed: true });
+});
+
+
+test("an overdraft retry for a confirmed salary is bound to its early payment confirmation", async () => {
+  const calls = [];
+  const actions = loadWebModule(resolve(webRoot, "src/app/administration/obligations/actions"), new Map([
+    ["next/cache", { revalidatePath: () => {} }],
+    ["@/lib/route-auth", {
+      ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION: {}, ADMIN_SALARIES_WRITE_PERMISSION: {}, ADMIN_TREASURY_WRITE_PERMISSION: {},
+      requireApiSession: async () => ({ companyId: 1, userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }),
+      requireSessionPermission: async () => {},
+    }],
+    ["@/lib/db", { withCompanyContext: async (_company, run) => run({ query: async () => ({ rows: [{ cost_id: "salary:9" }] }) }) }],
+    ["@/lib/finance", {}],
+    ["@/lib/timezone", { localDateIso: () => "2026-11-24" }],
+    ["@/lib/cost-obligations-core", { payCostObligation: async (_tx, _company, _actor, input) => {
+      calls.push(input);
+      if (!input.earlyPaymentConfirmed) throw Error("Confirmá el pago anticipado del período salarial");
+      if (!input.allowNegativeConfirmed) throw Error("Saldo insuficiente. Confirmá para dejar el saldo negativo.");
+    } }],
+  ]));
+  const form = new FormData();
+  for (const [name, value] of Object.entries({
+    kind: "cost", obligationId: "11111111-1111-4111-8111-111111111111", requestId: "22222222-2222-4222-8222-222222222222",
+    month: "2026-11", date: "2026-11-24", amount: "300.000,00", accountId: "1", expectedPaidCents: "0",
+    allowNegativeConfirmed: "on",
+  })) form.set(name, value);
+
+  const denied = await actions.payObligationAction(initialObligationPaymentState, form);
+  assert.match(denied.message, /pago anticipado/);
+  form.set("earlyPaymentConfirmed", "on");
+  const warning = await actions.payObligationAction(initialObligationPaymentState, form);
+  assert.equal(warning.status, "confirm-negative");
+  assert.equal(warning.values.earlyPaymentConfirmed, true);
+  form.delete("earlyPaymentConfirmed");
+  assert.equal((await actions.payObligationAction(warning, form)).status, "error");
+  assert.equal(calls[2].allowNegativeConfirmed, false);
+  form.set("earlyPaymentConfirmed", "on");
+  assert.equal((await actions.payObligationAction(warning, form)).status, "success");
+  assert.equal(calls[3].allowNegativeConfirmed, true);
+});
+
+
+test("the audit route only requests salary receipts for a session with salary read permission", async () => {
+  const salaryRead = {};
+  const auditRead = {};
+  const calls = [];
+  const AuditPage = loadWebModule(resolve(webRoot, "src/app/admin/audit/page"), new Map([
+    ["@/components/module-page", { ModulePage: "main" }],
+    ["@/components/hr-navigation", { HrNavigation: "nav" }],
+    ["@/components/pagination-links", { PaginationLinks: "nav" }],
+    ["@/lib/auth", { requireStaffSession: async () => ({ companyId: 1 }) }],
+    ["@/lib/page-auth", { requirePagePermission: async (_session, required) => assert.deepEqual(required, [auditRead]) }],
+    ["@/lib/route-auth", {
+      ADMIN_MOVEMENTS_READ_PERMISSION: auditRead,
+      ADMIN_SALARIES_READ_PERMISSION: salaryRead,
+      sessionAllows: async (_session, required) => {
+        assert.deepEqual(required, [salaryRead]);
+        return allowSalaryRead;
+      },
+      sessionCanReadEmployees: async () => false,
+    }],
+    ["@/lib/audit", {
+      listAuditActions: async (_company, { includeSalaries }) => { calls.push(["actions", includeSalaries]); return []; },
+      listAuditLog: async ({ includeSalaries }) => {
+        calls.push(["log", includeSalaries]);
+        return { data: [], meta: { total: 0, totalPages: 1 } };
+      },
+    }],
+  ])).default;
+  let allowSalaryRead = false;
+  await AuditPage({ searchParams: Promise.resolve({}) });
+  allowSalaryRead = true;
+  await AuditPage({ searchParams: Promise.resolve({}) });
+  assert.deepEqual(calls, [["log", false], ["actions", false], ["log", true], ["actions", true]]);
+});

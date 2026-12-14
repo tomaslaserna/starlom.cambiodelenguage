@@ -12,6 +12,7 @@ import {
   requireApiSession,
   requireSessionPermission,
 } from "@/lib/route-auth";
+import { confirmSalaryObligation, type SalaryConfirmation } from "@/lib/salary-obligations";
 import { writeSupplierPayment } from "@/lib/supplier-payments-core";
 import { localDateIso } from "@/lib/timezone";
 import {
@@ -20,7 +21,7 @@ import {
   type TreasuryOverdraftBinding,
 } from "@/lib/treasury-overdraft-challenge.server";
 import { administrationPaths, validAdministrationMonth } from "../administration-routes";
-import type { ObligationPaymentDraft, ObligationPaymentState } from "./state";
+import type { ObligationPaymentDraft, ObligationPaymentState, SalaryConfirmationDraft, SalaryConfirmationState } from "./state";
 
 type PaymentKind = "cost" | "supplier" | "echeq" | "projected";
 
@@ -41,10 +42,17 @@ const SAFE_ERRORS = [
   /^Seleccioná una cuenta/,
   /^Obligación no encontrada$/,
   /^El importe de la obligación no está confirmado$/,
+  /^Confirmá el pago anticipado del período salarial$/,
   /^Elegí una cuenta en pesos$/,
   /^La obligación ya está instrumentada/,
   /^El reintento tiene datos diferentes$/,
   /^Este intento ya se registró con otros datos$/,
+];
+
+const SALARY_ERRORS = [
+  /^(?:Sin permiso|Acción de sueldo inválida|Sueldo base inválido|Importe inválido|Fecha inválida|Cuenta o movimiento inválido|Identificador de solicitud inválido)$/,
+  /^(?:Primero iniciá los costos mensuales|No se modifica el histórico anterior al inicio|El mes del costo está cerrado|El mes está cerrado|Sueldo no disponible para este período|El período salarial todavía no comenzó)$/,
+  /^(?:La estimación del sueldo cambió|El sueldo de este período ya está confirmado|Indicá el motivo de la diferencia|Confirmá el pago anticipado del período salarial|Hay pagos salariales anteriores|La nota debe tener|La referencia debe tener)/,
 ];
 
 function revalidateAdministration() {
@@ -85,6 +93,7 @@ function parseDraft(formData: FormData): ObligationPaymentDraft {
     date,
     amount: String(formData.get("amount") ?? ""),
     expectedPaidCents: String(formData.get("expectedPaidCents") ?? ""),
+    ...(kind === "cost" && formData.get("earlyPaymentConfirmed") === "on" ? { earlyPaymentConfirmed: true } : {}),
     reference: String(formData.get("reference") ?? "").trim(),
   };
 }
@@ -114,6 +123,7 @@ function binding(
       expectedPaidCents,
       reference: draft.reference,
       source: draft.source,
+      ...(draft.earlyPaymentConfirmed ? { earlyPaymentConfirmed: "on" } : {}),
     },
   };
 }
@@ -156,6 +166,7 @@ export async function payObligationAction(
           expectedPaidCents,
           allowNegativeConfirmed,
           reference: draft!.reference,
+          ...(draft!.earlyPaymentConfirmed ? { earlyPaymentConfirmed: true } : {}),
         }, today);
       });
     } else if (draft.kind === "supplier") {
@@ -217,6 +228,100 @@ export async function payObligationAction(
       };
     }
     if (safe) return { status: "error", message: safe, values: draft };
+    console.error(label, error);
+    return { status: "error", message: `${label}. Intentá nuevamente.`, values: draft };
+  }
+}
+
+export async function confirmSalaryAction(
+  state: SalaryConfirmationState,
+  formData: FormData,
+): Promise<SalaryConfirmationState> {
+  const label = "No se pudo confirmar el sueldo";
+  let draft: SalaryConfirmationDraft | undefined;
+  let challenge: TreasuryOverdraftBinding | undefined;
+  try {
+    const session = await requireApiSession([ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION]);
+    await requireSessionPermission(session, [ADMIN_SALARIES_WRITE_PERMISSION]);
+    const field = (name: string) => String(formData.get(name) ?? "");
+    const intent = field("intent");
+    if (intent !== "confirm" && intent !== "pay") throw Error("Acción de sueldo inválida");
+    if (intent === "pay") await requireSessionPermission(session, [ADMIN_TREASURY_WRITE_PERMISSION]);
+
+    draft = {
+      intent,
+      salaryCostId: field("salaryCostId"),
+      requestId: field("requestId"),
+      period: field("period"),
+      amount: field("amount"),
+      expectedBaseCents: field("expectedBaseCents"),
+      note: field("note").trim(),
+      date: field("date"),
+      accountId: field("accountId"),
+      paymentAmount: field("paymentAmount"),
+      reference: field("reference").trim(),
+      earlyPaymentConfirmed: formData.get("earlyPaymentConfirmed") === "on",
+    };
+    const today = localDateIso();
+    if (!validAdministrationMonth(draft.period)) throw Error("Revisá el mes seleccionado");
+    if (draft.period !== today.slice(0, 7)) throw Error("Los períodos anteriores son sólo de consulta");
+
+    const input: SalaryConfirmation = {
+      salaryCostId: draft.salaryCostId,
+      period: draft.period,
+      amountCents: cents(draft.amount),
+      expectedBaseCents: nonnegativeInteger(draft.expectedBaseCents, "Sueldo base"),
+      note: draft.note,
+      requestId: draft.requestId,
+    };
+    if (intent === "pay") {
+      const payment = {
+        accountId: draft.accountId,
+        date: draft.date,
+        amountCents: cents(draft.paymentAmount),
+        reference: draft.reference,
+      };
+      input.earlyPaymentConfirmed = draft.earlyPaymentConfirmed;
+      challenge = {
+        companyId: session.companyId,
+        userId: session.userId,
+        requestId: input.requestId,
+        operation: "obligation-salary",
+        values: {
+          salaryCostId: input.salaryCostId,
+          period: input.period,
+          amountCents: input.amountCents,
+          expectedBaseCents: input.expectedBaseCents,
+          note: input.note,
+          accountId: payment.accountId,
+          date: payment.date,
+          paymentAmountCents: payment.amountCents,
+          reference: payment.reference,
+          earlyPaymentConfirmed: draft.earlyPaymentConfirmed ? "on" : "",
+        },
+      };
+      input.payment = {
+        ...payment,
+        allowNegativeConfirmed: state.status === "confirm-negative"
+          && formData.get("allowNegativeConfirmed") === "on"
+          && Boolean(state.confirmationToken)
+          && verifyTreasuryOverdraftChallenge(state.confirmationToken!, challenge),
+      };
+    }
+    await withCompanyContext(session.companyId, (tx) => confirmSalaryObligation(tx, session.companyId, session.userId, input, today));
+    revalidateAdministration();
+    return { status: "success", message: intent === "pay" ? "Sueldo confirmado y pago registrado" : "Sueldo confirmado como obligación" };
+  } catch (error) {
+    const message = safeMessage(error) ?? (error instanceof Error && SALARY_ERRORS.some((pattern) => pattern.test(error.message)) ? error.message : null);
+    if (message === "Saldo insuficiente. Confirmá para dejar el saldo negativo." && challenge) {
+      return {
+        status: "confirm-negative",
+        message,
+        confirmationToken: issueTreasuryOverdraftChallenge(challenge),
+        values: draft,
+      };
+    }
+    if (message) return { status: "error", message, values: draft };
     console.error(label, error);
     return { status: "error", message: `${label}. Intentá nuevamente.`, values: draft };
   }

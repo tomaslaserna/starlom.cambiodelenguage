@@ -9,7 +9,8 @@ export type TreasuryOverdraftOperation =
   | "obligation-cost"
   | "obligation-supplier"
   | "obligation-echeq"
-  | "obligation-projected";
+  | "obligation-projected"
+  | "obligation-salary";
 
 export type TreasuryOverdraftBinding = {
   companyId: number;

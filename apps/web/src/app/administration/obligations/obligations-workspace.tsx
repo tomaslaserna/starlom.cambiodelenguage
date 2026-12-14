@@ -3,6 +3,7 @@ import type { UnifiedObligationsData } from "@/lib/administration-daily-read";
 import { formatDate } from "@/lib/format";
 import { administrationPaths } from "../administration-routes";
 import { PaymentPanel } from "./payment-panel";
+import { SalaryPaymentPanel } from "./salary-payment-panel";
 
 type Filters = { type?: string; due?: string; beneficiary?: string; account?: string };
 type Account = { id: string; name: string; currency: string };
@@ -13,8 +14,9 @@ function money(value: number | null, currency = "ARS") {
 }
 const bucketLabels: Record<string, string> = { overdue: "Vencida", today: "Vence hoy", sevenDays: "Próximos 7 días", later: "Próxima", undated: "Sin vencimiento", closed: "Cerrada / reemplazada" };
 
-export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = false, data, filters = {}, month, notice, readOnlyReason, requestIds, today }: {
+export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = false, canConfirmSalaries = canWrite && canWriteSalaries, data, filters = {}, month, notice, readOnlyReason, requestIds, today }: {
   accounts: Account[];
+  canConfirmSalaries?: boolean;
   canWrite: boolean;
   canWriteSalaries?: boolean;
   data: UnifiedObligationsData;
@@ -25,6 +27,7 @@ export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = fa
   requestIds: Record<string, string>;
   today: string;
 }) {
+  const monthLabel = new Intl.DateTimeFormat("es-AR", { month: "long", year: "numeric", timeZone: "UTC" });
   const rows = data.rows.filter((row) =>
     (!filters.type || row.kind === filters.type) &&
     (!filters.due || row.bucket === filters.due) &&
@@ -64,15 +67,34 @@ export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = fa
     </CardContent></Card>
 
     <section className="grid gap-3" aria-label="Lista de obligaciones">
-      {rows.length ? rows.map((row) => <article className={`grid gap-4 rounded-2xl border p-4 lg:grid-cols-[minmax(0,1fr)_auto] ${row.bucket === "closed" ? "border-slate-200 bg-slate-50 opacity-80" : "border-[color:var(--border)] bg-[color:var(--panel)]"}`} key={row.key}>
-        <div className="grid gap-3">
-          <div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex flex-wrap gap-2"><StatusBadge tone={row.bucket === "overdue" ? "danger" : row.bucket === "today" ? "warning" : row.bucket === "closed" ? "neutral" : "accent"}>{bucketLabels[row.bucket] ?? row.bucket}</StatusBadge><StatusBadge tone="neutral">{row.sourceLabel}</StatusBadge></div><h3 className="mt-2 font-black">{row.beneficiary}</h3><p className="text-sm text-[color:var(--muted)]">{row.concept}</p></div><div className="text-right"><strong className="text-lg tabular-nums">{money(row.balance, row.currency ?? "ARS")}</strong><p className="text-xs text-[color:var(--muted)]">{row.dueDate ? `Vence ${formatDate(row.dueDate)}` : "Sin vencimiento"}</p></div></div>
-          <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4"><div><dt className="text-xs text-[color:var(--muted)]">Original</dt><dd className="font-bold">{money(row.original, row.currency ?? "ARS")}</dd></div><div><dt className="text-xs text-[color:var(--muted)]">Pagado</dt><dd className="font-bold">{money(row.paid, row.currency ?? "ARS")}</dd></div><div><dt className="text-xs text-[color:var(--muted)]">Pendiente</dt><dd className="font-bold">{money(row.balance, row.currency ?? "ARS")}</dd></div><div><dt className="text-xs text-[color:var(--muted)]">Origen</dt><dd className="font-bold">{row.sourceLabel}</dd></div></dl>
-          {row.instrumentId ? <p className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm"><strong>Instrumentada con E-cheq #{row.instrumentId}.</strong> El pasivo se cuenta una sola vez; el E-cheq representa ahora el compromiso a cubrir.</p> : null}
-          {row.sourceObligationId ? <p className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">Este E-cheq reemplaza la obligación original #{row.sourceObligationId}; ambos quedan visibles para trazabilidad.</p> : null}
-        </div>
-        <div className="w-full lg:w-80">{canWrite && supported(row) ? <PaymentPanel accounts={accounts} month={month} requestId={requestIds[row.key]} row={row} today={today} /> : row.bucket === "closed" ? <p className="text-sm text-[color:var(--muted)]">No requiere otro pago.</p> : <p className="text-sm text-[color:var(--muted)]">{canWrite && row.costId?.startsWith("salary:") ? "Requiere permiso para pagar sueldos." : "Sólo lectura."}</p>}</div>
-      </article>) : <p className="rounded-xl border border-dashed border-[color:var(--border)] p-8 text-center text-sm text-[color:var(--muted)]">No hay obligaciones para estos filtros.</p>}
+      {rows.length ? rows.map((row) => {
+        const projectedSalary = row.source === "sueldo" && row.estimated;
+        const salaryPeriod = row.salaryPeriod ?? today.slice(0, 7);
+        const salaryPeriodLabel = projectedSalary ? monthLabel.format(new Date(`${salaryPeriod}-01T00:00:00Z`)) : "";
+        const salaryBase = row.original ?? 0;
+        const canConfirm = projectedSalary && canConfirmSalaries && !readOnlyReason
+          && salaryPeriod === month && salaryBase > 0 && row.bucket !== "closed";
+
+        return <article className={`grid gap-4 rounded-2xl border p-4 lg:grid-cols-[minmax(0,1fr)_auto] ${row.bucket === "closed" ? "border-slate-200 bg-slate-50 opacity-80" : "border-[color:var(--border)] bg-[color:var(--panel)]"}`} key={row.key}>
+          <div className="grid gap-3">
+            <div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex flex-wrap gap-2"><StatusBadge tone={row.bucket === "overdue" ? "danger" : row.bucket === "today" ? "warning" : row.bucket === "closed" ? "neutral" : "accent"}>{bucketLabels[row.bucket] ?? row.bucket}</StatusBadge><StatusBadge tone="neutral">{row.sourceLabel}</StatusBadge>{projectedSalary ? <StatusBadge tone="warning">Estimado</StatusBadge> : null}</div><h3 className="mt-2 font-black">{row.beneficiary}</h3><p className="text-sm text-[color:var(--muted)]">{projectedSalary ? `Sueldo correspondiente a ${salaryPeriodLabel}` : row.concept}</p></div><div className="text-right"><strong className="text-lg tabular-nums">{money(row.balance, row.currency ?? "ARS")}</strong><p className="text-xs text-[color:var(--muted)]">{row.dueDate ? `Vence ${formatDate(row.dueDate)}` : "Sin vencimiento"}</p></div></div>
+            <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4"><div><dt className="text-xs text-[color:var(--muted)]">Original</dt><dd className="font-bold">{money(row.original, row.currency ?? "ARS")}</dd></div><div><dt className="text-xs text-[color:var(--muted)]">Pagado</dt><dd className="font-bold">{money(row.paid, row.currency ?? "ARS")}</dd></div><div><dt className="text-xs text-[color:var(--muted)]">{projectedSalary ? "Pendiente de confirmar" : "Pendiente"}</dt><dd className="font-bold">{money(row.balance, row.currency ?? "ARS")}</dd></div><div><dt className="text-xs text-[color:var(--muted)]">Origen</dt><dd className="font-bold">{row.sourceLabel}</dd></div></dl>
+            {row.instrumentId ? <p className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm"><strong>Instrumentada con E-cheq #{row.instrumentId}.</strong> El pasivo se cuenta una sola vez; el E-cheq representa ahora el compromiso a cubrir.</p> : null}
+            {row.sourceObligationId ? <p className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">Este E-cheq reemplaza la obligación original #{row.sourceObligationId}; ambos quedan visibles para trazabilidad.</p> : null}
+          </div>
+          <div className="w-full lg:w-80">{canConfirm ? <SalaryPaymentPanel
+            accounts={accounts}
+            baseAmount={salaryBase}
+            beneficiary={row.beneficiary}
+            canPay={canWrite && canWriteSalaries}
+            period={salaryPeriod}
+            periodLabel={salaryPeriodLabel}
+            requestId={requestIds[row.key]}
+            salaryCostId={row.costId ?? `salary:${row.id}`}
+            today={today}
+          /> : canWrite && supported(row) ? <PaymentPanel accounts={accounts} month={month} requestId={requestIds[row.key]} row={row} today={today} /> : row.bucket === "closed" ? <p className="text-sm text-[color:var(--muted)]">No requiere otro pago.</p> : <p className="text-sm text-[color:var(--muted)]">{canWrite && row.costId?.startsWith("salary:") ? "Requiere permiso para pagar sueldos." : "Sólo lectura."}</p>}</div>
+        </article>;
+      }) : <p className="rounded-xl border border-dashed border-[color:var(--border)] p-8 text-center text-sm text-[color:var(--muted)]">No hay obligaciones para estos filtros.</p>}
     </section>
   </div>;
 }
