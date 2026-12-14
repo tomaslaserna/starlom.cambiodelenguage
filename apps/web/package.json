@@ -32,7 +32,7 @@
     "test:messaging-removal": "node --test scripts/messaging-removal.test.mjs",
     "test:polling-efficiency": "node --test scripts/polling-efficiency.test.mjs scripts/mercadopago-portal-wiring.test.mjs",
     "test:monthly-costs": "node --test scripts/monthly-cost*.test.mjs",
-    "test:administration-commitments": "node --test scripts/administration-contracts-migration.test.mjs scripts/supplier-echeqs-migration.test.mjs scripts/salary-obligations.test.mjs"
+    "test:administration-commitments": "node --test scripts/administration-contracts-migration.test.mjs scripts/supplier-echeqs-migration.test.mjs scripts/salary-obligations.test.mjs scripts/contract-schedule.test.mjs scripts/administration-contracts.test.mjs"
   },
   "dependencies": {
     "@ai-sdk/react": "^4.0.82",
