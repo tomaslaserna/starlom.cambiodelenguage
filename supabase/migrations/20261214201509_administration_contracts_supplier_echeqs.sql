@@ -34,7 +34,7 @@ CREATE TABLE public.admin_contracts (
   cancelled_at timestamptz,
   cancel_reason text,
   UNIQUE (empresa_id, id),
-  UNIQUE (empresa_id, id, currency),
+  UNIQUE (empresa_id, id, currency, treatment),
   CHECK (installment_count IS NOT NULL OR end_date IS NOT NULL),
   CHECK (next_unpaid_number <= installment_count),
   CHECK (amount_cents - principal_cents = interest_cents),
@@ -94,13 +94,15 @@ CREATE TABLE public.admin_contract_installments (
   CONSTRAINT admin_contract_installments_identity_key UNIQUE (empresa_id, contract_id, installment_number),
   CONSTRAINT admin_contract_installments_obligation_key UNIQUE (empresa_id, obligation_id),
   CHECK (amount_cents - principal_cents = interest_cents),
-  FOREIGN KEY (empresa_id, contract_id, currency) REFERENCES public.admin_contracts (empresa_id, id, currency),
+  FOREIGN KEY (empresa_id, contract_id, currency, treatment)
+    REFERENCES public.admin_contracts (empresa_id, id, currency, treatment),
   FOREIGN KEY (empresa_id, contract_id, revision_id) REFERENCES public.admin_contract_revisions (empresa_id, contract_id, id),
   FOREIGN KEY (empresa_id, obligation_id) REFERENCES public.admin_cost_obligations (empresa_id, id)
 );
 
 CREATE INDEX admin_contract_installments_company_due_idx ON public.admin_contract_installments (empresa_id, due_date);
-CREATE INDEX admin_contract_installments_currency_idx ON public.admin_contract_installments (empresa_id, contract_id, currency);
+CREATE INDEX admin_contract_installments_contract_terms_idx
+  ON public.admin_contract_installments (empresa_id, contract_id, currency, treatment);
 CREATE INDEX admin_contract_installments_revision_idx ON public.admin_contract_installments (empresa_id, contract_id, revision_id);
 CREATE INDEX admin_contract_installments_created_by_idx ON public.admin_contract_installments (created_by);
 CREATE INDEX admin_contract_installments_updated_by_idx ON public.admin_contract_installments (updated_by);

@@ -71,15 +71,15 @@ function insertRevision({ id = crypto.randomUUID(), contract = contractId, compa
 
 function insertInstallment({
   contract = contractId, company = 1, obligation = obligationId, status = "pending", number = 1,
-  currency = "ARS", amount = 10000, principal = 7000, interest = 3000, revision = null,
+  currency = "ARS", treatment = "debt_amortization", amount = 10000, principal = 7000, interest = 3000, revision = null,
 } = {}) {
   return db.query(
     `INSERT INTO admin_contract_installments
        (empresa_id, contract_id, obligation_id, installment_number, period, due_date, status, currency,
         treatment, revision_id, amount_cents, principal_cents, interest_cents, created_by)
-     VALUES ($1, $2, $3, $4, '2027-01', '2027-01-31', $5, $6, 'debt_amortization', $7, $8, $9, $10, $11)
+     VALUES ($1, $2, $3, $4, '2027-01', '2027-01-31', $5, $6, $7, $8, $9, $10, $11, $12)
      RETURNING id, created_at, updated_at`,
-    [company, contract, obligation, number, status, currency, revision, amount, principal, interest, actor],
+    [company, contract, obligation, number, status, currency, treatment, revision, amount, principal, interest, actor],
   );
 }
 
@@ -193,4 +193,12 @@ test("the runtime can manage current statuses and cannot rewrite paid or histori
   } finally {
     await db.exec("RESET ROLE");
   }
+});
+
+test("loan installments cannot expense principal by changing the treatment snapshot", async () => {
+  const { rows: [loan] } = await insertContract({ kind: "loan", treatment: "debt_amortization" });
+  await assert.rejects(
+    insertInstallment({ contract: loan.id, obligation: unlinkedObligationId, treatment: "expense" }),
+    { code: "23503" },
+  );
 });
