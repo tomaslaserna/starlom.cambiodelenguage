@@ -41,6 +41,11 @@ type DismissCustomerRecontactInput = {
   reason: CustomerRecontactDismissalReason;
 };
 
+type DismissQuoteRecontactInput = {
+  missionKey: string;
+  quoteId: string;
+};
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MISSION_PREFIX: Record<SalesMissionKind, string> = {
   lead: "lead",
@@ -163,6 +168,33 @@ export async function dismissCustomerRecontact(session: AuthSession, input: Dism
         notes,
         input.reason,
       ],
+    );
+  });
+}
+
+export async function dismissQuoteRecontact(session: AuthSession, input: DismissQuoteRecontactInput) {
+  if (!UUID_PATTERN.test(input.quoteId) || input.missionKey !== `quote-${input.quoteId}`) {
+    throw new ApiError(400, "Misión de presupuesto inválida");
+  }
+  await assertQuoteAccess(session, input.quoteId);
+
+  await withCompanyContext(session.companyId, async (client) => {
+    const quote = await client.query<{ customer_id: string | null }>(
+      `SELECT client_id::text AS customer_id
+         FROM quotes
+        WHERE id = $1::uuid AND empresa_id = $2 AND status = 'pendiente'
+        LIMIT 1`,
+      [input.quoteId, session.companyId],
+    );
+    if (!quote.rows[0]) throw new ApiError(404, "Presupuesto pendiente no encontrado");
+
+    await client.query(
+      `INSERT INTO sales_mission_completions
+         (empresa_id, seller_id, mission_key, mission_kind, entity_id,
+          customer_id, next_followup_on, notes, resolution)
+       VALUES ($1, $2::uuid, $3, 'presupuesto', $4::uuid,
+               $5::uuid, $6::date, 'Recontacto eliminado: el cliente rechazó el presupuesto.', 'service_rejected')`,
+      [session.companyId, session.userId, input.missionKey, input.quoteId, quote.rows[0].customer_id, localDateIso()],
     );
   });
 }

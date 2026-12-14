@@ -94,3 +94,14 @@ test("las misiones de cliente concentran sus acciones en un menú y permiten eli
   assert.match(missions, /role="alert"/);
   assert.doesNotMatch(missions, /onSubmit=\{\(\) => setDismissMission\(null\)\}/);
 });
+
+test("los presupuestos permiten cerrar su recontacto sin borrar el documento", () => {
+  assert.match(source, /dismissQuoteRecontact/);
+  assert.match(source, /mission_kind, entity_id[\s\S]*'presupuesto'/);
+  assert.match(source, /resolution[\s\S]*service_rejected/);
+  assert.doesNotMatch(source, /DELETE FROM quotes/);
+  assert.match(actions, /dismissQuoteRecontactAction/);
+  assert.match(missions, /mission\.kind === "presupuesto"/);
+  assert.match(missions, /El cliente rechazó el presupuesto/);
+  assert.match(missions, /Eliminar recontacto/);
+});

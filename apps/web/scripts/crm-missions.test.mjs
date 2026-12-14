@@ -221,6 +221,29 @@ test("un cliente que rechazó el servicio no vuelve a generar recontactos", () =
   assert.equal(missions.length, 0);
 });
 
+test("un presupuesto descartado deja de acumularse en la bandeja", () => {
+  const quoteId = "66666666-6666-4666-8666-666666666666";
+  const missions = buildCrmMissions({
+    clients: emptyClients,
+    leads: [],
+    quotes: {
+      vigentes: [{ id: quoteId, clientId: null, quoteNumber: "P-0999", clientName: "Prospecto descartado", total: 250000, issueDate: "2026-12-01", expirationDate: "2026-12-30", daysRemaining: 16, status: "pendiente", approvedThisMonth: false }],
+      por_vencer: [], vencidos: [], aceptados: [],
+    },
+    missionStates: {
+      [`quote-${quoteId}`]: {
+        missionKey: `quote-${quoteId}`,
+        lastCompletedAt: "2026-12-14T12:00:00Z",
+        nextFollowupOn: "2026-12-14",
+        purchaseAfterCompletion: false,
+        resolution: "service_rejected",
+      },
+    },
+    today: "2026-12-14",
+  });
+  assert.equal(missions.length, 0);
+});
+
 test("un cliente actual se oculta hasta completar su próximo ciclo de compra", () => {
   const customerId = "55555555-5555-4555-8555-555555555555";
   const clients = {

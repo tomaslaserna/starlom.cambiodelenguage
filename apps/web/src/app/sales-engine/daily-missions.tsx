@@ -8,7 +8,7 @@ import { formatCurrency } from "@/lib/format";
 import { missionsForInbox, missionsForLane } from "@/lib/crm-missions";
 import type { CrmMission, CrmMissionKind, CrmMissionLane, CrmMissionUrgency, SalesInboxKey } from "@/lib/crm-missions";
 import type { SharedProspectBase } from "@/lib/prospect-base";
-import { completeSalesMissionAction, dismissCustomerRecontactAction } from "./actions";
+import { completeSalesMissionAction, dismissCustomerRecontactAction, dismissQuoteRecontactAction } from "./actions";
 import { ProspectBasePanel } from "./prospect-base";
 
 const KIND_META: Record<CrmMissionKind, { label: string; icon: AppIconName; explanation: string }> = {
@@ -65,7 +65,9 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
   const urgent = visibleMissions.filter((mission) => mission.urgency === "ahora").length;
 
   async function submitRecontactDismissal(formData: FormData) {
-    const result = await dismissCustomerRecontactAction(formData);
+    const result = dismissMission?.kind === "presupuesto"
+      ? await dismissQuoteRecontactAction(formData)
+      : await dismissCustomerRecontactAction(formData);
     if (result.error) {
       setDismissError(result.error);
       return;
@@ -146,7 +148,7 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
                   <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className={cn("rounded-full px-2 py-1 text-[11px] font-extrabold", urgency.classes)}>{urgency.label}</span><span className="inline-flex items-center gap-1 text-xs font-bold text-[#64748b]"><AppIcon className="h-3.5 w-3.5" name={kind.icon} />Origen: {kind.label}</span>{mission.completedBefore ? <span className="rounded-full bg-[#e8f8f0] px-2 py-1 text-[11px] font-extrabold text-[#087a55]">Seguimiento recurrente</span> : null}</div><h3 className="mt-2 text-base font-extrabold text-[#0f172a]">{mission.title}</h3><p className="mt-0.5 text-sm font-semibold text-[#475569]">{mission.reason}</p><p className="mt-0.5 text-xs font-medium text-[#7a8798]">{mission.detail}</p></div>
                   <div className="grid gap-2 sm:col-start-2 xl:col-start-auto">
                     <div className="flex flex-wrap gap-2 xl:justify-end">
-                    {mission.kind === "cliente" ? (
+                    {mission.kind === "cliente" || mission.kind === "presupuesto" ? (
                       <div className="grid justify-items-end gap-2">
                         <Button
                           aria-expanded={openActionsFor === mission.id}
@@ -162,7 +164,7 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
                         {openActionsFor === mission.id ? (
                           <div className="grid min-w-48 gap-1 rounded-xl border border-[#cbd8e8] bg-white p-2 shadow-lg" role="menu">
                             {mission.phone ? <ButtonLink href={`https://wa.me/${mission.phone}`} rel="noreferrer" role="menuitem" size="sm" target="_blank" variant="secondary">WhatsApp</ButtonLink> : null}
-                            <ButtonLink href={mission.href} role="menuitem" size="sm" variant="secondary">Ficha 360°</ButtonLink>
+                            <ButtonLink href={mission.href} role="menuitem" size="sm" variant="secondary">{mission.kind === "cliente" ? "Ficha 360°" : mission.actionLabel}</ButtonLink>
                             <Button
                               className="text-[#b42318]"
                               onClick={() => {
@@ -214,12 +216,18 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
           <Card className="relative z-10 grid w-full max-w-lg gap-5 p-5 sm:p-6">
             <div>
               <h2 className="text-xl font-black text-[#0f172a]" id="dismiss-recontact-title">Eliminar recontacto</h2>
-              <p className="mt-1 text-sm font-medium text-[#64748b]">Indicá por qué {dismissMission.title.toLocaleLowerCase("es")} ya no debe aparecer en este ciclo.</p>
+              <p className="mt-1 text-sm font-medium text-[#64748b]">{dismissMission.kind === "presupuesto" ? "Cerrá esta oportunidad para que deje de acumularse en la bandeja. El presupuesto y su historial se conservan." : `Indicá por qué ${dismissMission.title.toLocaleLowerCase("es")} ya no debe aparecer en este ciclo.`}</p>
             </div>
             <form action={submitRecontactDismissal} className="grid gap-4">
               <input name="missionKey" type="hidden" value={dismissMission.id} />
+              <input name="entityId" type="hidden" value={dismissMission.entityId} />
               <input name="customerId" type="hidden" value={dismissMission.entityId} />
-              <fieldset className="grid gap-2">
+              {dismissMission.kind === "presupuesto" ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                  <strong className="block">El cliente rechazó el presupuesto</strong>
+                  <span className="mt-1 block text-xs leading-relaxed">Se elimina únicamente el recontacto. El documento seguirá disponible en Presupuestos.</span>
+                </div>
+              ) : <fieldset className="grid gap-2">
                 <legend className="mb-2 text-sm font-extrabold text-[#0f172a]">Motivo</legend>
                 <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-[#cbd8e8] p-3 hover:bg-[#f8fbff]">
                   <input className="mt-1 h-4 w-4 accent-[#075ac7]" name="reason" required type="radio" value="already_customer" />
@@ -229,7 +237,7 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
                   <input className="mt-1 h-4 w-4 accent-[#b42318]" name="reason" required type="radio" value="service_rejected" />
                   <span><strong className="block text-sm text-[#0f172a]">El cliente rechazó el servicio</strong><span className="mt-0.5 block text-xs leading-relaxed text-[#64748b]">No volverá a aparecer automáticamente como recontacto.</span></span>
                 </label>
-              </fieldset>
+              </fieldset>}
               {dismissError ? <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-800" role="alert">{dismissError}</p> : null}
               <div className="flex justify-end gap-2">
                 <Button onClick={() => setDismissMission(null)} type="button" variant="secondary">Cancelar</Button>

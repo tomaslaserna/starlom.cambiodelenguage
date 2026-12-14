@@ -17,6 +17,7 @@ import {
 import {
   completeSalesMission,
   dismissCustomerRecontact,
+  dismissQuoteRecontact,
   type CustomerRecontactDismissalReason,
   type SalesMissionKind,
 } from "@/lib/sales-missions";
@@ -76,6 +77,23 @@ export async function dismissCustomerRecontactAction(formData: FormData): Promis
   } catch (error) {
     if (error instanceof ApiError) return { error: error.message };
     console.error("No se pudo eliminar el recontacto", error);
+    return { error: "No se pudo eliminar el recontacto. Intentá nuevamente." };
+  }
+}
+
+export async function dismissQuoteRecontactAction(formData: FormData): Promise<{ error?: string }> {
+  try {
+    const session = await requireApiSession([{ resource: "crm", action: "ver" }]);
+    await dismissQuoteRecontact(session, {
+      missionKey: String(formData.get("missionKey") ?? ""),
+      quoteId: String(formData.get("entityId") ?? ""),
+    });
+    revalidatePath("/sales-engine");
+    (await cookies()).set(`starlim-sound-${session.companyId}-${session.userId}`, "mission", { path: "/", sameSite: "lax", maxAge: 30 });
+    return {};
+  } catch (error) {
+    if (error instanceof ApiError) return { error: error.message };
+    console.error("No se pudo eliminar el recontacto del presupuesto", error);
     return { error: "No se pudo eliminar el recontacto. Intentá nuevamente." };
   }
 }
