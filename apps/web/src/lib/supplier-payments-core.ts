@@ -20,7 +20,10 @@ export async function writeSupplierPayment(tx:CostSql,companyId:number,actor:str
  if(!p||p.status==='cancelada') throw Error('Compra no disponible');
  if(Number(p.paid)!==b.expectedPaidCents) throw Error('El saldo cambió: actualizá antes de pagar');
  if(b.amountCents>Number(p.total)-Number(p.paid)) throw Error('El importe supera el pendiente');
- if((await tx.query("SELECT id FROM app_solicitudes WHERE empresa_id=$1 AND estado='pendiente' AND metadata->>'action'='supplier_payment' AND metadata->>'purchaseId'=$2",[companyId,b.purchaseId])).rows.length) throw Error('Hay una solicitud anterior pendiente: revisala antes de crear otro pago');
+ // The unified Administration workflow is authoritative. A pending request from
+ // the retired approval circuit is superseded by this direct, transactional
+ // operation so it cannot block or duplicate the payment later.
+ await tx.query("UPDATE app_solicitudes SET estado='cancelada' WHERE empresa_id=$1 AND estado='pendiente' AND metadata->>'action'='supplier_payment' AND metadata->>'purchaseId'=$2",[companyId,b.purchaseId]);
  let paymentId:string|null=null,movementId:string|null=null;
  if(b.intent==='schedule'){
  if((await tx.query("SELECT id FROM admin_supplier_payment_operations WHERE empresa_id=$1 AND purchase_id=$2 AND intent='schedule' AND paid_cents<amount_cents",[companyId,b.purchaseId])).rows.length) throw Error('Esta compra ya tiene un pago programado');

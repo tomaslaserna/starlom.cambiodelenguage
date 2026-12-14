@@ -2,7 +2,6 @@ import type { ObligationPaymentState } from "./state";
 
 export function PaymentFeedback({ state }: { state: ObligationPaymentState }) {
   if (!state.message) return null;
-  const pendingRequest = state.message.startsWith("Hay una solicitud anterior pendiente:");
 
   return (
     <div
@@ -12,11 +11,6 @@ export function PaymentFeedback({ state }: { state: ObligationPaymentState }) {
       role={state.status === "success" ? "status" : "alert"}
     >
       <p>{state.message}</p>
-      {pendingRequest ? (
-        <a className="mt-2 inline-block font-black underline" href="/admin/approvals">
-          Revisar solicitudes pendientes
-        </a>
-      ) : null}
     </div>
   );
 }

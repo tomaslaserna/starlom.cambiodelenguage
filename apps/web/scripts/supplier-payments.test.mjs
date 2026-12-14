@@ -28,6 +28,15 @@ test('stale balances, other company accounts, future payment dates and closed mo
  assert.equal((await db.query('select count(*)::int n from payments')).rows[0].n,0);
  }finally{await db.close()}});
 
+test('a direct payment supersedes the old pending approval without leaving Obligations',async()=>{const db=await setup();try{
+ await db.exec(`insert into app_solicitudes(empresa_id,estado,metadata,titulo,monto)
+   values(1,'pendiente',jsonb_build_object('action','supplier_payment','purchaseId','${purchaseId}'),'Pago anterior',99370.80)`);
+ await db.transaction(tx=>writeSupplierPayment(tx,1,actor,input,'2026-11-24'));
+ const request=(await db.query("select estado from app_solicitudes where metadata->>'purchaseId'=$1",[purchaseId])).rows[0];
+ assert.equal(request.estado,'cancelada');
+ assert.equal((await db.query("select count(*)::int n from admin_treasury_movements where source_type='supplier_payment'")).rows[0].n,1);
+ }finally{await db.close()}});
+
 test('projection schedules remaining supplier debt once and keeps the scheduled date',async()=>{
  const db=await setup();try{
  const plan={...input,intent:'schedule',requestId:'66666666-6666-4666-8666-666666666666',date:'2026-11-28'};
