@@ -140,6 +140,35 @@ test("negative obligation payment requires a signed retry and preserves values",
   assert.equal(saved.status, "success");
 });
 
+test("a previous pending supplier payment is explained and links to its review queue", async () => {
+  const pendingMessage = "Hay una solicitud anterior pendiente: revisala antes de crear otro pago";
+  const substitutes = new Map([
+    ["next/cache", { revalidatePath: () => {} }],
+    ["@/lib/route-auth", { ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION: {}, ADMIN_TREASURY_WRITE_PERMISSION: {}, ADMIN_SALARIES_WRITE_PERMISSION: {}, requireApiSession: async () => ({ companyId: 1, userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }), requireSessionPermission: async () => {} }],
+    ["@/lib/db", { withCompanyContext: async (_id, operation) => operation({ query: async () => ({ rows: [] }) }) }],
+    ["@/lib/cost-obligations-core", { payCostObligation: async () => {} }],
+    ["@/lib/supplier-payments-core", { writeSupplierPayment: async () => { throw Error(pendingMessage); } }],
+    ["@/lib/finance", { settleOutgoingEcheq: async () => {} }],
+    ["@/lib/timezone", { localDateIso: () => "2026-11-24" }],
+  ]);
+  const actions = loadWebModule(resolve(webRoot, "src/app/administration/obligations/actions"), substitutes);
+  const data = new FormData();
+  for (const [key, value] of Object.entries({ kind: "supplier", obligationId: "22222222-2222-4222-8222-222222222222", requestId: "51111111-1111-4111-8111-111111111111", month: "2026-11", accountId: "1", date: "2026-11-24", amount: "25.000,00", expectedPaidCents: "5000000", reference: "" })) data.set(key, value);
+
+  const result = await actions.payObligationAction(initialObligationPaymentState, data);
+  assert.equal(result.status, "error");
+  assert.equal(result.message, pendingMessage);
+
+  const { PaymentFeedback } = loadWebModule(resolve(webRoot, "src/app/administration/obligations/payment-feedback"));
+  const html = renderToStaticMarkup(createElement(PaymentFeedback, { state: result }));
+  assert.match(html, /role="alert"/);
+  assert.match(html, /solicitud anterior pendiente/);
+  assert.match(html, /href="\/admin\/approvals"/);
+
+  const panel = readFileSync(resolve(webRoot, "src/app/administration/obligations/payment-panel.tsx"), "utf8");
+  assert.match(panel, /sticky bottom-0[\s\S]*<PaymentFeedback/);
+});
+
 test("taxes, services and manual obligations are payable inline and historical months are read-only", () => {
   const { ObligationsWorkspace } = loadWebModule(resolve(webRoot, "src/app/administration/obligations/obligations-workspace"));
   const current = { ...obligations, rows: projectedRows, next: projectedRows[0] };

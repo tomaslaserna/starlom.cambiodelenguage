@@ -43,6 +43,7 @@ const SAFE_ERRORS = [
   /^El importe de la obligación no está confirmado$/,
   /^Elegí una cuenta en pesos$/,
   /^La obligación ya está instrumentada/,
+  /^Hay una solicitud anterior pendiente:/,
   /^El reintento tiene datos diferentes$/,
   /^Este intento ya se registró con otros datos$/,
 ];

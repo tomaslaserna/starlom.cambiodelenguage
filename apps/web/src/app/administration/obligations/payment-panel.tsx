@@ -4,6 +4,7 @@ import { useActionState, useState } from "react";
 import type { UnifiedObligationsData } from "@/lib/administration-daily-read";
 import { AdministrationActionPanel } from "../administration-action-panel";
 import { payObligationAction } from "./actions";
+import { PaymentFeedback } from "./payment-feedback";
 import { initialObligationPaymentState } from "./state";
 
 type Row = UnifiedObligationsData["rows"][number];
@@ -85,11 +86,13 @@ export function PaymentPanel({ accounts, month, requestId, row, today }: {
         </label>
       </div>
       <p className="rounded-lg bg-[color:var(--background)] p-3 text-sm"><strong>Saldo restante:</strong> {money(residual / 100, row.currency ?? "ARS")}</p>
-      {state.status === "confirm-negative" ? <label className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><input name="allowNegativeConfirmed" required type="checkbox" />Confirmo que la cuenta puede quedar con saldo negativo.</label> : null}
-      {state.message ? <p className={state.status === "success" ? "text-sm text-emerald-700" : "text-sm text-red-700"} role={state.status === "success" ? "status" : "alert"}>{state.message}</p> : null}
-      <div className="sticky bottom-0 -mx-4 -mb-4 flex justify-end gap-2 border-t border-slate-200 bg-white px-4 py-4 sm:-mx-6 sm:-mb-6 sm:px-6">
-        <button className="h-10 rounded-lg border border-[color:var(--border)] px-4 text-sm font-black" onClick={() => setOpen(false)} type="button">Cancelar</button>
-        <button className="h-10 rounded-lg bg-[color:var(--accent)] px-4 text-sm font-black text-white disabled:opacity-50" disabled={pending || row.balance === null || amountCents <= 0 || amountCents > Math.round((row.balance ?? 0) * 100) || !selectedAccount} type="submit">{pending ? "Registrando…" : state.status === "confirm-negative" ? "Confirmar saldo negativo y pagar" : isEcheq ? "Confirmar débito" : "Registrar pago"}</button>
+      <div className="sticky bottom-0 -mx-4 -mb-4 grid gap-3 border-t border-slate-200 bg-white px-4 py-4 sm:-mx-6 sm:-mb-6 sm:px-6">
+        {state.status === "confirm-negative" ? <label className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><input name="allowNegativeConfirmed" required type="checkbox" />Confirmo que la cuenta puede quedar con saldo negativo.</label> : null}
+        <PaymentFeedback state={state} />
+        <div className="flex justify-end gap-2">
+          <button className="h-10 rounded-lg border border-[color:var(--border)] px-4 text-sm font-black" onClick={() => setOpen(false)} type="button">Cancelar</button>
+          <button className="h-10 rounded-lg bg-[color:var(--accent)] px-4 text-sm font-black text-white disabled:opacity-50" disabled={pending || row.balance === null || amountCents <= 0 || amountCents > Math.round((row.balance ?? 0) * 100) || !selectedAccount} type="submit">{pending ? "Registrando…" : state.status === "confirm-negative" ? "Confirmar saldo negativo y pagar" : isEcheq ? "Confirmar débito" : "Registrar pago"}</button>
+        </div>
       </div>
     </form>
     </AdministrationActionPanel>
