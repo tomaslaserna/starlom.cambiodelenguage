@@ -4,7 +4,7 @@ import { readCostMonth } from "./monthly-costs.ts";
 import { administrationSchema } from "./administration-schema.ts";
 import { salaryCostSql } from "./operating-cost-source.ts";
 
-import type { ErpCostState } from "./monthly-cost-erp-domain.ts";
+import { salaryCostAliases, type ErpCostState } from "./monthly-cost-erp-domain.ts";
 
 export interface CostSql {
   query<T extends Record<string, unknown> = Record<string, unknown>>(
@@ -137,12 +137,16 @@ export async function createCostObligation(
     payableCents = input.payableCents!;
   }
 
-  const prior = (
-    await tx.query<{ id: string; due_date: string; amount_cents: string }>(
-      "SELECT id,due_date::text,amount_cents::text FROM admin_cost_obligations WHERE empresa_id=$1 AND cost_id=$2 AND month=$3 AND cancelled_at IS NULL",
-      [companyId, input.costId, input.month],
+  const aliases = row.source === "salary" ? salaryCostAliases(ledger.state, input.costId) : [input.costId];
+  const priors = (
+    await tx.query<{ id: string; cost_id: string; due_date: string; amount_cents: string }>(
+      "SELECT id,cost_id,due_date::text,amount_cents::text FROM admin_cost_obligations WHERE empresa_id=$1 AND cost_id=ANY($2::text[]) AND month=$3 AND cancelled_at IS NULL FOR UPDATE",
+      [companyId, aliases, input.month],
     )
-  ).rows[0];
+  ).rows;
+  if (priors.some((item) => item.cost_id !== input.costId))
+    throw Error("El sueldo de este período ya está confirmado. Actualizá las obligaciones");
+  const prior = priors.find((item) => item.cost_id === input.costId);
 
   if (prior) {
     if (

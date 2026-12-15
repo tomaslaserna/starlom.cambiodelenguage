@@ -236,6 +236,33 @@ test("legacy salaries stay private after a profile rename, raise and deactivatio
     assert.match(result.message, /confirmado|instrumentado|obligación/i);
     assert.equal((await db.query("SELECT COUNT(*)::int AS count FROM admin_cost_obligations WHERE empresa_id=1 AND cost_id='salary:9' AND month=$1", [month])).rows[0].count, 0);
   });
+  await t.test("the legacy creation API rejects a canonical salary backed only by its instrumented alias", async () => {
+    const previousFlag = process.env.COST_OBLIGATIONS_ENABLED;
+    process.env.COST_OBLIGATIONS_ENABLED = "true";
+    await db.query("UPDATE admin_cost_obligations SET cancelled_at=now(),cancel_reason='Prueba aislada' WHERE empresa_id=1 AND cost_id='expense:910'");
+    try {
+      const { POST } = readers(db, new Map([
+        ["@/lib/timezone", { localDateIso: () => "2026-12-01" }],
+        ["@/lib/route-auth", {
+          requireApiSession: async () => ({ companyId: 1, userId: actor }),
+          requireSessionPermission: async () => {},
+        }],
+      ])).app("api/administration/cost-obligations/route");
+      const response = await POST(new Request("https://example.test/api/administration/cost-obligations", {
+        method: "POST", headers: { origin: "https://example.test", "content-type": "application/json" },
+        body: JSON.stringify({ intent: "create", costId: "salary:9", month, dueDate: "2026-12-01",
+          expectedRevision: ledger.revision, salaryConfirmed: true, payableCents: 5000 }),
+      }));
+      const payload = await response.json();
+      assert.equal(response.status, 409, JSON.stringify(payload));
+      assert.match(payload.error, /confirmado|instrumentado|obligación/i);
+      assert.equal((await db.query("SELECT COUNT(*)::int AS count FROM admin_cost_obligations WHERE empresa_id=1 AND cost_id='salary:9' AND month=$1", [month])).rows[0].count, 0);
+    } finally {
+      await db.query("UPDATE admin_cost_obligations SET cancelled_at=NULL,cancel_reason=NULL WHERE empresa_id=1 AND cost_id='expense:910'");
+      if (previousFlag === undefined) delete process.env.COST_OBLIGATIONS_ENABLED;
+      else process.env.COST_OBLIGATIONS_ENABLED = previousFlag;
+    }
+  });
   await t.test("a pre-ledger database still protects explicitly named salaries", async () => {
     await db.exec("RESET ROLE; ALTER TABLE admin_monthly_cost_ledger RENAME TO unavailable; SET ROLE starlim_app");
     try {
