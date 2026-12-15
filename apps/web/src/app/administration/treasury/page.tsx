@@ -27,7 +27,7 @@ export default async function AdministrationTreasuryPage({ searchParams }: { sea
   ]);
   const today = localDateIso();
   const [data, echeqs] = await Promise.all([
-    readTreasuryWorkspace(session.companyId, { kind: "month", key: month }, today),
+    readTreasuryWorkspace(session.companyId, { kind: "month", key: month }, today, { includeSalaries: canReadSalaries }),
     readOutgoingEcheqs(session.companyId, canReadSalaries),
   ]);
   return <TreasuryWorkspace

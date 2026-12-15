@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useId, useState } from "react";
+import { useActionState, useEffect, useId, useRef, useState } from "react";
 import { Button, Card, CardContent, CardHeader, CardTitle, StatusBadge, type StatusBadgeTone } from "@/components/ui";
 import { formatCurrency, formatDate } from "@/lib/format";
 import type { OutgoingEcheq } from "@/lib/outgoing-echeqs-read";
@@ -38,7 +38,14 @@ export function EcheqList({
 }) {
   const filterId = useId();
   const [statusFilter, setStatusFilter] = useState("");
-  const filtered = instruments.filter((instrument) => !statusFilter || instrument.status === statusFilter);
+  const selectedInstrument = useRef<HTMLElement>(null);
+  const filtered = instruments.filter((instrument) =>
+    instrument.id === selectedId || !statusFilter || instrument.status === statusFilter,
+  );
+  useEffect(() => {
+    selectedInstrument.current?.focus({ preventScroll: true });
+    selectedInstrument.current?.scrollIntoView({ block: "nearest" });
+  }, [selectedId]);
 
   return <Card id={sectionId} className="scroll-mt-6">
     <CardHeader>
@@ -63,11 +70,15 @@ export function EcheqList({
         const showDebit = active && canDebit && (!salaryPeriod || canWriteSalaries) && requestId;
         const showReverse = active && canReverse && supplierId && requestId;
         const statusInfo = statuses[status];
+        const selected = selectedId === id;
 
         return <article
-          className={`grid min-w-0 scroll-mt-6 gap-3 rounded-xl border px-4 py-3 ${selectedId === id ? "border-[color:var(--accent)]" : "border-[color:var(--border)]"}`}
+          aria-current={selected || undefined}
+          className={`grid min-w-0 scroll-mt-6 gap-3 rounded-xl border px-4 py-3 ${selected ? "border-[color:var(--accent)]" : "border-[color:var(--border)]"}`}
           id={`${sectionId === "echeqs" ? "echeq" : sectionId}-${id}`}
           key={id}
+          ref={selected ? selectedInstrument : undefined}
+          tabIndex={selected ? -1 : undefined}
         >
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0">

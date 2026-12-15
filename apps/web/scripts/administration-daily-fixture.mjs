@@ -67,6 +67,7 @@ function readers(db, substitutes = new Map()) {
     breakEven: load("profitability").getBreakEvenStatus,
     scheduledCosts: load("profitability").listScheduledOperatingCosts,
     finance: load("finance"),
+    readOutgoingEcheqs: load("outgoing-echeqs-read").readOutgoingEcheqs,
     closure: load("administration-closure"),
     costLedger: load("monthly-cost-aggregates"),
     audit: load("audit"),

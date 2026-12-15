@@ -356,6 +356,9 @@ export async function clearOutgoingEcheq(
     companyId,
   ]);
   const { currency } = await costCurrencySql(tx);
+  const { rows: [schema] } = await tx.query<{ legacy_costs: boolean }>(
+    "SELECT to_regclass('public.costos_operativos') IS NOT NULL AS legacy_costs",
+  );
   const { rows } = await tx.query<{
     account_id: string;
     currency: string | null;
@@ -372,7 +375,7 @@ export async function clearOutgoingEcheq(
             cheque.cleared_on::text,cheque.cheque_number,cheque.beneficiary,
             cheque.source_type, to_jsonb(cheque)->>'currency' AS currency,
             ${currency} AS obligation_currency,
-            CASE WHEN o.cost_id LIKE 'salary:%' THEN o.month END AS salary_period
+            CASE WHEN ${salaryCostSql("o.cost_id", true, schema.legacy_costs)} THEN o.month END AS salary_period
        FROM admin_outgoing_echeqs cheque
        LEFT JOIN admin_cost_obligations o ON o.empresa_id=cheque.empresa_id
          AND cheque.source_type='cost_obligation' AND o.id=cheque.source_id
@@ -384,10 +387,12 @@ export async function clearOutgoingEcheq(
     if (!canWriteSalaries) throw Error("Sin permiso para pagar sueldos");
     assertSalaryPaymentDate(cheque.salary_period, input.settlementDate, input.earlyPaymentConfirmed);
   }
-  if (cheque?.status === "cleared" && cheque.cleared_on === input.settlementDate)
-    return { id: input.echeqId };
-  if (!cheque || !["issued", "accepted"].includes(cheque.status))
+  const alreadyCleared = cheque?.status === "cleared" && cheque.cleared_on === input.settlementDate;
+  if (!cheque || (!alreadyCleared && !["issued", "accepted"].includes(cheque.status)))
     throw Error("El E-cheq ya fue procesado o no existe");
+  if (input.expected && (Number(cheque.amount_cents) !== input.expected.amountCents || cheque.account_id !== input.expected.accountId))
+    throw Error("El pendiente cambió. Actualizá antes de pagar");
+  if (alreadyCleared) return { id: input.echeqId };
   await assertAdministrationWrite(tx, companyId, input.settlementDate.slice(0, 7));
   // Settlement uses the account on the issued instrument, even after deactivation.
   const account = await tx.query<{ currency: string }>(

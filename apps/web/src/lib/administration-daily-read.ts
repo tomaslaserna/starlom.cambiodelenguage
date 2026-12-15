@@ -202,18 +202,19 @@ const movementLabels: Record<string, string> = {
   manual: "Movimiento manual",
 };
 
-async function treasuryWorkspace(companyId: number, period: Period, asOf: string) {
+async function treasuryWorkspace(companyId: number, period: Period, asOf: string, includeSalaries: boolean) {
   dailyDate.parse(asOf);
   const month = period.kind === "month" ? period.key : asOf.slice(0, 7);
   const href = section("treasury", month);
   const balances = await readTreasuryAccounts(companyId, asOf, true);
-  const activity = await readTreasuryPeriodMovements(companyId, period, asOf);
+  const activity = await readTreasuryPeriodMovements(companyId, period, asOf, includeSalaries);
   const periodFlows = new Map<string, { inflow: number; outflow: number }>();
-  const movements = activity.map((m) => {
+  const movements = activity.flatMap((m) => {
     const amount = Number(m.cents);
     const flows = periodFlows.get(m.accountId) ?? { inflow: 0, outflow: 0 };
     flows[m.direction] += amount;
     periodFlows.set(m.accountId, flows);
+    if (m.salaryRestricted) return [];
     return {
       id: m.id,
       accountId: m.accountId,
@@ -276,8 +277,10 @@ async function treasuryWorkspace(companyId: number, period: Period, asOf: string
   };
 }
 
-export function readTreasuryWorkspace(companyId: number, period: Period, asOf = localDateIso()) {
-  return withCompanyReadSnapshot(companyId, () => treasuryWorkspace(companyId, period, asOf));
+export function readTreasuryWorkspace(
+  companyId: number, period: Period, asOf = localDateIso(), { includeSalaries = true }: { includeSalaries?: boolean } = {},
+) {
+  return withCompanyReadSnapshot(companyId, () => treasuryWorkspace(companyId, period, asOf, includeSalaries));
 }
 export type TreasuryWorkspaceData = Awaited<ReturnType<typeof readTreasuryWorkspace>>;
 
@@ -456,7 +459,7 @@ export async function readAdministrationOverview(
   const blocked = await refreshContracts(companyId, month, today, materializeAs);
   return withCompanyReadSnapshot(companyId, async () => {
     const { metrics, results } = await managerial(companyId, month);
-    const treasury = await treasuryWorkspace(companyId, { kind: "month", key: month }, today);
+    const treasury = await treasuryWorkspace(companyId, { kind: "month", key: month }, today, includeSalaries);
     const currentMonth = today.slice(0, 7);
     const debts = await unifiedObligations(companyId, today, currentMonth, includeSalaries);
     const arsTreasury = treasury.byCurrency.find((g) => g.currency === "ARS");

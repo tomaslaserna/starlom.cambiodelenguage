@@ -45,6 +45,10 @@ export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = fa
     && ["costo_mensual", "contrato", "compra", "echeq", "impuesto", "servicio", "manual"].includes(row.source)
     && (!row.costId?.startsWith("salary:") || canWriteSalaries);
   const listedEcheqs = new Set(echeqs?.map((instrument) => instrument.id));
+  const agendaParams = new URLSearchParams({ month });
+  for (const [name, value] of Object.entries(filters)) {
+    if (value) agendaParams.set(name, value);
+  }
 
   return <div className="grid gap-5">
     {notice ? <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900" role="status">{notice}</p> : null}
@@ -115,7 +119,7 @@ export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = fa
             requestId={requestIds[row.key]}
             salaryCostId={row.costId ?? `salary:${row.id}`}
             today={today}
-          /> : listedInstrument ? <a className="text-sm font-bold underline" href={`#echeq-${row.id}`}>Ver E-cheq</a> : (row.source === "echeq" ? canDebit : canWrite) && supported(row) ? <PaymentPanel accounts={accounts} month={month} requestId={requestIds[row.key]} row={row} today={today} /> : row.bucket === "closed" ? <p className="text-sm text-[color:var(--muted)]">No requiere otro pago.</p> : <p className="text-sm text-[color:var(--muted)]">{canWrite && row.costId?.startsWith("salary:") ? "Requiere permiso para pagar sueldos." : "Sólo lectura."}</p>}</div>
+          /> : listedInstrument ? <a className="text-sm font-bold underline" href={`${administrationPaths.obligations}?${agendaParams}&echeq=${encodeURIComponent(row.id)}#echeq-${encodeURIComponent(row.id)}`}>Ver E-cheq</a> : (row.source === "echeq" ? canDebit : canWrite) && supported(row) ? <PaymentPanel accounts={accounts} month={month} requestId={requestIds[row.key]} row={row} today={today} /> : row.bucket === "closed" ? <p className="text-sm text-[color:var(--muted)]">No requiere otro pago.</p> : <p className="text-sm text-[color:var(--muted)]">{canWrite && row.costId?.startsWith("salary:") ? "Requiere permiso para pagar sueldos." : "Sólo lectura."}</p>}</div>
         </article>;
       }) : <p className="rounded-xl border border-dashed border-[color:var(--border)] p-8 text-center text-sm text-[color:var(--muted)]">No hay obligaciones para estos filtros.</p>}
     </section>

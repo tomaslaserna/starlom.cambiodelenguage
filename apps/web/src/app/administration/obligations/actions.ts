@@ -210,24 +210,12 @@ export async function payObligationAction(
         reference: draft!.reference,
       }, today));
     } else {
-      const instrument = await withCompanyContext(session.companyId, (tx) => tx.query<{
-        amount_cents: string; account_id: string; status: string; source_cost_id: string | null; cleared_on: string | null;
-      }>(`SELECT (cheque.amount*100)::bigint::text AS amount_cents,cheque.account_id::text,cheque.status,
-                 linked.cost_id AS source_cost_id,cheque.cleared_on::text
-          FROM admin_outgoing_echeqs cheque
-          LEFT JOIN admin_cost_obligations linked
-            ON linked.empresa_id=cheque.empresa_id AND cheque.source_type='cost_obligation' AND linked.id=cheque.source_id
-         WHERE cheque.empresa_id=$1 AND cheque.id=$2`, [session.companyId, draft!.obligationId]));
-      const current = instrument.rows[0];
-      if (!current || (!["issued", "accepted"].includes(current.status) && !(current.status === "cleared" && current.cleared_on === draft.date)))
-        throw Error("El E-cheq ya fue procesado o no existe");
-      if (Number(current.amount_cents) !== amountCents || current.account_id !== draft.accountId || expectedPaidCents !== 0)
+      if (expectedPaidCents !== 0)
         throw Error("El pendiente cambió. Actualizá antes de pagar");
-      if (current.source_cost_id?.startsWith("salary:"))
-        await requireSessionPermission(session, [ADMIN_SALARIES_WRITE_PERMISSION]);
       await settleOutgoingEcheq(session, {
         echeqId: draft.obligationId,
         settlementDate: draft.date,
+        expected: { amountCents, accountId: draft.accountId },
         allowNegativeConfirmed,
         ...(draft.earlyPaymentConfirmed ? { earlyPaymentConfirmed: true } : {}),
       });

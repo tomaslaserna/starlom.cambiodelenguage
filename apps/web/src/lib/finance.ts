@@ -26,6 +26,8 @@ import {
   requireSessionPermission, sessionAllows,
 } from "@/lib/route-auth";
 import { SALARY_CONFIRMATION_AUDIT_ACTION } from "@/lib/salary-obligations";
+import { salaryCostSql } from "@/lib/operating-cost-source";
+import { readOutgoingEcheqSchema } from "@/lib/outgoing-echeqs-read";
 import { periodBounds, type Period } from "@/lib/period-range";
 import { localDateIso } from "@/lib/timezone";
 import { reconcileVendorCommissionsTx } from "@/lib/vendor-commissions";
@@ -400,14 +402,24 @@ export type TreasuryAccountOption = {
   accountType: "cash" | "bank" | "wallet" | "other";
 };
 
-export async function readTreasuryPeriodMovements(companyId: number, period: Period, asOf: string) {
+export async function readTreasuryPeriodMovements(companyId: number, period: Period, asOf: string, includeSalaries: boolean) {
   const { currentStart, nextStart } = periodBounds(period);
+  const schema = includeSalaries ? null : await readOutgoingEcheqSchema(companyId);
+  const salaryRestricted = schema?.sourceColumns ? `
+    m.source_type='outgoing_echeq_clearing' AND EXISTS (
+      SELECT 1
+      FROM admin_outgoing_echeqs e
+      JOIN admin_cost_obligations source ON source.empresa_id=e.empresa_id AND source.id=e.source_id
+      WHERE e.empresa_id=m.empresa_id AND e.id::text=m.source_id AND e.source_type='cost_obligation'
+        AND ${salaryCostSql("source.cost_id", schema.ledger, schema.legacyCosts)}
+    )` : "false";
   const { rows } = await queryWithCompanyContext<{
     id: string; accountId: string; account: string; currency: string; date: string; direction: "inflow" | "outflow";
-    cents: string; concept: string; sourceType: string; sourceId: string; reference: string;
+    cents: string; concept: string; sourceType: string; sourceId: string; reference: string; salaryRestricted: boolean;
   }>(companyId, `SELECT m.id::text, a.id::text AS "accountId", a.name AS account, a.currency,
       m.movement_date::text AS date, m.direction, (m.amount*100)::bigint::text AS cents,
-      m.concept, m.source_type AS "sourceType", m.source_id AS "sourceId", m.reference
+      m.concept, m.source_type AS "sourceType", m.source_id AS "sourceId", m.reference,
+      (${salaryRestricted}) AS "salaryRestricted"
     FROM admin_treasury_movements m JOIN admin_treasury_accounts a ON a.empresa_id=m.empresa_id AND a.id=m.account_id
     WHERE m.empresa_id=$1 AND m.movement_date >= $2::date AND m.movement_date < $3::date AND m.movement_date <= $4::date
     ORDER BY m.movement_date DESC, m.id DESC`, [companyId,currentStart,nextStart,asOf], { cache: false });

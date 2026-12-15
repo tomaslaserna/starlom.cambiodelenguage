@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
@@ -109,6 +110,37 @@ test("Obligations shows outgoing E-cheq history and links to allocated purchases
   assert.doesNotMatch(html, /href="[^"]*approvals/);
 });
 
+test("the agenda E-cheq link selects and focuses an issued instrument outside the active status filter", () => {
+  const { ObligationsWorkspace } = loadWebModule(resolve(webRoot, "src/app/administration/obligations/obligations-workspace"), new Map([
+    ["react", { ...React, useState: (initial) => React.useState(initial === "" ? "cleared" : initial) }],
+  ]));
+  const issued = {
+    id: "91", number: "091911", status: "issued", beneficiary: "Proveedor",
+    accountId: "1", accountName: "Cuenta corriente", bankName: "Santander", dueDate: "2026-11-28",
+    currency: "ARS", amount: 270000, clearedOn: null, allocations: [],
+  };
+  const props = {
+    accounts: [], canWrite: false, canDebit: true, data: obligations, month: "2026-11",
+    today: "2026-11-24", filters: { type: "echeq" }, requestIds: {},
+    echeqs: [issued, { ...issued, id: "92", number: "092922", status: "cleared", clearedOn: "2026-11-24" }],
+    echeqRequestIds: { "91": crypto.randomUUID() },
+  };
+  const filtered = renderToStaticMarkup(createElement(ObligationsWorkspace, props));
+  assert.doesNotMatch(filtered, /id="echeq-91"/);
+  assert.match(filtered, /id="echeq-92"/);
+  const [, href] = filtered.match(/href="([^"]+)">Ver E-cheq<\/a>/) ?? [];
+  assert.ok(href, "The agenda must link to the hidden instrument.");
+  const url = new URL(href.replaceAll("&amp;", "&"), "https://starlim.test/administration/obligations");
+  assert.equal(url.searchParams.get("echeq"), "91");
+  assert.equal(url.searchParams.get("type"), "echeq");
+  assert.equal(url.hash, "#echeq-91");
+
+  const focused = renderToStaticMarkup(createElement(ObligationsWorkspace, { ...props, selectedEcheq: url.searchParams.get("echeq") }));
+  assert.match(focused, /<article(?=[^>]*id="echeq-91")(?=[^>]*aria-current="true")(?=[^>]*tabindex="-1")[^>]*>/);
+  assert.match(focused, /Confirmar débito del E-cheq/);
+  assert.match(focused, /id="echeq-92"/);
+});
+
 test("typed actions dispatch cost, supplier and E-cheq payments and preserve concurrency inputs", async () => {
   const calls = [];
   const permission = { payables: {}, treasury: {}, salary: {} };
@@ -143,7 +175,9 @@ test("typed actions dispatch cost, supplier and E-cheq payments and preserve con
   const cheque = await actions.payObligationAction(initialObligationPaymentState, chequeForm);
   assert.equal(cheque.status, "success");
   assert.equal(calls[2][0], "echeq");
-  assert.deepEqual(calls[2].at(-1), { echeqId: "91", settlementDate: "2026-11-24", allowNegativeConfirmed: false });
+  assert.deepEqual(calls[2].at(-1), {
+    echeqId: "91", settlementDate: "2026-11-24", allowNegativeConfirmed: false, expected: { amountCents: 27000000, accountId: "1" },
+  });
 });
 
 test("negative obligation payment requires a signed retry and preserves values", async () => {
@@ -229,25 +263,24 @@ test("projected obligations dispatch through an authoritative typed command", as
   assert.deepEqual(calls[0].at(-2), { source: "impuesto", sourceId: "12", requestId: "71111111-1111-4111-8111-111111111111", accountId: "1", date: "2026-11-24", amountCents: 2500000, expectedPaidCents: 2500000, allowNegativeConfirmed: false, reference: "Pago parcial" });
 });
 
-test("a salary-linked E-cheq requires salary write permission", async () => {
-  const permissions = [];
-  const salaryPermission = {};
+test("an authoritative salary debit denial is returned inline without revalidation", async () => {
+  const revalidated = [];
   const substitutes = new Map([
-    ["next/cache", { revalidatePath: () => {} }],
-    ["@/lib/route-auth", { ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION: {}, ADMIN_TREASURY_WRITE_PERMISSION: {}, ADMIN_SALARIES_WRITE_PERMISSION: salaryPermission, requireApiSession: async () => ({ companyId: 1, userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }), requireSessionPermission: async (_session, required) => permissions.push(required) }],
-    ["@/lib/db", { withCompanyContext: async (_id, operation) => operation({ query: async () => ({ rows: [{ amount_cents: "27000000", account_id: "1", status: "issued", source_cost_id: "salary:9" }] }) }) }],
+    ["next/cache", { revalidatePath: (path) => revalidated.push(path) }],
+    ["@/lib/route-auth", { ADMIN_TREASURY_WRITE_PERMISSION: {}, requireApiSession: async () => ({ companyId: 1, userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }) }],
     ["@/lib/administration-daily-core", { payProjectedObligation: async () => {} }],
     ["@/lib/cost-obligations-core", { payCostObligation: async () => {} }],
     ["@/lib/supplier-payments-core", { writeSupplierPayment: async () => {} }],
-    ["@/lib/finance", { settleOutgoingEcheq: async () => {} }],
+    ["@/lib/finance", { settleOutgoingEcheq: async () => { throw Error("Sin permiso para pagar sueldos"); } }],
     ["@/lib/timezone", { localDateIso: () => "2026-11-24" }],
   ]);
   const actions = loadWebModule(resolve(webRoot, "src/app/administration/obligations/actions"), substitutes);
   const data = new FormData();
   for (const [key, value] of Object.entries({ kind: "echeq", obligationId: "91", requestId: "81111111-1111-4111-8111-111111111111", month: "2026-11", accountId: "1", date: "2026-11-24", amount: "270.000,00", expectedPaidCents: "0", reference: "" })) data.set(key, value);
   const result = await actions.payObligationAction(initialObligationPaymentState, data);
-  assert.equal(result.status, "success");
-  assert.ok(permissions.some((required) => required.includes(salaryPermission)));
+  assert.equal(result.status, "error");
+  assert.match(result.message, /Sin permiso para pagar sueldos/);
+  assert.deepEqual(revalidated, []);
 });
 
 test("a salary-linked E-cheq remains visible but hides payment without salary write", () => {
@@ -446,9 +479,6 @@ test("early salary E-cheq confirmation is required and bound to the overdraft ch
       requireApiSession: async () => ({ companyId: 1, userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }),
       requireSessionPermission: async () => {},
     }],
-    ["@/lib/db", { withCompanyContext: async (_company, run) => run({ query: async () => ({
-      rows: [{ cost_id: "salary:9", source_cost_id: "salary:9", amount_cents: "27000000", account_id: "1", status: "issued" }],
-    }) }) }],
     ["@/lib/finance", { settleOutgoingEcheq: async (_session, input) => {
       requests.push(input);
       if (!input.earlyPaymentConfirmed) throw Error("Confirmá el pago anticipado del período salarial");

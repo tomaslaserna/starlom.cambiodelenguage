@@ -4,7 +4,7 @@ import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PGlite } from "@electric-sql/pglite";
 import { applyMonthlyCostCommand, importMonthlyCostSource } from "../src/lib/monthly-cost-erp-domain.ts";
-import { instrumentObligationWithEcheq } from "../src/lib/administration-daily-core.ts";
+import { clearOutgoingEcheq, instrumentObligationWithEcheq } from "../src/lib/administration-daily-core.ts";
 import { cancelCostObligation, readCostObligations } from "../src/lib/cost-obligations-core.ts";
 import { confirmSalaryObligation } from "../src/lib/salary-obligations.ts";
 import { createContract } from "../src/lib/administration-contracts.ts";
@@ -125,6 +125,10 @@ test("legacy salaries stay private after a profile rename, raise and deactivatio
       }
       assert.equal(data.some(({ source }) => source === "sueldo"), includeSalaries && expectCanonicalSalary);
       assert.equal(data.some(({ concept }) => concept.includes("34911")), includeSalaries);
+      const instruments = await api.readOutgoingEcheqs(1, includeSalaries);
+      const cheque = instruments.find(({ number }) => number === "34911");
+      assert.deepEqual(cheque && { name: cheque.beneficiary, amount: cheque.amount, period: cheque.salaryPeriod },
+        includeSalaries ? { name: "Luz Ruiz", amount: 50, period: month } : undefined);
       const daily = await api.metrics.getAccountsPayable(1, today, supplied, { includeSalaries });
       assert.equal(daily.data.filter(({ costId }) => payroll.has(costId)).length, includeSalaries ? 2 : 0);
       const recorded = await readCostObligations(db, 1, true, includeSalaries);
@@ -144,15 +148,89 @@ test("legacy salaries stay private after a profile rename, raise and deactivatio
       await db.exec("RESET ROLE; ALTER TABLE unavailable RENAME TO admin_monthly_cost_ledger; SET ROLE starlim_app");
     }
   });
-  await t.test("recorded expense IDs survive renamed or missing sources and are scoped to the tenant", async () => {
+  await t.test("recorded salary instruments stay protected after their expense source is renamed", async () => {
     await db.exec(`RESET ROLE;
       UPDATE costos_operativos SET concepto='Cuota mensual' WHERE id=910 AND empresa_id=1;
+      UPDATE costos_operativos SET concepto='Cuota programada' WHERE id=911 AND empresa_id=1;
+      SET ROLE starlim_app;`);
+    api.db.clearReadQueryCache();
+    await verifyReaders(["Cuota mensual", "Cuota programada"]);
+  });
+  await t.test("recorded expense IDs survive missing sources and are scoped to the tenant", async () => {
+    await db.exec(`RESET ROLE;
       DELETE FROM costos_operativos WHERE id=911 AND empresa_id=1;
       SET ROLE starlim_app;`);
     api.db.clearReadQueryCache();
     await verifyReaders(["Cuota mensual"]);
     const other = await api.metrics.getAccountsPayable(2, today, [], { includeSalaries: false });
     assert.equal(other.data.find(({ concept }) => concept === "Internet")?.total, 50);
+  });
+  await t.test("a legacy salary E-cheq with a removed cost source still requires salary write and early confirmation", async () => {
+    const { rows: [cheque] } = await db.query("SELECT id::text FROM admin_outgoing_echeqs WHERE empresa_id=1 AND cheque_number='34911'");
+    const session = { companyId: 1, userId: actor };
+    const grants = new Set(["treasury.write"]);
+    const check = (required) => {
+      if (!required.every((permission) => grants.has(permission))) throw Error("Sin permiso");
+    };
+    const actions = readers(db, new Map([
+      ["next/cache", { revalidatePath() {} }],
+      ["@/lib/route-auth", {
+        ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION: "payables.write",
+        ADMIN_SALARIES_WRITE_PERMISSION: "salary.write",
+        ADMIN_TREASURY_WRITE_PERMISSION: "treasury.write",
+        requireApiSession: async (required) => { check(required); return session; },
+        requireSessionPermission: async (_session, required) => check(required),
+        sessionAllows: async (_session, required) => required.every((permission) => grants.has(permission)),
+      }],
+      ["@/lib/timezone", { localDateIso: () => today }],
+    ])).app("administration/obligations/actions");
+    const form = new FormData();
+    for (const [key, value] of Object.entries({
+      kind: "echeq", obligationId: cheque.id, month, date: today, accountId: "1", amount: "50,00",
+      expectedPaidCents: "0", requestId: crypto.randomUUID(),
+    })) form.set(key, value);
+    const idle = { status: "idle", message: "" };
+    const movements = () => db.query(`SELECT amount::text FROM admin_treasury_movements WHERE empresa_id=1
+      AND source_type='outgoing_echeq_clearing' AND source_id=$1`, [cheque.id]);
+    const denied = await actions.payObligationAction(idle, form);
+    assert.equal(denied.status, "error");
+    assert.match(denied.message, /Sin permiso para pagar sueldos/);
+    form.set("amount", "5,00");
+    form.set("accountId", "4");
+    const wrongGuess = await actions.payObligationAction(idle, form);
+    assert.deepEqual([wrongGuess.status, wrongGuess.message], [denied.status, denied.message]);
+    assert.deepEqual((await movements()).rows, []);
+
+    grants.add("salary.write");
+    const needsConfirmation = await actions.payObligationAction(idle, form);
+    assert.equal(needsConfirmation.status, "error");
+    assert.match(needsConfirmation.message, /Confirmá el pago anticipado/);
+    assert.deepEqual((await movements()).rows, []);
+    form.set("earlyPaymentConfirmed", "on");
+    const stale = await actions.payObligationAction(idle, form);
+    assert.equal(stale.status, "error");
+    assert.match(stale.message, /El pendiente cambió/);
+    assert.deepEqual((await movements()).rows, []);
+    form.set("amount", "50,00");
+    form.set("accountId", "1");
+    assert.equal((await actions.payObligationAction(idle, form)).status, "success");
+    assert.equal((await actions.payObligationAction(idle, form)).status, "success");
+    assert.deepEqual((await movements()).rows, [{ amount: "50.00" }]);
+  });
+  await t.test("Treasury keeps a legacy salary debit out of restricted detail and preserves cash aggregates", async () => {
+    const { rows: [{ id }] } = await db.query("SELECT id::text FROM admin_outgoing_echeqs WHERE empresa_id=1 AND cheque_number='34911'");
+    await db.transaction((tx) => clearOutgoingEcheq(tx, 1, actor, {
+      echeqId: id, settlementDate: today, earlyPaymentConfirmed: true,
+    }, today, true));
+    const restricted = await api.readTreasuryWorkspace(1, period, today, { includeSalaries: false });
+    const authorized = await api.readTreasuryWorkspace(1, period, today, { includeSalaries: true });
+    const known = authorized.movements.find(({ reference }) => reference === "34911");
+    assert.equal(known?.amount, 50);
+    assert.match(known.concept, /Luz Ruiz/);
+    assert.ok(!restricted.movements.some(({ id, sourceId, reference }) => id === known.id || sourceId === known.sourceId || reference === "34911"));
+    assert.doesNotMatch(JSON.stringify(restricted.movements), /34911|Luz Ruiz/);
+    assert.deepEqual(restricted.accounts, authorized.accounts);
+    assert.deepEqual(restricted.byCurrency, authorized.byCurrency);
   });
 });
 

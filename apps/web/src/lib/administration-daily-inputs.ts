@@ -33,6 +33,7 @@ export const movementInput = z.strictObject({
 export const outgoingClearInput = z.strictObject({
   echeqId: accountId,
   settlementDate: dailyDate,
+  expected: z.strictObject({ amountCents: z.number().int().positive(), accountId }).optional(),
   earlyPaymentConfirmed: z.boolean().default(false),
   allowNegativeConfirmed,
 });

@@ -277,6 +277,30 @@ test("Obligations passes salary visibility to the reader before employee details
   }
 });
 
+test("Treasury passes salary visibility to both the movement and instrument readers", async () => {
+  for (const includeSalaries of [false, true]) {
+    const { substitutes } = financialReads();
+    const permissions = ["admin.tesoreria.ver"];
+    if (includeSalaries) permissions.push("admin.sueldos.ver");
+    const selected = [];
+    substitutes.set("@/lib/administration-daily-read", {
+      readTreasuryWorkspace: async (_company, _period, _today, options) => {
+        selected.push(["movements", options?.includeSalaries]);
+        return { accounts: [] };
+      },
+    });
+    substitutes.set("@/lib/outgoing-echeqs-read", {
+      readOutgoingEcheqs: async (_company, canReadSalaries) => {
+        selected.push(["instruments", canReadSalaries]);
+        return [];
+      },
+    });
+    const page = loadPage("treasury/page.tsx", permissions, substitutes);
+    await page({ searchParams: Promise.resolve({ month: "2026-11" }) });
+    assert.deepEqual(selected, [["movements", includeSalaries], ["instruments", includeSalaries]]);
+  }
+});
+
 test("the legacy payables API applies the same salary visibility as the Obligations page", async () => {
   const { GET } = loadWebModule(resolve(webRoot, "src/app/api/admin/accounts-payable/route.ts"), new Map([
     ["@/lib/route-auth", {

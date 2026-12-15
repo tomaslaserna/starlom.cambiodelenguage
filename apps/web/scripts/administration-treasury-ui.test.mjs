@@ -126,9 +126,6 @@ test("direct debit checks treasury permission without requiring payables write",
       requireApiSession: async (required) => { check(required); return session; },
       requireSessionPermission: async (_session, required) => check(required),
     }],
-    ["@/lib/db", { withCompanyContext: async (_company, run) => run({ query: async () => ({
-      rows: [{ source_cost_id: null, amount_cents: "10000", account_id: "1", status: "accepted" }],
-    }) }) }],
     ["@/lib/finance", { settleOutgoingEcheq: async (...args) => debits.push(args) }],
     ["@/lib/timezone", { localDateIso: () => "2026-11-24" }],
   ]));
@@ -139,7 +136,9 @@ test("direct debit checks treasury permission without requiring payables write",
   })) form.set(name, value);
   const result = await actions.payObligationAction({ status: "idle", message: "" }, form);
   assert.equal(result.status, "success");
-  assert.deepEqual(debits, [[session, { echeqId: "91", settlementDate: "2026-11-24", allowNegativeConfirmed: false }]]);
+  assert.deepEqual(debits, [[session, {
+    echeqId: "91", settlementDate: "2026-11-24", allowNegativeConfirmed: false, expected: { amountCents: 10000, accountId: "1" },
+  }]]);
   assert.ok(permissions.includes(treasury));
   assert.ok(!permissions.includes(payables));
 });
