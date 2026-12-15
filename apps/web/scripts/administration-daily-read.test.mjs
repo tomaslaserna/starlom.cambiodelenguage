@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
+import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import { PGlite } from "@electric-sql/pglite";
 import { obligationFixtureSql } from "../src/lib/cost-obligations-fixture.ts";
@@ -32,7 +33,9 @@ function readers(db, substitutes = new Map()) {
   function load(name, directory = lib) {
     const extension = /\.(ts|tsx)$/.test(name) ? "" : ".ts";
     const candidate = new URL(name + extension, directory);
-    const file = existsSync(candidate) ? candidate : new URL(name + ".tsx", directory);
+    const file = [candidate, new URL(name + ".tsx", directory), new URL(name + "/index.ts", directory)]
+      .find(path => existsSync(path));
+    assert.ok(file, `Expected module ${name}`);
     if (modules.has(file.href)) return modules.get(file.href).exports;
     const compiled = { exports: {} };
     modules.set(file.href, compiled);
@@ -243,10 +246,21 @@ test("USD contract debt stays separate in both obligation readers and the paymen
     await db.exec(readFileSync(new URL(file, migrations), "utf8"));
   }
   await db.exec("SET ROLE starlim_app");
+  const session = { companyId: 1, userId: actor };
+  const grants = new Set(["payables.write", "treasury.write"]);
   const api = readers(db, new Map([
     ["next/cache", { revalidatePath() {} }],
+    ["@/lib/auth", { requireStaffSession: async () => session }],
+    ["@/lib/page-auth", { requirePagePermission: async (staff, required) => {
+      assert.equal(staff, session);
+      assert.deepEqual(required, ["payables.read"]);
+    } }],
     ["@/lib/route-auth", {
-      requireApiSession: async () => ({ companyId: 1, userId: actor }), requireSessionPermission: async () => {},
+      ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION: "payables.read",
+      ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION: "payables.write",
+      ADMIN_TREASURY_WRITE_PERMISSION: "treasury.write",
+      sessionAllows: async (_, [permission]) => grants.has(permission),
+      requireApiSession: async () => session, requireSessionPermission: async () => {},
     }],
     ["@/lib/timezone", { localDateIso: () => today }],
   ]));
@@ -267,6 +281,18 @@ test("USD contract debt stays separate in both obligation readers and the paymen
   const payable = await api.metrics.getAccountsPayable(1, today, await readCostObligations(db, 1));
   assert.equal(payable.meta.total, before.total);
   assert.equal(payable.meta.byCurrency.find(entry => entry.currency === "USD").balance, 140);
+  await t.test("Obligations page passes active tenant accounts to the USD contract payment panel only with write access", async () => {
+    const Page = api.app("administration/obligations/page").default;
+    const page = () => Page({ searchParams: Promise.resolve({ month, beneficiary: "Alquiler USD" }) });
+    const workspace = await page();
+    assert.deepEqual(workspace.props.accounts.map(({ id, currency }) => [id, currency]), [["1", "ARS"], ["4", "USD"]]);
+    const html = renderToStaticMarkup(workspace);
+    assert.match(html, /Efectivo · demo · USD/);
+    assert.doesNotMatch(html, /Santander · demo · ARS/);
+    grants.delete("treasury.write");
+    assert.deepEqual((await page()).props.accounts, []);
+    grants.add("treasury.write");
+  });
   const { payObligationAction } = api.app("administration/obligations/actions");
   const form = new FormData();
   for (const [key, value] of Object.entries({

@@ -34,7 +34,7 @@ export default async function AdministrationObligationsPage({ searchParams }: { 
   const canWrite = canWritePayables && canWriteTreasury && isCurrentMonth;
   const [data, rawAccounts] = await Promise.all([
     readUnifiedObligations(session.companyId, today, { includeSalaries: canReadSalaries }),
-    canWrite ? readTreasuryAccounts(session.companyId, today, false) : [],
+    canWrite ? readTreasuryAccounts(session.companyId, today, true) : [],
   ]);
   const accounts = rawAccounts.map((account) => ({ id: account.account_id, name: account.account, currency: account.currency }));
   return <ObligationsWorkspace
