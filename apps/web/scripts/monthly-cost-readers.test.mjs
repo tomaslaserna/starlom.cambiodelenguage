@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import * as domain from '../src/lib/monthly-cost-erp-domain.ts';
 import * as costs from '../src/lib/monthly-costs.ts';
+import * as schema from '../src/lib/administration-schema.ts';
 
 test('ERP readers use month versions, existing payments and unchanged baseline without writing',async()=>{
  const source={companyId:1,capturedAt:'2026-11-24T12:00:00Z',baselineMonth:'2026-11',salaries:[{id:'1',name:'Employee',monthly:800,active:true,bonus:false,chargesPercent:0}],expenses:[],decisions:[]};
@@ -13,8 +14,9 @@ test('ERP readers use month versions, existing payments and unchanged baseline w
  const queries=[];
  let obligations=[];
  const aliases={
+  "./administration-schema":schema,
  "./cost-obligations-core":{},"./cost-obligations":{readMonthlyExpenseObligations:async()=>obligations},
-  '@/lib/db':{queryWithCompanyContext:async(company,sql,values)=>{assert.equal(company,1);assert.match(sql.trim(),/^SELECT/);queries.push(values);
+  '@/lib/db':{queryWithCompanyContext:async(company,sql,values)=>{assert.equal(company,1);if(sql!==schema.administrationSchemaSql)assert.match(sql.trim(),/^SELECT/);queries.push(values);
    if(sql.includes('to_regclass'))return{rows:[{available:true}]};
    if(sql.includes('source_snapshot'))return{rows:[{state,source_snapshot:source}]};
    return{rows:[{id:'1',paid:'100'}]};}},

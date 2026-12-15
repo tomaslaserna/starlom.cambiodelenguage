@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { ZodError } from "zod";
 import {
+  activateContract,
   cancelContract,
   createContract,
   reviseContract,
@@ -38,6 +39,7 @@ const fieldLabels: Record<string, string> = {
   effectiveInstallmentNumber: "cuota desde la que rige el ajuste", correctionInstallmentId: "cuota a corregir", reason: "motivo",
 };
 const safeErrors = new Set([
+  "Borrador no disponible", "Revisá la próxima cuota impaga del contrato",
   "Sin permiso", "No autenticado", "El reintento tiene datos diferentes", "El mes está cerrado", "Mes inválido",
   "Indicá el capital y el interés de la cuota", "El capital y el interés deben sumar el importe positivo de la cuota",
   "Usá una sola moneda válida para todo el contrato", "El día de vencimiento debe estar entre 1 y 31",
@@ -164,6 +166,15 @@ export async function reviseContractAction(state: ContractActionState, form: For
       effectiveInstallmentNumber: integer(form, "effectiveInstallmentNumber"),
       correctionInstallmentId: text(form, "correctionInstallmentId") || null,
       ...amounts(form),
+    });
+    return contractId;
+  });
+}
+
+export async function activateContractAction(state: ContractActionState, form: FormData) {
+  return run(state, form, "Contrato activado.", async (tx, company, actor, requestId) => {
+    const { contractId } = await activateContract(tx, company, actor, {
+      requestId, contractId: text(form, "contractId"), nextUnpaidNumber: integer(form, "nextUnpaidNumber"),
     });
     return contractId;
   });

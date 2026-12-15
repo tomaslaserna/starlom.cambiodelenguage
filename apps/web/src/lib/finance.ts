@@ -25,8 +25,8 @@ import {
   ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION, ADMIN_SALARIES_WRITE_PERMISSION, ADMIN_TREASURY_WRITE_PERMISSION,
   requireSessionPermission, sessionAllows,
 } from "@/lib/route-auth";
-import { SALARY_CONFIRMATION_AUDIT_ACTION } from "@/lib/salary-obligations";
-import { salaryCostSql } from "@/lib/operating-cost-source";
+import { auditVisibilitySql } from "@/lib/audit";
+import { privateMovementSql } from "./administration-schema";
 import { readOutgoingEcheqSchema } from "@/lib/outgoing-echeqs-read";
 import { periodBounds, type Period } from "@/lib/period-range";
 import { localDateIso } from "@/lib/timezone";
@@ -402,28 +402,23 @@ export type TreasuryAccountOption = {
   accountType: "cash" | "bank" | "wallet" | "other";
 };
 
-export async function readTreasuryPeriodMovements(companyId: number, period: Period, asOf: string, includeSalaries: boolean) {
+export async function readTreasuryPeriodMovements(companyId: number, period: Period, asOf: string, includeSalaries: boolean, includeContracts: boolean) {
   const { currentStart, nextStart } = periodBounds(period);
-  const schema = includeSalaries ? null : await readOutgoingEcheqSchema(companyId);
-  const salaryRestricted = schema?.sourceColumns ? `
-    m.source_type='outgoing_echeq_clearing' AND EXISTS (
-      SELECT 1
-      FROM admin_outgoing_echeqs e
-      JOIN admin_cost_obligations source ON source.empresa_id=e.empresa_id AND source.id=e.source_id
-      WHERE e.empresa_id=m.empresa_id AND e.id::text=m.source_id AND e.source_type='cost_obligation'
-        AND ${salaryCostSql("source.cost_id", schema.ledger, schema.legacyCosts)}
-    )` : "false";
+  const schema = includeSalaries && includeContracts ? null : await readOutgoingEcheqSchema(companyId);
+  const restricted = schema ? privateMovementSql(schema, includeSalaries, includeContracts) : "false";
   const { rows } = await queryWithCompanyContext<{
     id: string; accountId: string; account: string; currency: string; date: string; direction: "inflow" | "outflow";
-    cents: string; concept: string; sourceType: string; sourceId: string; reference: string; salaryRestricted: boolean;
+    cents: string; concept: string; sourceType: string; sourceId: string; reference: string; restricted: boolean;
   }>(companyId, `SELECT m.id::text, a.id::text AS "accountId", a.name AS account, a.currency,
       m.movement_date::text AS date, m.direction, (m.amount*100)::bigint::text AS cents,
       m.concept, m.source_type AS "sourceType", m.source_id AS "sourceId", m.reference,
-      (${salaryRestricted}) AS "salaryRestricted"
+      (${restricted}) AS restricted
     FROM admin_treasury_movements m JOIN admin_treasury_accounts a ON a.empresa_id=m.empresa_id AND a.id=m.account_id
     WHERE m.empresa_id=$1 AND m.movement_date >= $2::date AND m.movement_date < $3::date AND m.movement_date <= $4::date
     ORDER BY m.movement_date DESC, m.id DESC`, [companyId,currentStart,nextStart,asOf], { cache: false });
-  return rows;
+  return rows.map(row => row.restricted
+    ? { ...row, id: "", concept: "", sourceType: "", sourceId: "", reference: "" }
+    : row);
 }
 
 /** Opciones activas que pueden recibir un cobro desde Cuentas corrientes. */
@@ -1013,6 +1008,7 @@ export async function getCashMovements(input: {
 export async function getMovementRegister(input: {
   companyId: number;
   includeSalaries?: boolean;
+  includeContracts?: boolean;
   type?: string | null;
   page?: string | null;
   pageSize?: string | null;
@@ -1020,6 +1016,7 @@ export async function getMovementRegister(input: {
   const pagination = parsePagination(input);
   const type = input.type?.trim() ?? "";
   const normalizedType = ["cobro", "pago", "auditoria"].includes(type) ? type : "";
+  const visibility = await auditVisibilitySql(input.companyId, input, 5);
 
   const rows = await queryWithCompanyContext<{
     id: string;
@@ -1060,7 +1057,7 @@ export async function getMovementRegister(input: {
                a.created_at AS sort_at
         FROM audit_log a
         LEFT JOIN profiles p ON p.id = a.actor_id
-        WHERE a.empresa_id = $1 AND ($5::boolean OR a.action <> $6)
+        WHERE a.empresa_id = $1 AND ${visibility.sql}
 
         UNION ALL
 
@@ -1083,7 +1080,7 @@ export async function getMovementRegister(input: {
       ORDER BY sort_at DESC
       LIMIT $3 OFFSET $4
     `,
-    [input.companyId, normalizedType, pagination.pageSize, pagination.offset, input.includeSalaries === true, SALARY_CONFIRMATION_AUDIT_ACTION],
+    [input.companyId, normalizedType, pagination.pageSize, pagination.offset, ...visibility.values],
   );
 
   const total = Number(rows.rows[0]?.total_count ?? 0);

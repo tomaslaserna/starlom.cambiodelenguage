@@ -58,6 +58,7 @@ type SupplierEcheq = {
 };
 
 export type SupplierDetail360 = {
+  echeqsAvailable: boolean;
   supplier: Supplier;
   summary: SupplierSummary;
   products: SupplierProduct[];
@@ -116,7 +117,9 @@ async function readSupplierDetail(companyId: number, supplierId: string): Promis
     companyId,
     `
       SELECT
-        to_regclass('public.admin_outgoing_echeq_allocations') IS NOT NULL AS has_allocations,
+        to_regclass('public.admin_outgoing_echeq_allocations') IS NOT NULL
+          AND (SELECT count(*)=3 FROM information_schema.columns WHERE table_schema='public'
+            AND table_name='admin_outgoing_echeqs' AND column_name IN ('source_type','source_id','currency')) AS has_allocations,
         COALESCE(SUM(total_amount) FILTER (WHERE status = 'recibida'), 0)::text AS total_purchased,
         COUNT(*) FILTER (WHERE status = 'recibida')::text AS received_purchase_count,
         MAX(purchase_date) FILTER (WHERE status = 'recibida')::text AS last_purchase_date,
@@ -150,7 +153,7 @@ async function readSupplierDetail(companyId: number, supplierId: string): Promis
       SELECT id::text AS id, 'OC-' || upper(left(id::text, 8)) AS purchase_number,
              purchase_date::text, description,
              total_amount::text, paid_amount::text,
-             GREATEST(total_amount - paid_amount, 0)::text AS balance,
+             floor(GREATEST(total_amount - COALESCE(paid_amount,0), 0)*100)/100 AS balance,
              due_date::text, status, tax_mode, vat_rate::text, package_status
       FROM purchases
       WHERE empresa_id = $1 AND supplier_id = $2::uuid
@@ -203,6 +206,7 @@ async function readSupplierDetail(companyId: number, supplierId: string): Promis
   }));
   return {
     supplier,
+    echeqsAvailable: Boolean(summary?.has_allocations),
     directPayments,
     appliedEcheqs: echeqs.filter(e => ["issued", "accepted", "cleared"].includes(e.status)),
     pendingDebitEcheqs: echeqs.filter(e => e.status === "issued" || e.status === "accepted"),

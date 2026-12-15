@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { auditedCommand } from "./administration-daily-core.ts";
+import { administrationSchema } from "./administration-schema.ts";
 import { dailyDate, instrumentInput } from "./administration-daily-inputs.ts";
 import { assertAdministrationWrite, type CostSql } from "./cost-obligations-core.ts";
-import { supplierBalanceSql } from "./supplier-payments-core.ts";
+import { supplierBalanceSql, supplierSpendableCentsSql } from "./supplier-payments-core.ts";
 import { localDateIso } from "./timezone.ts";
 import { lockTreasuryAccounts } from "./treasury-funds.ts";
 
@@ -10,7 +11,7 @@ const uuid = z.uuid().toLowerCase();
 const cents = z.number().int().positive();
 const pesos = z.literal("ARS", "Las compras a proveedores se imputan en ARS");
 // A numeric-to-bigint cast rounds. Historical balances can include fractions of a cent.
-const availableCentsSql = `floor((${supplierBalanceSql})*100)::text`;
+const availableCentsSql = `${supplierSpendableCentsSql}::text`;
 const allocation = z.strictObject({ purchaseId: uuid, amountCents: cents, expectedOpenCents: cents });
 const issuance = instrumentInput.pick({ requestId: true, accountId: true, chequeNumber: true, dueDate: true }).extend({
   supplierId: uuid,
@@ -81,7 +82,7 @@ async function ensureOpeningCredits(tx: CostSql, companyId: number, id: string, 
      )
      INSERT INTO current_account_movements
        (purchase_id,movement_date,debit,credit,description,entity_type,entity_name,empresa_id)
-     SELECT id,purchase_date,0,total_amount,'Compra registrada - Compra '||id,'proveedor',beneficiary,$1
+     SELECT id,$3::date,0,total_amount,'Compra registrada - Compra '||id||' · fecha original '||purchase_date,'proveedor',beneficiary,$1
        FROM missing
      UNION ALL
      SELECT id,$3,unposted_paid,0,'Saldo abonado anterior - Compra '||id,'proveedor',beneficiary,$1
@@ -120,6 +121,7 @@ export async function issueSupplierEcheq(
   tx: CostSql, companyId: number, actor: string, raw: IssueSupplierEcheqInput, today = localDateIso(),
 ) {
   const input = issuance.parse(raw);
+  if (!(await administrationSchema(tx)).allocations) throw Error("Falta actualizar el vínculo de E-cheqs");
   dailyDate.parse(today);
   const { supplierId, allocations, amountCents } = input;
   const ids = allocations.map(a => a.purchaseId);
@@ -177,6 +179,7 @@ export async function reverseSupplierEcheq(
   tx: CostSql, companyId: number, actor: string, raw: ReverseSupplierEcheqInput, today = localDateIso(),
 ) {
   const input = reversal.parse(raw);
+  if (!(await administrationSchema(tx)).allocations) throw Error("Falta actualizar el vínculo de E-cheqs");
   dailyDate.parse(today);
   return auditedCommand(tx, companyId, actor, "administration.daily.supplier_echeq.reverse",
     "admin_outgoing_echeqs", input, async () => {

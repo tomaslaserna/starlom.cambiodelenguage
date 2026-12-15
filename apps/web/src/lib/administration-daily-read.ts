@@ -1,4 +1,5 @@
 import { getAccountsPayable, getAdminMetrics } from "./admin-metrics";
+import { readOutgoingEcheqSchema } from "./outgoing-echeqs-read";
 import { materializeDueContractInstallments } from "./administration-contracts";
 import { dailyDate } from "./administration-daily-inputs";
 import { readCostObligations } from "./cost-obligations-core";
@@ -197,24 +198,25 @@ const movementLabels: Record<string, string> = {
   monthly_cost_reversal: "Reversión de pago",
   transfer: "Transferencia",
   outgoing_echeq_clearing: "Débito de E-cheq",
+  outgoing_echeq_reversal: "Corrección de débito de E-cheq",
   echeq_clearing: "Acreditación de E-cheq",
   supplier_payment: "Pago a proveedor",
   manual: "Movimiento manual",
 };
 
-async function treasuryWorkspace(companyId: number, period: Period, asOf: string, includeSalaries: boolean) {
+async function treasuryWorkspace(companyId: number, period: Period, asOf: string, includeSalaries: boolean, includeContracts = false) {
   dailyDate.parse(asOf);
   const month = period.kind === "month" ? period.key : asOf.slice(0, 7);
   const href = section("treasury", month);
   const balances = await readTreasuryAccounts(companyId, asOf, true);
-  const activity = await readTreasuryPeriodMovements(companyId, period, asOf, includeSalaries);
+  const activity = await readTreasuryPeriodMovements(companyId, period, asOf, includeSalaries, includeContracts);
   const periodFlows = new Map<string, { inflow: number; outflow: number }>();
   const movements = activity.flatMap((m) => {
     const amount = Number(m.cents);
     const flows = periodFlows.get(m.accountId) ?? { inflow: 0, outflow: 0 };
     flows[m.direction] += amount;
     periodFlows.set(m.accountId, flows);
-    if (m.salaryRestricted) return [];
+    if (m.restricted) return [];
     return {
       id: m.id,
       accountId: m.accountId,
@@ -278,9 +280,10 @@ async function treasuryWorkspace(companyId: number, period: Period, asOf: string
 }
 
 export function readTreasuryWorkspace(
-  companyId: number, period: Period, asOf = localDateIso(), { includeSalaries = true }: { includeSalaries?: boolean } = {},
+  companyId: number, period: Period, asOf = localDateIso(),
+  { includeSalaries = true, includeContracts = false }: { includeSalaries?: boolean; includeContracts?: boolean } = {},
 ) {
-  return withCompanyReadSnapshot(companyId, () => treasuryWorkspace(companyId, period, asOf, includeSalaries));
+  return withCompanyReadSnapshot(companyId, () => treasuryWorkspace(companyId, period, asOf, includeSalaries, includeContracts));
 }
 export type TreasuryWorkspaceData = Awaited<ReturnType<typeof readTreasuryWorkspace>>;
 
@@ -312,20 +315,42 @@ async function unifiedObligations(
   includeSalaries = true,
 ) {
   dailyDate.parse(today);
-  const {
-    rows: [schema],
-  } = await queryWithCompanyContext<{ costs: boolean; links: boolean }>(
-    companyId,
-    `SELECT to_regclass('public.admin_cost_payment_reversals') IS NOT NULL AS costs,
-       EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public'
-       AND table_name='admin_outgoing_echeqs' AND column_name='source_id') AS links`,
-  );
+  const schema = await readOutgoingEcheqSchema(companyId);
   const costs = schema.costs
     ? await withCompanyContext(companyId, (tx) =>
-        readCostObligations(tx, companyId, schema.links, includeSalaries),
+        readCostObligations(tx, companyId, schema.sourceColumns, includeSalaries),
       )
     : [];
   const { data } = await getAccountsPayable(companyId, today, costs, { includeSalaries });
+  // A salary becomes due on the first day of the following month. Keep each
+  // unconfirmed, open earned period available on today's operational page.
+  if (includeSalaries && schema.costs && schema.ledger) {
+    const ledger = await readMonthlyCostLedger(companyId);
+    if (ledger && ledger.state.baselineMonth < month) {
+      const { rows } = await queryWithCompanyContext<{ period: string; employee: string | null }>(companyId,
+        `SELECT to_char(month,'YYYY-MM') AS period, NULL AS employee
+           FROM admin_finance_monthly_closures WHERE empresa_id=$1 AND status='closed'
+         UNION ALL
+         SELECT to_char(m.periodo,'YYYY-MM'), 'salary:'||c.id::text
+           FROM admin_sueldo_movimientos m JOIN admin_sueldos_config c
+             ON c.empresa_id=m.empresa_id AND c.profile_id=m.profile_id
+          WHERE m.empresa_id=$1 AND m.tipo IN ('pago','retiro') AND m.monto<>0`, [companyId]);
+      const excluded = new Set(rows.map(row => row.period + ":" + (row.employee ?? "")));
+      for (const cost of costs) if (!cost.cancelled) excluded.add(cost.month + ":" + cost.costId);
+      for (let earned = ledger.state.baselineMonth; earned < month; earned = shiftMonthKey(earned, 1)) {
+        if (excluded.has(earned + ":")) continue;
+        for (const row of readCostMonth(ledger.state, earned).rows) {
+          if (row.source !== "salary" || row.status !== "included" || row.amountCents <= 0 || excluded.has(earned + ":" + row.id)) continue;
+          data.push({
+            id: row.id.slice(7) + ":" + earned, costId: row.id, provider: row.name,
+            concept: "Sueldo base estimado · pendiente de confirmar", source: "sueldo", status: "sueldo",
+            total: row.amountCents / 100, paid: 0, balance: row.amountCents / 100,
+            date: shiftMonthKey(earned, 1) + "-01", scheduledAmount: 0, scheduledDate: null,
+          });
+        }
+      }
+    }
+  }
   const instruments = new Map(
     data
       .filter((r) => r.sourceObligationId && ["issued", "accepted", "cleared"].includes(r.status))
@@ -344,7 +369,7 @@ async function unifiedObligations(
       sourceLabel: "Obligaciones de costos",
       href,
     });
-  if (!schema.links)
+  if (!schema.sourceColumns)
     qualityIssues.push({
       kind: "instrumentLinks",
       label: "El vínculo entre E-cheqs y obligaciones todavía no está disponible",
@@ -364,7 +389,8 @@ async function unifiedObligations(
       let kind = kinds[r.source] ?? "manual";
       const linkedCost = r.sourceObligationId ? costsById.get(String(r.sourceObligationId)) : undefined;
       const costId = r.costId ?? linkedCost?.costId;
-      if (r.source !== "echeq" && costId?.startsWith("salary:")) kind = "salary";
+      const cost = linkedCost ?? costsById.get(String(r.id));
+      if (r.source !== "echeq" && cost?.salarySensitive) kind = "salary";
       if (r.source !== "echeq" && costId?.startsWith("expense:occasional:")) kind = "occasional";
       const id = String(r.id);
       const balance = r.amountUnknown ? null : cents(r.balance) / 100;
@@ -380,7 +406,7 @@ async function unifiedObligations(
         contractId: r.contractId ?? null,
         installmentId: r.installmentId ?? null,
         installmentNumber: r.installmentNumber ?? null,
-        salaryPeriod: r.source === "sueldo" ? today.slice(0, 7) : costId?.startsWith("salary:") ? (linkedCost ?? costsById.get(id))?.month ?? null : null,
+        salaryPeriod: r.source === "sueldo" && r.date ? shiftMonthKey(r.date.slice(0, 7), -1) : cost?.salarySensitive ? cost.month : null,
         source: r.source,
         sourceLabel: obligationLabels[kind],
         concept: r.concept,
@@ -419,6 +445,7 @@ async function unifiedObligations(
     today,
     rows,
     qualityIssues,
+    canInstrument: schema.sourceColumns && schema.costs && schema.ledger,
     total: totalFor("ARS"),
     estimated: totalFor("ARS", undefined, true),
     overdue: totalFor("ARS", "overdue"),

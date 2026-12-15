@@ -18,6 +18,8 @@ import {
   instrumentObligationWithEcheq,
   recordTreasuryMovement,
   clearOutgoingEcheq,
+  correctOutgoingEcheqDebit,
+  returnObligationEcheq,
   payProjectedObligation,
 } from "../src/lib/administration-daily-core.ts";
 
@@ -424,6 +426,9 @@ test("salary E-cheq clearing requires salary authorization and explicit early co
     echeqId: instrument.id, settlementDate: date, earlyPaymentConfirmed, allowNegativeConfirmed: true,
   }, date, canWriteSalaries));
   const movements = () => rows(db, "SELECT id FROM admin_treasury_movements WHERE source_type='outgoing_echeq_clearing'");
+  await assert.rejects(db.transaction(tx => returnObligationEcheq(tx, 1, actor, {
+    requestId: crypto.randomUUID(), echeqId: instrument.id, status: "cancelled", reason: "Cancelación inválida",
+  }, date)), /permiso/i);
 
   await assert.rejects(clear(true), /permiso/i);
   await assert.rejects(clear(false, true), /pago anticipado/i);
@@ -431,4 +436,8 @@ test("salary E-cheq clearing requires salary authorization and explicit early co
   const approved = await clear(true, true);
   assert.deepEqual(await clear(true, true), approved);
   assert.equal((await movements()).length, 1);
+  const correction = { requestId: crypto.randomUUID(), echeqId: instrument.id, movementId: String((await movements())[0].id), date, reason: "Error de banco" };
+  const correct = canWrite => db.transaction(tx => correctOutgoingEcheqDebit(tx, 1, actor, correction, date, canWrite));
+  await assert.rejects(correct(false), /permiso/i);
+  assert.deepEqual(await correct(true), await correct(true));
 });

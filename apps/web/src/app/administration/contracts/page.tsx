@@ -7,6 +7,7 @@ import {
 } from "@/lib/administration-contracts";
 import { requireStaffSession } from "@/lib/auth";
 import { withCompanyContext } from "@/lib/db";
+import { hasContractInstallments } from "@/lib/monthly-cost-ledger";
 import { requirePagePermission } from "@/lib/page-auth";
 import { listPurchaseFormSuppliers } from "@/lib/purchases";
 import {
@@ -32,6 +33,8 @@ export default async function AdministrationContractsPage({ searchParams }: { se
   await requirePagePermission(session, [ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION]);
   const params = await searchParams;
   const { companyId, userId } = session;
+  if (!await hasContractInstallments(companyId))
+    return <p role="status">Contratos estará disponible cuando termine la actualización de Administración.</p>;
   const today = localDateIso();
   const month = validAdministrationMonth(params.month) ?? today.slice(0, 7);
   const canWrite = await sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION]);
@@ -78,7 +81,7 @@ export default async function AdministrationContractsPage({ searchParams }: { se
     }}
     month={month}
     refreshFailed={refreshFailed}
-    requestIds={canWrite ? { create: randomUUID(), revise: randomUUID(), correct: randomUUID(), cancel: randomUUID() } : null}
+    requestIds={canWrite ? { create: randomUUID(), activate: randomUUID(), revise: randomUUID(), correct: randomUUID(), cancel: randomUUID() } : null}
     selected={selected}
     suppliers={suppliers.map(({ id, name }) => ({ id, name }))}
     today={today}

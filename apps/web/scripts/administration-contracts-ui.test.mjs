@@ -72,6 +72,7 @@ function setup({ canRead = true, canWrite = true, materialize, contracts = [loan
   const allowed = (required) => required.every(({ resource, action }) =>
     resource === "admin.cuentas_por_pagar" && (action === "ver" ? canRead : canWrite));
   const substitutions = new Map([
+    ["@/lib/monthly-cost-ledger", { hasContractInstallments: async () => true }],
     ["@/lib/auth", { requireStaffSession: async () => session }],
     ["@/lib/db", { withCompanyContext: async (company, callback) => {
       assert.equal(company, 17);
@@ -119,6 +120,21 @@ test("requires obligations read access before reading contract data", async () =
   const { events, page } = setup({ canRead: false });
   await assert.rejects(page(), /^Error: redirect \/$/);
   assert.deepEqual(events, []);
+});
+
+test("only a writer can confirm and activate the first unpaid installment of a draft", async () => {
+  const { page, load } = setup({ commands: { activateContract: async (_tx, _company, _actor, input) => {
+    assert.equal(input.nextUnpaidNumber, 2);
+    return { contractId };
+  } } });
+  assert.match(await page({ contract: "draft" }), /Activar contrato/);
+  const form = loanForm();
+  form.set("contractId", contractId);
+  form.set("nextUnpaidNumber", "2");
+  assert.equal((await load("actions").activateContractAction({}, form)).contractId, contractId);
+  const denied = setup({ canWrite: false });
+  assert.doesNotMatch(await denied.page({ contract: "draft" }), /Activar contrato/);
+  assert.equal((await denied.load("actions").activateContractAction({}, form)).error, "Sin permiso");
 });
 
 test("shows the active and actionable counts and keeps contract links shareable", async () => {

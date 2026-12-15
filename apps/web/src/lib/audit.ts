@@ -1,6 +1,8 @@
 import { queryWithCompanyContext } from "@/lib/db";
 import { parsePagination } from "@/lib/pagination";
 import { SALARY_CONFIRMATION_AUDIT_ACTION } from "@/lib/salary-obligations";
+import { privateChequeSql } from "./administration-schema";
+import { readOutgoingEcheqSchema } from "./outgoing-echeqs-read";
 
 const ACTION_LABELS: Record<string, string> = {
   "purchase.created": "Compra creada",
@@ -40,13 +42,33 @@ function summarizeChanges(data: unknown): string {
     .join(" | ");
 }
 
-export async function listAuditActions(companyId: number, { includeSalaries = false } = {}) {
+type AuditPermissions = { includeSalaries?: boolean; includeContracts?: boolean };
+
+// Apply exactly the same visibility before filtering, counting and paginating
+// the audit log and its copy in the general movement register.
+export async function auditVisibilitySql(companyId: number, permissions: AuditPermissions, first: number) {
+  const { includeSalaries = false, includeContracts = false } = permissions;
+  const schema = await readOutgoingEcheqSchema(companyId);
+  const instrument = schema.instruments ? `EXISTS (
+    SELECT 1 FROM admin_outgoing_echeqs e WHERE e.empresa_id=a.empresa_id
+      AND e.id::text=COALESCE(a.new_data->'input'->>'echeqId',a.new_data->'result'->>'id')
+      AND NOT COALESCE(${privateChequeSql(schema, "e", includeSalaries, includeContracts)},false))` : "false";
+  const sql = `($${first}::boolean OR a.action <> $${first+1})
+    AND ($${first+2}::boolean OR (a.action NOT LIKE 'administration.daily.contract-%'
+      AND a.action NOT LIKE 'administration.contract.%'
+      AND a.entity_table NOT IN ('admin_contracts','admin_contract_revisions','admin_contract_installments')))
+    AND (a.action NOT LIKE 'administration.daily.instrument%' OR ${instrument})`;
+  return { sql, values: [includeSalaries, SALARY_CONFIRMATION_AUDIT_ACTION, includeContracts] };
+}
+
+export async function listAuditActions(companyId: number, permissions: AuditPermissions = {}) {
+  const visibility = await auditVisibilitySql(companyId, permissions, 2);
   const result = await queryWithCompanyContext<{ action: string }>(
     companyId,
-    `SELECT DISTINCT action FROM audit_log
-      WHERE empresa_id = $1 AND action <> '' AND ($2::boolean OR action <> $3)
+    `SELECT DISTINCT action FROM audit_log a
+      WHERE empresa_id = $1 AND action <> '' AND ${visibility.sql}
       ORDER BY action ASC`,
-    [companyId, includeSalaries, SALARY_CONFIRMATION_AUDIT_ACTION],
+    [companyId, ...visibility.values],
   );
   return result.rows.map((row) => ({ value: row.action, label: auditActionLabel(row.action) }));
 }
@@ -54,13 +76,15 @@ export async function listAuditActions(companyId: number, { includeSalaries = fa
 export async function listAuditLog(input: {
   companyId: number;
   includeSalaries?: boolean;
+  includeContracts?: boolean;
   action?: string | null;
   page?: string | null;
   pageSize?: string | null;
 }) {
   const pagination = parsePagination(input);
-  const params: unknown[] = [input.companyId, input.includeSalaries === true, SALARY_CONFIRMATION_AUDIT_ACTION];
-  const filters = ["a.empresa_id = $1", "($2::boolean OR a.action <> $3)"];
+  const visibility = await auditVisibilitySql(input.companyId, input, 2);
+  const params: unknown[] = [input.companyId, ...visibility.values];
+  const filters = ["a.empresa_id = $1", visibility.sql];
 
   const action = input.action?.trim() ?? "";
   if (action) {

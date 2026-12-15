@@ -84,13 +84,19 @@ export async function dispatchDuePushNotifications(now: Date = new Date()): Prom
           summary.skipped += 1;
           continue;
         }
+        // Preferences, device ownership and keys may change during reservation or source revalidation.
+        const current = (await subscriptionsForEvent(event)).find(row => row.id === subscription.id);
+        if (!current || current.endpoint !== subscription.endpoint || current.p256dh !== subscription.p256dh || current.auth !== subscription.auth) {
+          await releaseDelivery(event, deliveryId);
+          summary.skipped += 1;
+          continue;
+        }
         await webPush.sendNotification(
           { endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } },
           JSON.stringify({ eventKey: event.eventKey, title: event.title, body: event.body, href: event.href, category: event.category }),
           { TTL: 60 * 60, urgency: event.category === "collections" ? "normal" : "high" },
         );
-        await markDelivered(event, deliveryId);
-        summary.sent += 1;
+
       } catch (error) {
         const code = statusCode(error);
         if (code === 404 || code === 410) {
@@ -101,6 +107,15 @@ export async function dispatchDuePushNotifications(now: Date = new Date()): Prom
           summary.failed += 1;
           console.error("[Starlim push] Delivery failed", { category: event.category, statusCode: code || undefined });
         }
+        continue;
+      }
+      // The provider has accepted the delivery. Keep the reservation even if
+      // recording that acknowledgement fails so retries cannot resend it.
+      summary.sent += 1;
+      try {
+        await markDelivered(event, deliveryId);
+      } catch {
+        console.error("[Starlim push] Acknowledgement pending", { deliveryId });
       }
     }
   }

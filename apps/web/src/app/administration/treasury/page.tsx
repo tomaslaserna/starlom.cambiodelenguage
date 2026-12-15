@@ -5,7 +5,7 @@ import { currentMonth } from "@/lib/month-range";
 import { readOutgoingEcheqs } from "@/lib/outgoing-echeqs-read";
 import { requirePagePermission } from "@/lib/page-auth";
 import {
-  ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION, ADMIN_SALARIES_READ_PERMISSION, ADMIN_SALARIES_WRITE_PERMISSION,
+  ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION, ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION, ADMIN_SALARIES_READ_PERMISSION, ADMIN_SALARIES_WRITE_PERMISSION,
   ADMIN_TREASURY_READ_PERMISSION, ADMIN_TREASURY_WRITE_PERMISSION, sessionAllows,
 } from "@/lib/route-auth";
 import { localDateIso } from "@/lib/timezone";
@@ -19,16 +19,19 @@ export default async function AdministrationTreasuryPage({ searchParams }: { sea
   const month = validAdministrationMonth(params.month ?? params.period) ?? currentMonth();
   const session = await requireStaffSession();
   await requirePagePermission(session, [ADMIN_TREASURY_READ_PERMISSION]);
-  const [canWrite, canWritePayables, canReadSalaries, canWriteSalaries] = await Promise.all([
+  const [canWrite, canReadPayables, canWritePayables, canReadSalaries, canWriteSalaries] = await Promise.all([
     sessionAllows(session, [ADMIN_TREASURY_WRITE_PERMISSION]),
+    sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION]),
     sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION]),
     sessionAllows(session, [ADMIN_SALARIES_READ_PERMISSION]),
     sessionAllows(session, [ADMIN_SALARIES_WRITE_PERMISSION]),
   ]);
   const today = localDateIso();
   const [data, echeqs] = await Promise.all([
-    readTreasuryWorkspace(session.companyId, { kind: "month", key: month }, today, { includeSalaries: canReadSalaries }),
-    readOutgoingEcheqs(session.companyId, canReadSalaries),
+    readTreasuryWorkspace(session.companyId, { kind: "month", key: month }, today, {
+      includeSalaries: canReadSalaries, includeContracts: canReadPayables,
+    }),
+    readOutgoingEcheqs(session.companyId, canReadSalaries, canReadPayables),
   ]);
   return <TreasuryWorkspace
     canWrite={canWrite}

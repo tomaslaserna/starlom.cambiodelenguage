@@ -9,6 +9,7 @@ export type ObligationPaymentDraft = {
   amount: string;
   expectedPaidCents: string;
   earlyPaymentConfirmed?: boolean;
+  correctionId?: string;
   reference: string;
 };
 

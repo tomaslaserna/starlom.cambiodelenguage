@@ -8,7 +8,7 @@ import { payObligationAction } from "./actions";
 import { PaymentFeedback } from "./payment-feedback";
 import { initialObligationPaymentState } from "./state";
 
-type Row = Pick<UnifiedObligationsData["rows"][number], "id" | "source" | "beneficiary" | "balance" | "paid" | "accountId" | "currency" | "salaryPeriod">;
+type Row = Pick<UnifiedObligationsData["rows"][number], "id" | "source" | "beneficiary" | "balance" | "paid" | "accountId" | "currency" | "salaryPeriod"> & { correctionId?: string | null };
 type Account = { id: string; name: string; currency: string };
 
 function parseAmount(raw: string) {
@@ -71,6 +71,7 @@ export function PaymentPanel({ accounts, buttonLabel, month, requestId, row, tod
       {isEcheq ? <>
         <input name="amount" type="hidden" value={displayAmount(row.balance ?? 0)} />
         <input name="accountId" type="hidden" value={selectedAccount} />
+        {row.correctionId ? <input name="correctionId" type="hidden" value={row.correctionId} /> : null}
         <p className="rounded-lg bg-[color:var(--background)] p-3 text-sm">Se debitará el importe completo de {eligibleAccounts[0]?.name ?? "la cuenta de emisión"}. Programarlo no disminuye caja; esta acción confirma el débito.</p>
       </> : <div className="grid gap-3 sm:grid-cols-2">
         <label className="grid gap-1 text-sm font-bold">Importe

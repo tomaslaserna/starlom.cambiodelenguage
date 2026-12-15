@@ -35,4 +35,19 @@ test("parallel Administration retries reserve one delivery per subscription and 
   event.eventKey = "administration:1:echeq:91:overdue:2026-12-11";
   assert.equal((await dispatch()).sent, 2);
   assert.equal((await db.query("SELECT * FROM push_notification_deliveries WHERE delivered_at IS NOT NULL")).rows.length, 4);
+  event.eventKey += ":lost-ack";
+  await db.exec(`CREATE FUNCTION fail_ack() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+    RAISE EXCEPTION 'storage unavailable'; END $$;
+    CREATE TRIGGER fail_ack BEFORE UPDATE ON push_notification_deliveries FOR EACH ROW EXECUTE FUNCTION fail_ack();`);
+  await dispatch();
+  await db.exec("DROP TRIGGER fail_ack ON push_notification_deliveries");
+  assert.equal((await dispatch()).skipped, 2);
+  assert.equal(payloads.length, 6);
+  event.eventKey += ":disabled";
+  aliases["@/lib/push-notification-events"].isAdministrationPushCurrent = async () => {
+    await db.exec("UPDATE push_subscriptions SET calendar_enabled=false");
+    return true;
+  };
+  assert.equal((await dispatch()).skipped, 2);
+  assert.equal(payloads.length, 6);
 });

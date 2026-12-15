@@ -23,7 +23,7 @@ type Props = {
   filters: Filters;
   month: string;
   refreshFailed: boolean;
-  requestIds: { create: string; revise: string; correct: string; cancel: string } | null;
+  requestIds: { create: string; activate: string; revise: string; correct: string; cancel: string } | null;
   selected?: ContractRow;
   suppliers: Option[];
   today: string;

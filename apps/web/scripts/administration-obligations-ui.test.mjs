@@ -328,6 +328,13 @@ test("salary estimates show the earned month and the two confirmation options", 
 
   const atMonthEnd = renderToStaticMarkup(createElement(ObligationsWorkspace, { ...props, today: "2026-11-30" }));
   assert.doesNotMatch(atMonthEnd, /name="earlyPaymentConfirmed"/);
+  const first = { ...props, today: "2026-12-01", month: "2026-12",
+    data: { ...obligations, rows: [{ ...salaryProjection, salaryPeriod: "2026-11", costId: "salary:9" }] } };
+  const due = renderToStaticMarkup(createElement(ObligationsWorkspace, first));
+  assert.match(due, /name="period" value="2026-11"/);
+  assert.match(due, /name="workspaceMonth" value="2026-12"/);
+  assert.doesNotMatch(due, /name="earlyPaymentConfirmed"/);
+  assert.doesNotMatch(renderToStaticMarkup(createElement(ObligationsWorkspace, { ...first, month: "2026-11", readOnlyReason: "historical" })), /Confirmar y pagar/);
   const confirmOnly = renderToStaticMarkup(createElement(ObligationsWorkspace, { ...props, canWrite: false }));
   assert.match(confirmOnly, /Confirmar como obligación/);
   assert.doesNotMatch(confirmOnly, /Confirmar y pagar/);
@@ -447,17 +454,18 @@ test("the audit route only requests salary receipts for a session with salary re
     ["@/lib/page-auth", { requirePagePermission: async (_session, required) => assert.deepEqual(required, [auditRead]) }],
     ["@/lib/route-auth", {
       ADMIN_MOVEMENTS_READ_PERMISSION: auditRead,
-      ADMIN_SALARIES_READ_PERMISSION: salaryRead,
+      ADMIN_SALARIES_READ_PERMISSION: salaryRead, ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION: "payables",
       sessionAllows: async (_session, required) => {
+        if (required[0] === "payables") return !allowSalaryRead;
         assert.deepEqual(required, [salaryRead]);
         return allowSalaryRead;
       },
       sessionCanReadEmployees: async () => false,
     }],
     ["@/lib/audit", {
-      listAuditActions: async (_company, { includeSalaries }) => { calls.push(["actions", includeSalaries]); return []; },
-      listAuditLog: async ({ includeSalaries }) => {
-        calls.push(["log", includeSalaries]);
+      listAuditActions: async (_company, { includeSalaries, includeContracts }) => { calls.push(["actions", includeSalaries, includeContracts]); return []; },
+      listAuditLog: async ({ includeSalaries, includeContracts }) => {
+        calls.push(["log", includeSalaries, includeContracts]);
         return { data: [], meta: { total: 0, totalPages: 1 } };
       },
     }],
@@ -466,7 +474,7 @@ test("the audit route only requests salary receipts for a session with salary re
   await AuditPage({ searchParams: Promise.resolve({}) });
   allowSalaryRead = true;
   await AuditPage({ searchParams: Promise.resolve({}) });
-  assert.deepEqual(calls, [["log", false], ["actions", false], ["log", true], ["actions", true]]);
+  assert.deepEqual(calls, [["log", false, true], ["actions", false, true], ["log", true, false], ["actions", true, false]]);
 });
 
 
@@ -519,13 +527,15 @@ test("movement register route independently checks salary read access", async ()
     ["@/lib/page-auth", { requirePagePermission: async (_session, required) => assert.deepEqual(required, [movementsRead, treasuryRead]) }],
     ["@/lib/route-auth", {
       ADMIN_MOVEMENTS_READ_PERMISSION: movementsRead, ADMIN_TREASURY_READ_PERMISSION: treasuryRead,
-      ADMIN_SALARIES_READ_PERMISSION: salaryRead,
+      ADMIN_SALARIES_READ_PERMISSION: salaryRead, ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION: "payables",
       sessionAllows: async (_session, required) => {
+        if (required[0] === "payables") return !includePayroll;
         assert.deepEqual(required, [salaryRead]);
         return includePayroll;
       },
     }],
     ["@/lib/finance", { getMovementRegister: async (options) => {
+      assert.equal(options.includeContracts, !includePayroll);
       calls.push(options.includeSalaries);
       return { data: [], meta: { total: 0, page: 1, totalPages: 1 } };
     } }],

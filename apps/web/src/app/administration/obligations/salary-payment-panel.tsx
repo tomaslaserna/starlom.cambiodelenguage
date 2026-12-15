@@ -72,6 +72,7 @@ function SalaryConfirmationForm({
     <input name="intent" type="hidden" value={intent} />
     <input name="salaryCostId" type="hidden" value={salaryCostId} />
     <input name="period" type="hidden" value={period} />
+    <input name="workspaceMonth" type="hidden" value={today.slice(0, 7)} />
     <input name="requestId" type="hidden" value={requestId} />
     <input name="expectedBaseCents" type="hidden" value={Math.round(baseAmount * 100)} />
     <div>

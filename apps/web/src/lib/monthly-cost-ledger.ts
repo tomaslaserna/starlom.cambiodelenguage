@@ -1,4 +1,5 @@
 import type { CostObligation } from './cost-obligations-core';
+import { administrationSchemaSql, type AdministrationSchema } from "./administration-schema";
 import { assertAdministrationWrite } from './cost-obligations-core';
 import { queryWithCompanyContext, withCompanyContext } from '@/lib/db';
 import { ApiError } from '@/lib/api-response';
@@ -72,14 +73,15 @@ const contractSourceSql = `FROM admin_contract_installments i
   JOIN admin_cost_obligations o ON o.empresa_id=i.empresa_id AND o.id=i.obligation_id
     AND o.cancelled_at IS NULL AND i.status NOT IN ('cancelled','replaced')`;
 
-export async function hasContractInstallments(companyId: number) {
-  const { rows } = await queryWithCompanyContext<{ contracts: boolean }>(companyId,
-    "SELECT to_regclass('public.admin_contract_installments') IS NOT NULL AS contracts", [], { cache: false });
-  return rows[0].contracts;
+export async function hasContractInstallments(companyId: number, accountingOnly = false) {
+  const { rows } = await queryWithCompanyContext<AdministrationSchema>(companyId,
+    administrationSchemaSql, [], { cache: false });
+  const schema = rows[0];
+  return accountingOnly ? schema.obligations && schema.installments : schema.contracts;
 }
 
 export async function contractCostCents(companyId: number, month: string, endExclusive?: string) {
-  if (!await hasContractInstallments(companyId)) return 0;
+  if (!await hasContractInstallments(companyId, true)) return 0;
   const { rows } = await queryWithCompanyContext<{ cents: string }>(companyId,
     `SELECT COALESCE(SUM(${contractCentsSql}),0)::text AS cents ${contractSourceSql}
      WHERE i.empresa_id=$1 AND i.currency='ARS'
@@ -91,7 +93,7 @@ export async function contractCostCents(companyId: number, month: string, endExc
 }
 
 export async function readContractCostItems(companyId: number, month: string) {
-  if (!await hasContractInstallments(companyId)) return [];
+  if (!await hasContractInstallments(companyId, true)) return [];
   const { rows } = await queryWithCompanyContext<{
     contractId: string; installmentId: string; installmentNumber: number; name: string;
     treatment: "expense" | "debt_amortization"; currency: string; totalCents: number;

@@ -5,9 +5,9 @@ import { PGlite } from "@electric-sql/pglite";
 import ts from "typescript";
 import { obligationFixtureSql } from "../src/lib/cost-obligations-fixture.ts";
 import { supplierFixtureSql } from "../src/lib/supplier-payments-fixture.ts";
-import { clearOutgoingEcheq } from "../src/lib/administration-daily-core.ts";
+import { clearOutgoingEcheq, correctOutgoingEcheqDebit } from "../src/lib/administration-daily-core.ts";
 import { assertObligationUninstrumented } from "../src/lib/cost-obligations-core.ts";
-import { writeSupplierPayment } from "../src/lib/supplier-payments-core.ts";
+import { readSupplierPayments, writeSupplierPayment } from "../src/lib/supplier-payments-core.ts";
 import {
   issueSupplierEcheq, proposeSupplierEcheqAllocations, reverseSupplierEcheq,
 } from "../src/lib/supplier-echeqs.ts";
@@ -256,6 +256,57 @@ test("fractional FIFO floors each balance, skips sub-cent remainders and never p
   ]);
   await db.query("UPDATE purchases SET total_amount=0.009 WHERE id=$1", [newer]);
   await assert.rejects(proposeSupplierEcheqAllocations(db, 1, supplierId, 1000, "ARS"), /supera/i);
+});
+
+test("a direct payment cannot spend a fractional remainder after an instrument", async () => {
+  await db.query("UPDATE purchases SET total_amount=10,paid_amount=0.004 WHERE id=$1", [older]);
+  await issue({ amountCents: 998, allocations: [{ purchaseId: older, expectedOpenCents: 999, amountCents: 998 }] });
+  const pay = amountCents => db.transaction(tx => writeSupplierPayment(tx, 1, actor, {
+    intent: "pay", requestId: crypto.randomUUID(), purchaseId: older, date: today, accountId: "1",
+    amountCents, expectedPaidCents: 998, allowNegativeConfirmed: true,
+  }, today));
+  await assert.rejects(pay(2), /supera/);
+  assert.equal((await readSupplierPayments(db, 1)).find(row => row.id === older).balanceCents, 1);
+  await pay(1);
+  assert.deepEqual(await rows("SELECT paid_amount=9.994 AS exact FROM purchases WHERE id=$1", [older]), [{ exact: true }]);
+});
+
+test("debit correction is an immutable inverse, preserves supplier settlement, and rejects stale re-debits", async () => {
+  const { id } = await issue();
+  await clear(id, true);
+  const [{ movementId }] = await rows(`SELECT id::text AS "movementId" FROM admin_treasury_movements
+    WHERE source_type='outgoing_echeq_clearing' AND source_id=$1`, [id]);
+  const input = { requestId: crypto.randomUUID(), echeqId: id, movementId, date: today, reason: "Débito duplicado" };
+  const correct = patch => db.transaction(tx => correctOutgoingEcheqDebit(tx, 1, actor, { ...input, ...patch }, today));
+  await assert.rejects(correct({ date: "2026-12-14" }), /Fecha/);
+  await assert.rejects(correct({ movementId: "10" }), /coincide/);
+  await db.exec("RESET ROLE; INSERT INTO admin_finance_monthly_closures(empresa_id,month,status) VALUES(1,'2026-12-01','closed'); SET ROLE starlim_app");
+  await assert.rejects(correct(), /cerrado/);
+  await db.exec("RESET ROLE; TRUNCATE admin_finance_monthly_closures; SET ROLE starlim_app");
+  const inverse = await correct();
+  assert.deepEqual(await correct(), inverse);
+  assert.deepEqual(await movements(), [
+    { direction: "outflow", amount: "90.01", source_type: "outgoing_echeq_clearing", source_id: id },
+    { direction: "inflow", amount: "90.01", source_type: "outgoing_echeq_reversal", source_id: movementId },
+  ]);
+  assert.deepEqual(await paid(), [4000, 7001]);
+  assert.equal((await rows("SELECT * FROM audit_log WHERE action='administration.daily.instrument-correction'")).length, 1);
+  await assert.rejects(clear(id, true), /pendiente cambió/);
+  await db.transaction(tx => clearOutgoingEcheq(tx, 1, actor, {
+    echeqId: id, settlementDate: today, allowNegativeConfirmed: true,
+    expected: { accountId: "1", amountCents: 9001, correctionId: inverse.movementId },
+  }, today));
+  await assert.rejects(correct({ requestId: crypto.randomUUID() }), /coincide/);
+  assert.equal((await movements()).length, 3);
+  assert.deepEqual(await paid(), [4000, 7001]);
+});
+
+test("missing opening entries are reconciled on the issue date, never in a closed purchase month", async () => {
+  await db.exec("RESET ROLE; INSERT INTO admin_finance_monthly_closures(empresa_id, month, status) VALUES(1,'2026-11-01','closed'); SET ROLE starlim_app");
+  await issue();
+  assert.equal((await rows("SELECT * FROM current_account_movements WHERE movement_date<>$1", [today])).length, 0);
+  assert.ok((await ledger()).some(row => row.description.includes("2026-11-06")));
+  await checkLedger(older, "60");
 });
 
 test("fractional debt blocks upward rounding under lock and a valid reversal preserves exact prior paid", async () => {

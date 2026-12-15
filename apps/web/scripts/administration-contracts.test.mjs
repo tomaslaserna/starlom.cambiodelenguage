@@ -4,6 +4,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import {
   createContract, readContracts, reviseContract, cancelContract, materializeDueContractInstallments,
+  activateContract, runDailyContractMaterialization, missingContractInstallments,
 } from "../src/lib/administration-contracts.ts";
 import { obligationFixtureSql } from "../src/lib/cost-obligations-fixture.ts";
 import { supplierFixtureSql } from "../src/lib/supplier-payments-fixture.ts";
@@ -53,6 +54,29 @@ const create = (changes = {}) => db.transaction(tx =>
   createContract(tx, 1, actor, { requestId: crypto.randomUUID(), ...loan, ...changes }));
 const materialize = (asOf = today) => db.transaction(tx => materializeDueContractInstallments(tx, 1, actor, asOf));
 const read = async () => (await readContracts(db, 1))[0];
+
+test("draft activation validates the first unpaid installment, retries once, and the scheduled job respects the tenant and close preflight", async () => {
+  const { contractId } = await create({ status: "draft", nextUnpaidNumber: 2 });
+  const activation = { requestId: crypto.randomUUID(), contractId, nextUnpaidNumber: 2 };
+  const activate = (patch = {}) => db.transaction(tx => activateContract(tx, 1, actor, { ...activation, ...patch }));
+  await assert.rejects(activate({ nextUnpaidNumber: 1 }), /impaga/);
+  assert.equal((await materialize("2027-02-28")).created, 0);
+  await db.exec("INSERT INTO admin_finance_monthly_closures(empresa_id,month,status) VALUES(1,'2027-02-01','closed')");
+  await assert.rejects(activate(), /cerrado/);
+  await db.exec("TRUNCATE admin_finance_monthly_closures");
+  assert.deepEqual(await activate(), await activate());
+  assert.equal(await missingContractInstallments(db, 1, "2027-01"), 0);
+  assert.equal(await missingContractInstallments(db, 1, "2027-02"), 1);
+  assert.equal(await missingContractInstallments(db, 2, "2027-02"), 0);
+  const run = () => db.transaction(tx => runDailyContractMaterialization(tx, 1, actor, "2027-02-01"));
+  assert.equal((await run()).created, 1);
+  assert.equal((await run()).created, 0);
+  assert.equal(await missingContractInstallments(db, 1, "2027-02"), 0);
+  assert.deepEqual((await db.query("SELECT installment_number FROM admin_contract_installments")).rows, [{ installment_number: 2 }]);
+  const receipts = await db.query("SELECT action,actor_id FROM audit_log WHERE action LIKE 'administration.daily.contract-%' ORDER BY action");
+  assert.deepEqual(receipts.rows.map(row => row.action), ["administration.daily.contract-activate", "administration.daily.contract-create", "administration.daily.contract-materialize"]);
+  assert.ok(receipts.rows.every(row => row.actor_id === actor));
+});
 const revise = (contractId, changes = {}) => db.transaction(tx => reviseContract(tx, 1, actor, {
   requestId: crypto.randomUUID(), contractId, effectiveInstallmentNumber: 1, amountCents: 10000,
   principalCents: 9000, interestCents: 1000, currency: "ARS", reason: "Corrección manual", ...changes,

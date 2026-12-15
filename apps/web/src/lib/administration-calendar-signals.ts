@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import type { PoolClient } from "pg";
+import { administrationSchema } from "@/lib/administration-schema";
 import { readContracts } from "@/lib/administration-contracts";
 import { isStaffRole, normalizeRole, type AuthSession } from "@/lib/auth";
 import type { CalendarActivity, CalendarActivityFilters } from "@/lib/calendar-activities";
@@ -58,21 +59,17 @@ async function writers(tx: PoolClient, companyId: number, userId: string | null)
   return grants;
 }
 
+export async function contractAutomationActor(tx: PoolClient, companyId: number) {
+  const grants = await writers(tx, companyId, null);
+  return grants.get(payables)?.values().next().value;
+}
+
 async function openSources(tx: PoolClient, companyId: number, permissions: Map<string, Set<string>>, sourceType?: string) {
   const sources: Source[] = [];
   if (!permissions.size) return sources;
   // Check availability within this snapshot before referencing optional source columns.
-  const { rows: [schema] } = await tx.query<{
-    contracts: boolean; obligations: boolean; links: boolean; ledger: boolean; legacy: boolean;
-  }>(`SELECT to_regclass('public.admin_contract_installments') IS NOT NULL
-               AND bool_or(column_name='obligation_source_id') AS contracts,
-             to_regclass('public.admin_cost_obligations') IS NOT NULL AS obligations,
-             count(*) FILTER (WHERE column_name IN ('source_type','source_id')) = 2 AS links,
-             to_regclass('public.admin_monthly_cost_ledger') IS NOT NULL AS ledger,
-             to_regclass('public.costos_operativos') IS NOT NULL AS legacy
-        FROM information_schema.columns
-       WHERE table_schema='public' AND table_name='admin_outgoing_echeqs'`);
-  if (permissions.has(payables) && schema.obligations && sourceType !== "echeq") {
+  const schema = await administrationSchema(tx);
+  if (permissions.has(payables) && schema.costs && sourceType !== "echeq") {
     if (schema.contracts && sourceType !== "salary") {
       for (const contract of await readContracts(tx, companyId)) {
         // Cancelling the schedule leaves existing installment debt payable.
@@ -93,7 +90,7 @@ async function openSources(tx: PoolClient, companyId: number, permissions: Map<s
     }
     // Obligations writers need not have access to payroll details.
     if (!sourceType || sourceType === "salary") {
-      for (const row of await readCostObligations(tx, companyId, schema.links)) {
+      for (const row of await readCostObligations(tx, companyId, schema.sourceColumns)) {
         if (row.costId.startsWith("salary:") && row.balanceCents > 0) {
           sources.push({ type: "salary", id: row.id, date: row.dueDate, title: "Sueldo confirmado pendiente",
             href: `/administration/obligations#obligation-${row.id}` });
@@ -101,8 +98,8 @@ async function openSources(tx: PoolClient, companyId: number, permissions: Map<s
       }
     }
   }
-  if (permissions.has(treasury) && schema.obligations && schema.links && (!sourceType || sourceType === "echeq")) {
-    const salarySource = salaryCostSql("source.cost_id", schema.ledger, schema.legacy);
+  if (permissions.has(treasury) && schema.obligations && schema.sourceColumns && (!sourceType || sourceType === "echeq")) {
+    const salarySource = salaryCostSql("source.cost_id", schema.ledger, schema.legacyCosts);
     const { rows } = await tx.query<{ id: string; date: string; number: string | null }>(
       `SELECT e.id::text, e.due_date::text AS date,
               CASE WHEN ${salarySource} THEN NULL ELSE e.cheque_number END AS number

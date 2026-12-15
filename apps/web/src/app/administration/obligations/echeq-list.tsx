@@ -5,7 +5,7 @@ import { Button, Card, CardContent, CardHeader, CardTitle, StatusBadge, type Sta
 import { formatCurrency, formatDate } from "@/lib/format";
 import type { OutgoingEcheq } from "@/lib/outgoing-echeqs-read";
 import { AdministrationActionPanel } from "../administration-action-panel";
-import { reverseOutgoingEcheqAction } from "./actions";
+import { correctEcheqDebitAction, reverseOutgoingEcheqAction } from "./actions";
 import type { EcheqActionState } from "./echeq-panel";
 import { PaymentFeedback } from "./payment-feedback";
 import { PaymentPanel } from "./payment-panel";
@@ -68,7 +68,8 @@ export function EcheqList({
         const active = status === "issued" || status === "accepted";
         const requestId = requestIds[id];
         const showDebit = active && canDebit && (!salaryPeriod || canWriteSalaries) && requestId;
-        const showReverse = active && canReverse && supplierId && requestId;
+        const showReverse = active && canReverse && (supplierId || sourceObligationId) && (!salaryPeriod || canWriteSalaries) && requestId;
+        const showCorrection = status === "cleared" && instrument.debitId && canDebit && (!salaryPeriod || canWriteSalaries) && requestId;
         const statusInfo = statuses[status];
         const selected = selectedId === id;
 
@@ -105,12 +106,13 @@ export function EcheqList({
             </ul>
           </div> : null}
           {sourceObligationId ? <a className={`${linkStyle} text-sm`} href={`/administration/obligations?month=${month}#obligation-${encodeURIComponent(sourceObligationId)}`}>Ver obligación de origen</a> : null}
+          {showCorrection ? <CorrectionPanel instrument={instrument} requestId={requestId} today={today} /> : null}
           {showDebit || showReverse ? <div className="flex flex-wrap gap-2">
             {showDebit ? <div><PaymentPanel
               accounts={[{ id: accountId, name: accountName, currency }]}
               month={month}
               requestId={requestId}
-              row={{ id, source: "echeq", beneficiary, balance: amount, paid: 0, accountId, currency, salaryPeriod: salaryPeriod ?? null }}
+              row={{ id, source: "echeq", beneficiary, balance: amount, paid: 0, accountId, currency, salaryPeriod: salaryPeriod ?? null, correctionId: instrument.correctionId }}
               today={today}
             /></div> : null}
             {showReverse ? <ReversalPanel instrument={instrument} requestId={requestId} /> : null}
@@ -119,6 +121,30 @@ export function EcheqList({
       })}
     </CardContent>
   </Card>;
+}
+
+function CorrectionPanel({ instrument, requestId, today }: { instrument: OutgoingEcheq; requestId: string; today: string }) {
+  const [open, setOpen] = useState(false);
+  const [state, action, pending] = useActionState(correctEcheqDebitAction, initialState);
+  return <>
+    <Button onClick={() => setOpen(true)} type="button" variant="secondary">Corregir débito</Button>
+    <AdministrationActionPanel description={`E-cheq ${instrument.number} · ${instrument.accountName}`} onClose={() => { if (!pending) setOpen(false); }} open={open} title="Corregir débito bancario">
+      <form action={action} className="grid gap-3">
+        <input name="echeqId" type="hidden" value={instrument.id} />
+        <input name="movementId" type="hidden" value={instrument.debitId ?? ""} />
+        <input name="requestId" type="hidden" value={requestId} />
+        <p className="text-sm">Se acreditarán {formatCurrency(instrument.amount, instrument.currency)} en la cuenta original. El E-cheq quedará pendiente de débito y conservará las imputaciones.</p>
+        <label className="grid gap-1 text-sm font-bold">Fecha de corrección
+          <input type="date" required name="date" className={fieldStyle} defaultValue={today} min={instrument.clearedOn ?? undefined} max={today} />
+        </label>
+        <label className="grid gap-1 text-sm font-bold">Motivo
+          <textarea className={fieldStyle} maxLength={1000} minLength={5} name="reason" required rows={3} />
+        </label>
+        <PaymentFeedback state={state} />
+        <Button disabled={pending || state.status === "success"} type="submit">Confirmar corrección</Button>
+      </form>
+    </AdministrationActionPanel>
+  </>;
 }
 
 function ReversalPanel({ instrument, requestId }: { instrument: OutgoingEcheq; requestId: string }) {
@@ -140,7 +166,8 @@ function ReversalPanel({ instrument, requestId }: { instrument: OutgoingEcheq; r
       <form action={action} className="grid gap-3">
         <input name="echeqId" type="hidden" value={instrument.id} />
         <input name="requestId" type="hidden" value={draftRequestId} />
-        <p className="text-sm">La reversión restituye las imputaciones a las compras del proveedor.</p>
+        <input name="source" type="hidden" value={instrument.sourceObligationId ? "cost_obligation" : "supplier"} />
+        <p className="text-sm">{instrument.sourceObligationId ? "La reversión reabre el saldo de la obligación original." : "La reversión restituye las imputaciones a las compras del proveedor."}</p>
         <label className="grid gap-1 text-sm font-bold">Acción
           <select className={fieldStyle} disabled={pending} name="status" onChange={(event) => setStatus(event.currentTarget.value === "cancelled" ? "cancelled" : "returned")} value={status}>
             <option value="returned">Registrar rechazo</option>

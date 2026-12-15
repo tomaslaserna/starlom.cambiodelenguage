@@ -4,11 +4,12 @@ import { formatDate } from "@/lib/format";
 import type { OutgoingEcheq } from "@/lib/outgoing-echeqs-read";
 import { administrationPaths } from "../administration-routes";
 import { EcheqList } from "./echeq-list";
+import { ObligationEcheqPanel } from "./echeq-panel";
 import { PaymentPanel } from "./payment-panel";
 import { SalaryPaymentPanel } from "./salary-payment-panel";
 
 type Filters = { type?: string; due?: string; beneficiary?: string; account?: string };
-type Account = { id: string; name: string; currency: string };
+type Account = { id: string; name: string; currency: string; accountType?: string };
 
 function money(value: number | null, currency = "ARS") {
   if (value === null) return "Importe pendiente de confirmar";
@@ -42,8 +43,9 @@ export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = fa
   );
   const supported = (row: UnifiedObligationsData["rows"][number]) =>
     row.bucket !== "closed" && row.balance !== null && row.balance > 0
+    && (data.canInstrument !== false || !["costo_mensual", "contrato"].includes(row.source))
     && ["costo_mensual", "contrato", "compra", "echeq", "impuesto", "servicio", "manual"].includes(row.source)
-    && (!row.costId?.startsWith("salary:") || canWriteSalaries);
+    && (!(row.salaryPeriod || row.costId?.startsWith("salary:")) || canWriteSalaries);
   const listedEcheqs = new Set(echeqs?.map((instrument) => instrument.id));
   const agendaParams = new URLSearchParams({ month });
   for (const [name, value] of Object.entries(filters)) {
@@ -96,8 +98,8 @@ export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = fa
         const salaryPeriod = row.salaryPeriod ?? today.slice(0, 7);
         const salaryPeriodLabel = projectedSalary ? monthLabel.format(new Date(`${salaryPeriod}-01T00:00:00Z`)) : "";
         const salaryBase = row.original ?? 0;
-        const canConfirm = projectedSalary && canConfirmSalaries && !readOnlyReason
-          && salaryPeriod === month && salaryBase > 0 && row.bucket !== "closed";
+        const canConfirm = projectedSalary && canConfirmSalaries && data.canInstrument !== false && !readOnlyReason
+          && salaryPeriod <= month && month === today.slice(0, 7) && salaryBase > 0 && row.bucket !== "closed";
 
         const listedInstrument = row.source === "echeq" && listedEcheqs.has(row.id);
         const costAnchor = row.source === "costo_mensual" || row.source === "contrato" ? `obligation-${row.id}` : undefined;
@@ -120,6 +122,10 @@ export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = fa
             salaryCostId={row.costId ?? `salary:${row.id}`}
             today={today}
           /> : listedInstrument ? <a className="text-sm font-bold underline" href={`${administrationPaths.obligations}?${agendaParams}&echeq=${encodeURIComponent(row.id)}#echeq-${encodeURIComponent(row.id)}`}>Ver E-cheq</a> : (row.source === "echeq" ? canDebit : canWrite) && supported(row) ? <PaymentPanel accounts={accounts} month={month} requestId={requestIds[row.key]} row={row} today={today} /> : row.bucket === "closed" ? <p className="text-sm text-[color:var(--muted)]">No requiere otro pago.</p> : <p className="text-sm text-[color:var(--muted)]">{canWrite && row.costId?.startsWith("salary:") ? "Requiere permiso para pagar sueldos." : "Sólo lectura."}</p>}</div>
+          {data.canInstrument && canWrite && !readOnlyReason && supported(row) && costAnchor && row.balance && row.currency ?
+            <ObligationEcheqPanel accounts={accounts.filter(a => a.currency === row.currency && a.accountType === "bank")}
+              balance={row.balance} beneficiary={row.beneficiary} currency={row.currency} obligationId={row.id}
+              paid={row.paid} requestId={requestIds[row.key]} today={today} /> : null}
         </article>;
       }) : <p className="rounded-xl border border-dashed border-[color:var(--border)] p-8 text-center text-sm text-[color:var(--muted)]">No hay obligaciones para estos filtros.</p>}
     </section>

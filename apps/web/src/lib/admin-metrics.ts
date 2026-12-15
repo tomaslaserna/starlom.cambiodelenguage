@@ -13,7 +13,7 @@ import { netSalesAmountSql } from "@/lib/sales-vat";
 import { payrollDuplicateEmployeeSql, projectedOperatingCostSql, salaryCostSql } from "@/lib/operating-cost-source";
 import { readMonthlyCostAdjustment } from "@/lib/monthly-cost-aggregates";
 import { monthlyCostAdjustment, monthlyPayrollPayables } from "@/lib/monthly-cost-ledger";
-import { openSupplierPurchaseSql, supplierBalanceSql } from "@/lib/supplier-payments-core";
+import { openSupplierPurchaseSql, supplierSpendableCentsSql } from "@/lib/supplier-payments-core";
 
 function monthBounds(date = new Date()) {
   const month = currentMonth(date);
@@ -589,9 +589,10 @@ export async function getAccountsPayable(
     `SELECT to_regclass('public.admin_supplier_payment_operations') IS NOT NULL AS available,
             to_regclass('public.admin_cost_obligations') IS NOT NULL AS cost_obligations_available,
             to_regclass('public.admin_cost_payment_reversals') IS NOT NULL AS cost_reversals_available,
-            to_regclass('public.admin_contract_installments') IS NOT NULL AS contracts,
-            EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public'
-              AND table_name='admin_outgoing_echeqs' AND column_name='source_type') AS instrument_links,
+            to_regclass('public.admin_contract_installments') IS NOT NULL
+              AND to_regclass('public.admin_contracts') IS NOT NULL AS contracts,
+            (SELECT count(*)=2 FROM information_schema.columns WHERE table_schema='public'
+              AND table_name='admin_outgoing_echeqs' AND column_name IN ('source_type','source_id')) AS instrument_links,
             to_regclass('public.admin_monthly_cost_ledger') IS NOT NULL AS ledger`, [], {cache:false});
   const hasLedger = schedules.rows[0].ledger;
   const purchases = await queryWithCompanyContext<{
@@ -613,7 +614,7 @@ export async function getAccountsPayable(
              COALESCE(p.description, 'Compra pendiente') AS concept,
              p.total_amount::text AS total,
              COALESCE(p.paid_amount, 0)::text AS paid,
-             (${supplierBalanceSql})::text AS balance,
+             (${supplierSpendableCentsSql}/100)::text AS balance,
              CASE WHEN $2::boolean THEN p.due_date ELSE COALESCE(p.due_date, p.purchase_date) END::text AS date,
              p.status AS status,
              COALESCE(scheduled.scheduled_amount, 0)::text AS scheduled_amount,
@@ -665,9 +666,11 @@ export async function getAccountsPayable(
          ON account.id = cheque.account_id AND account.empresa_id = cheque.empresa_id
       WHERE cheque.empresa_id = $1 AND (cheque.status IN ('issued', 'accepted')
         OR ($2::boolean AND to_jsonb(cheque)->>'source_id' IS NOT NULL))
+        ${schedules.rows[0].instrument_links && schedules.rows[0].cost_obligations_available ? "" :
+          "AND to_jsonb(cheque)->>'source_type' IS NULL AND to_jsonb(cheque)->>'source_id' IS NULL"}
         ${!includeContracts && schedules.rows[0].contracts ? `AND NOT EXISTS (
           SELECT 1 FROM admin_contract_installments i
-          WHERE i.empresa_id=cheque.empresa_id AND i.obligation_id=cheque.obligation_source_id
+          WHERE i.empresa_id=cheque.empresa_id AND to_jsonb(cheque)->>'source_type'='cost_obligation' AND i.obligation_id::text=to_jsonb(cheque)->>'source_id'
         )` : ""}
         ${!includeSalaries && schedules.rows[0].cost_obligations_available ? `AND NOT EXISTS (
           SELECT 1 FROM admin_cost_obligations linked
@@ -852,7 +855,7 @@ export async function getAccountsPayable(
       balance: Number(row.balance),
       date: row.date,
       status: row.status,
-      scheduledAmount: Number(row.scheduled_amount),
+      scheduledAmount: Math.min(Number(row.scheduled_amount), Number(row.balance)),
       scheduledDate: row.scheduled_date,
       source: "compra",
     })),

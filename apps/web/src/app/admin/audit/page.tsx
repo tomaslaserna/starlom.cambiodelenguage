@@ -21,7 +21,7 @@ import { formatDate } from "@/lib/format";
 import { listAuditActions, listAuditLog } from "@/lib/audit";
 import { requireStaffSession } from "@/lib/auth";
 import { requirePagePermission } from "@/lib/page-auth";
-import { ADMIN_MOVEMENTS_READ_PERMISSION, ADMIN_SALARIES_READ_PERMISSION, sessionAllows, sessionCanReadEmployees } from "@/lib/route-auth";
+import { ADMIN_MOVEMENTS_READ_PERMISSION, ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION, ADMIN_SALARIES_READ_PERMISSION, sessionAllows, sessionCanReadEmployees } from "@/lib/route-auth";
 
 type AuditPageProps = {
   searchParams: Promise<{
@@ -34,16 +34,17 @@ export default async function AuditPage({ searchParams }: AuditPageProps) {
   const session = await requireStaffSession();
   await requirePagePermission(session, [ADMIN_MOVEMENTS_READ_PERMISSION]);
   const params = await searchParams;
+  const includeContracts = await sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION]);
   const includeSalaries = await sessionAllows(session, [ADMIN_SALARIES_READ_PERMISSION]);
   const [result, actions, canReadEmployees] = await Promise.all([
     listAuditLog({
       companyId: session.companyId,
       action: params.action,
-      includeSalaries,
+      includeSalaries, includeContracts,
       page: params.page,
       pageSize: "25",
     }),
-    listAuditActions(session.companyId, { includeSalaries }),
+    listAuditActions(session.companyId, { includeSalaries, includeContracts }),
     sessionCanReadEmployees(session),
   ]);
 

@@ -33,7 +33,7 @@ export const movementInput = z.strictObject({
 export const outgoingClearInput = z.strictObject({
   echeqId: accountId,
   settlementDate: dailyDate,
-  expected: z.strictObject({ amountCents: z.number().int().positive(), accountId }).optional(),
+  expected: z.strictObject({ amountCents: z.number().int().positive(), accountId, correctionId: accountId.optional() }).optional(),
   earlyPaymentConfirmed: z.boolean().default(false),
   allowNegativeConfirmed,
 });
@@ -72,7 +72,16 @@ export const instrumentInput = z.strictObject({
   beneficiary: text(150),
   dueDate: dailyDate,
   expectedPaidCents: z.number().int().nonnegative(),
+  expectedBalanceCents: amount.optional(),
 });
+export const returnInstrumentInput = z.strictObject({
+  requestId, echeqId: accountId, status: z.enum(["returned", "cancelled"]), reason: text(1000).min(5),
+});
+export const correctDebitInput = z.strictObject({
+  requestId, echeqId: accountId, movementId: accountId, date: dailyDate, reason: text(1000).min(5),
+});
+export type ReturnInstrumentInput = z.input<typeof returnInstrumentInput>;
+export type CorrectDebitInput = z.input<typeof correctDebitInput>;
 
 export type OccasionalExpenseInput = z.input<typeof occasionalExpenseInput>;
 export type TransferTreasuryInput = z.input<typeof transferInput>;

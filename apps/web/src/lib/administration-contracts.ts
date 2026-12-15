@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { auditedCommand } from "./administration-daily-core.ts";
+import { administrationSchema } from "./administration-schema.ts";
 import { dailyDate } from "./administration-daily-inputs.ts";
 import {
   buildContractSchedule, type ContractAmounts, type ContractScheduleItem, type ContractScheduleRevision,
@@ -41,6 +42,7 @@ const reviseInput = z.strictObject({
   correctionInstallmentId: z.uuid().nullable().default(null),
 });
 const cancelInput = z.strictObject({ requestId, contractId: z.uuid(), reason });
+const activateInput = z.strictObject({ requestId, contractId: z.uuid(), nextUnpaidNumber: positive });
 
 export type CreateContractInput = z.input<typeof createInput>;
 export type ReviseContractInput = z.input<typeof reviseInput>;
@@ -131,6 +133,26 @@ async function headers(tx: CostSql, companyId: number, contractId?: string, oper
      ORDER BY id ${contractId || operational ? "FOR UPDATE" : ""}`,
     contractId ? [companyId, contractId] : [companyId],
   )).rows;
+}
+
+export async function activateContract(tx: CostSql, companyId: number, actor: string, raw: z.input<typeof activateInput>) {
+  const input = activateInput.parse(raw);
+  return auditedCommand(tx, companyId, actor, "administration.daily.contract-activate", "admin_contracts", input, async () => {
+    await tx.query("SELECT empresa_id FROM admin_monthly_cost_ledger WHERE empresa_id=$1 FOR UPDATE", [companyId]);
+    const [contract] = await headers(tx, companyId, input.contractId);
+    if (!contract || contract.status !== "draft") throw Error("Borrador no disponible");
+    const [first] = buildContractSchedule(contract);
+    if (!first || first.number !== input.nextUnpaidNumber)
+      throw Error("Revisá la próxima cuota impaga del contrato");
+    await assertAdministrationWrite(tx, companyId, first.period);
+    if (contract.plannedAccountId) {
+      const [account] = await lockTreasuryAccounts(tx, companyId, [contract.plannedAccountId]);
+      if (account.currency !== contract.currency) throw Error("La cuenta prevista debe tener la misma moneda");
+    }
+    await tx.query("UPDATE admin_contracts SET status='active', updated_by=$3, updated_at=now() WHERE empresa_id=$1 AND id=$2",
+      [companyId, contract.id, actor]);
+    return { contractId: contract.id };
+  });
 }
 
 export async function reviseContract(
@@ -262,7 +284,29 @@ async function loadContracts(tx: CostSql, companyId: number, operational: boolea
 }
 
 export async function readContracts(tx: CostSql, companyId: number): Promise<ContractRow[]> {
+  if (!(await administrationSchema(tx)).contracts) return [];
   return (await loadContracts(tx, companyId, false)).map(row => row.contract);
+}
+
+export async function missingContractInstallments(tx: CostSql, companyId: number, period: string) {
+  const schema = await administrationSchema(tx);
+  if (!schema.installments) return 0;
+  if (!schema.contracts) throw Error("Falta completar la actualización de Contratos");
+  const contracts = await loadContracts(tx, companyId, false);
+  return contracts.reduce((count, { contract }) => count + (contract.status !== "active" ? 0
+    : contract.schedule.filter(item => !item.installmentId && item.period === period).length), 0);
+}
+
+export async function runDailyContractMaterialization(tx: CostSql, companyId: number, actor: string, today: string) {
+  const result = await materializeDueContractInstallments(tx, companyId, actor, today);
+  if (result.created || result.blocked?.length) {
+    await tx.query(
+      `INSERT INTO audit_log(empresa_id,actor_id,action,entity_table,entity_id,new_data)
+       VALUES($1,$2,'administration.daily.contract-materialize','admin_contract_installments',$3,$4::jsonb)`,
+      [companyId, actor, crypto.randomUUID(), JSON.stringify({ source: "cron", today, result })],
+    );
+  }
+  return result;
 }
 
 async function insertInstallment(
@@ -296,6 +340,7 @@ export async function materializeDueContractInstallments(
   tx: CostSql, companyId: number, actor: string, throughDate: string,
 ): Promise<ContractMaterializationResult> {
   dailyDate.parse(throughDate);
+  if (!(await administrationSchema(tx)).contracts) return { created: 0, existing: 0 };
   const cutoff = new Date(throughDate + "T00:00:00Z");
   cutoff.setUTCDate(cutoff.getUTCDate() + 30);
   const lastDay = cutoff.toISOString().slice(0, 10);

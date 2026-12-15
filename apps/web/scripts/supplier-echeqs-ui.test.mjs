@@ -168,7 +168,7 @@ test("supplier 360 shows its current account and both forms to authorized staff"
       summary: { totalPurchased: 100, receivedPurchaseCount: 1, outstandingBalance: 60, lastPurchaseDate: today, activeProductCount: 0 },
       products: [], purchases: [purchase], openPurchases: [purchase],
       directPayments: [{ id: "d1", purchaseId, date: today, amount: 20, method: "transferencia", reference: "TR-2026" }],
-      appliedEcheqs: [echeq], pendingDebitEcheqs: [echeq], reversedEcheqs: [{ ...echeq, id: "92", number: "902", status: "returned" }],
+      echeqsAvailable: true, appliedEcheqs: [echeq], pendingDebitEcheqs: [echeq], reversedEcheqs: [{ ...echeq, id: "92", number: "902", status: "returned" }],
     }) }],
     ["@/lib/treasury-read", { readTreasuryAccounts: async () => [
       { account_id: "5", account: "Galicia", currency: "ARS", account_type: "bank" },

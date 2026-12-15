@@ -8,13 +8,13 @@ import {
 } from "@/components/ui";
 import type { ContractInstallmentRow, ContractRow } from "@/lib/administration-contracts";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
-import { cancelContractAction, createContractAction, reviseContractAction, type ContractActionState } from "./actions";
+import { activateContractAction, cancelContractAction, createContractAction, reviseContractAction, type ContractActionState } from "./actions";
 
 type Fields = NonNullable<ContractActionState["fields"]>;
 type Option = { id: string; name: string };
 type Kind = ContractRow["kind"];
 type Terms = Pick<ContractInstallmentRow, "amountCents" | "principalCents" | "interestCents">;
-type RequestIds = { revise: string; correct: string; cancel: string };
+type RequestIds = { activate: string; revise: string; correct: string; cancel: string };
 
 const treatments = { expense: "Gasto del período", debt_amortization: "Amortización de deuda", financial_only: "Compromiso financiero" };
 const scheduleStatuses: Record<ContractInstallmentRow["status"], string> = {
@@ -225,6 +225,12 @@ function ContractEdits({ contract, requestIds, today }: { contract: ContractRow;
     item.installmentId && (item.status === "pending" || item.status === "partially_paid")) : [];
   if (contract.status !== "active" && contract.status !== "draft") return null;
   return <div className="grid min-w-0 gap-2">
+    {contract.status === "draft" ? <ContractForm action={activateContractAction} contractId={contract.id} requestId={requestIds.activate} submit="Activar contrato">
+      {() => <label className="flex items-center gap-2 text-sm">
+        <input name="nextUnpaidNumber" required type="checkbox" value={contract.nextUnpaidNumber} />
+        Confirmo que la primera cuota impaga es la número {contract.nextUnpaidNumber} con vencimiento el {formatDate(contract.schedule[0].dueDate)}.
+      </label>}
+    </ContractForm> : null}
     {future.length ? <details className={formDetailsClass}>
       <summary className={summaryClass}>Cargar ajuste manual</summary>
       <div className="mt-3">

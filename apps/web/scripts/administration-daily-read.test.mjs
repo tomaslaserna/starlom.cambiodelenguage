@@ -84,6 +84,73 @@ test("USD contract debt stays separate in both obligation readers and the paymen
   const paid = await api.readUnifiedObligations(1, today);
   assert.equal(paid.total, before.total);
   assert.equal(paid.byCurrency.find(entry => entry.currency === "USD").balance, 120);
+  await t.test("an ordinary E-cheq settles only the USD remainder and pre-clearing return reopens it once", async () => {
+    await db.exec("RESET ROLE; UPDATE admin_treasury_accounts SET account_type='bank' WHERE id=4; SET ROLE starlim_app");
+    const html = renderToStaticMarkup(await page());
+    assert.match(html, /Pagar con E-cheq/);
+    const actions = api.app("administration/obligations/actions");
+    const issue = new FormData();
+    for (const [key, value] of Object.entries({
+      obligationId: debt.id, requestId: crypto.randomUUID(), accountId: "1", chequeNumber: "9090",
+      beneficiary: "Locador", expectedPaidCents: "2000", expectedBalanceCents: "5000", dueDate: today, confirmed: "on",
+    })) issue.set(key, value);
+    const send = () => actions.issueObligationEcheqAction({}, issue);
+    assert.equal((await send()).status, "error");
+    issue.set("accountId", "4");
+    assert.equal((await send()).status, "success");
+    assert.equal((await send()).status, "success");
+    assert.ok(!(await api.readOutgoingEcheqs(1, true)).some(e => e.number === "9090"));
+    const cheque = (await page()).props.echeqs.find(e => e.number === "9090");
+    assert.deepEqual([cheque.sourceObligationId, cheque.amount, cheque.currency], [debt.id, 50, "USD"]);
+    const balance = async () => (await readCostObligations(db, 1)).find(o => o.id === debt.id).balanceCents;
+    assert.equal(await balance(), 0);
+    const refund = new FormData();
+    for (const [key, value] of Object.entries({ requestId: crypto.randomUUID(), echeqId: cheque.id,
+      status: "returned", source: "cost_obligation", reason: "Libro incorrecto" })) refund.set(key, value);
+    assert.equal((await actions.reverseOutgoingEcheqAction({}, refund)).status, "success");
+    assert.equal((await actions.reverseOutgoingEcheqAction({}, refund)).status, "success");
+    assert.equal(await balance(), 5000);
+    assert.equal((await db.query("SELECT 1 FROM admin_treasury_movements WHERE source_type='outgoing_echeq_clearing'")).rows.length, 0);
+  });
+});
+
+test("the due-day operational page keeps prior open salary bases and pays them on the independent bank date", async t => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await fixture(db);
+  const day = "2026-12-01";
+  const api = readers(db, new Map([
+    ["next/cache", { revalidatePath() {} }], ["@/lib/timezone", { localDateIso: () => day }],
+    ["@/lib/route-auth", { requireApiSession: async () => ({ companyId: 1, userId: actor }), requireSessionPermission: async () => {} }],
+  ]));
+  const { state } = await api.legacyCostLedger.readMonthlyCostLedger(1);
+  const next = applyMonthlyCostCommand(state, { intent: "edit", id: "salary:9", month: "2026-12",
+    amountCents: 9000, active: true, expectedRevision: state.revision }, actor);
+  await db.query("UPDATE admin_monthly_cost_ledger SET state=$1 WHERE empresa_id=1", [JSON.stringify(next)]);
+  const salaries = async () => (await api.readUnifiedObligations(1, day)).rows.filter(r => r.source === "sueldo");
+  assert.deepEqual((await salaries()).map(r => [r.salaryPeriod, r.original, r.dueDate]),
+    [[month, 50, day], ["2026-12", 90, "2027-01-01"]]);
+  const form = new FormData();
+  for (const [key, value] of Object.entries({ intent: "pay", workspaceMonth: "2026-12", salaryCostId: "salary:9", period: month,
+    requestId: crypto.randomUUID(), amount: "50,00", paymentAmount: "50,00", date: day, accountId: "1", expectedBaseCents: "5000" })) form.set(key, value);
+  const action = api.app("administration/obligations/actions").confirmSalaryAction;
+  assert.equal((await action({}, form)).status, "success");
+  assert.deepEqual((await salaries()).map(row => row.salaryPeriod), ["2026-12"]);
+  assert.equal((await db.query("SELECT movement_date::text AS day FROM admin_treasury_movements WHERE source_id=$1", [form.get("requestId")])).rows[0].day, day);
+});
+
+test("a partial source migration keeps reads safe and allows clearing of an unlinked legacy instrument", async t => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  const id = await fixture(db);
+  await db.exec("RESET ROLE; UPDATE admin_outgoing_echeqs SET source_id=NULL,source_type=NULL; ALTER TABLE admin_outgoing_echeqs DROP COLUMN source_type CASCADE; SET ROLE starlim_app");
+  const api = readers(db);
+  const data = await api.readUnifiedObligations(1, today, { includeSalaries: false });
+  assert.equal(data.canInstrument, false);
+  assert.ok(data.qualityIssues.some(i => i.kind === "instrumentLinks"));
+  assert.deepEqual((await api.readOutgoingEcheqs(1, false)).map(e => e.id), [id]);
+  await db.transaction(tx => clearOutgoingEcheq(tx, 1, actor, { echeqId: id, settlementDate: today }, today));
+  assert.equal((await db.query("SELECT status FROM admin_outgoing_echeqs WHERE id=$1", [id])).rows[0].status, "cleared");
 });
 
 test("legacy salaries stay private after a profile rename, raise and deactivation", async (t) => {
@@ -164,6 +231,64 @@ test("legacy salaries stay private after a profile rename, raise and deactivatio
     await verifyReaders(["Cuota mensual"]);
     const other = await api.metrics.getAccountsPayable(2, today, [], { includeSalaries: false });
     assert.equal(other.data.find(({ concept }) => concept === "Internet")?.total, 50);
+  });
+  await t.test("direct legacy salary aliases require write and early confirmation, even after renaming", async () => {
+    const obligationId = "10000000-0000-4000-8000-000000000910";
+    const row = (await api.readUnifiedObligations(1, today)).rows.find(item => item.id === obligationId);
+    assert.equal(row.salaryPeriod, month);
+    const grants = new Set(["treasury"]);
+    const actions = readers(db, new Map([
+      ["next/cache", { revalidatePath() {} }],
+      ["@/lib/timezone", { localDateIso: () => today }],
+      ["@/lib/route-auth", {
+        ADMIN_SALARIES_WRITE_PERMISSION: "salary", ADMIN_TREASURY_WRITE_PERMISSION: "treasury",
+        requireApiSession: async () => ({ companyId: 1, userId: actor }),
+        requireSessionPermission: async (_, [permission]) => { if (!grants.has(permission)) throw Error("Sin permiso"); },
+      }],
+    ])).app("administration/obligations/actions");
+    const form = new FormData();
+    for (const [key, value] of Object.entries({ kind: "cost", obligationId, date: today, month, accountId: "1",
+      expectedPaidCents: "0", amount: "1,00", requestId: crypto.randomUUID() })) form.set(key, value);
+    const pay = () => actions.payObligationAction({ status: "idle" }, form);
+    assert.match((await pay()).message, /Sin permiso/);
+    grants.add("salary");
+    assert.match((await pay()).message, /anticipado/);
+    form.set("earlyPaymentConfirmed", "on");
+    assert.equal((await pay()).status, "success");
+  });
+  await t.test("the legacy API enforces salary write for creation, payment, cancellation and reversal of an expense alias", async t => {
+    const previousFlag = process.env.COST_OBLIGATIONS_ENABLED;
+    t.after(() => {
+      if (previousFlag === undefined) delete process.env.COST_OBLIGATIONS_ENABLED;
+      else process.env.COST_OBLIGATIONS_ENABLED = previousFlag;
+    });
+    process.env.COST_OBLIGATIONS_ENABLED = "true";
+    const obligationId = "10000000-0000-4000-8000-000000000910";
+    const { rows: [payment] } = await db.query("SELECT id FROM admin_cost_obligation_payments WHERE obligation_id=$1", [obligationId]);
+    class Denied extends Error { status = 403; }
+    const { POST } = readers(db, new Map([
+      ["@/lib/api-response", { ApiError: Denied }],
+      ["@/lib/timezone", { localDateIso: () => today }],
+      ["@/lib/route-auth", {
+        ADMIN_SALARIES_WRITE_PERMISSION: "salary", requireApiSession: async () => ({ companyId: 1, userId: actor }),
+        requireSessionPermission: async (_, [permission]) => { if (permission === "salary") throw new Denied("Sin permiso"); },
+      }],
+    ])).app("api/administration/cost-obligations/route");
+    const send = body => POST(new Request("https://example.test/api/administration/cost-obligations", {
+      method: "POST", headers: { origin: "https://example.test", "content-type": "application/json" }, body: JSON.stringify(body),
+    }));
+    for (const body of [
+      { intent: "create", costId: "expense:910", month, expectedRevision: 1, dueDate: today },
+      { intent: "pay", obligationId, accountId: "1", amountCents: 100, expectedPaidCents: 100,
+        requestId: crypto.randomUUID(), earlyPaymentConfirmed: true, date: today },
+      { intent: "reverse", paymentId: payment.id, date: today, reason: "No autorizado" },
+      { intent: "cancel", obligationId, reason: "No autorizado" },
+    ]) {
+      const response = await send(body);
+      assert.equal(response.status, 403);
+      assert.equal((await response.json()).error, "Sin permiso");
+    }
+    assert.equal((await readCostObligations(db, 1)).find(o => o.id === obligationId).paidCents, 100);
   });
   await t.test("a legacy salary E-cheq with a removed cost source still requires salary write and early confirmation", async () => {
     const { rows: [cheque] } = await db.query("SELECT id::text FROM admin_outgoing_echeqs WHERE empresa_id=1 AND cheque_number='34911'");
@@ -726,6 +851,7 @@ test("movement register filters salary audit payloads before counting and pagina
     DELETE FROM public.audit_log;
     INSERT INTO public.audit_log(empresa_id,action,entity_table,entity_id,new_data,created_at)
       VALUES (1,'test.public','payments','1','{"note":"Visible"}','2026-11-20'),
+             (1,'administration.daily.contract-revise','admin_contract_revisions','3','{"note":"Contrato confidencial"}','2026-11-22'),
              (2,'test.other','payments','2','{"note":"Other Company"}','2026-11-21');
     SET ROLE starlim_app;`);
   await db.transaction((tx) => confirmSalaryObligation(tx, 1, actor, {
@@ -742,6 +868,9 @@ test("movement register filters salary audit payloads before counting and pagina
   const allowed = await api.finance.getMovementRegister({ ...options, includeSalaries: true });
   assert.equal(allowed.meta.total, 2);
   assert.match(allowed.data[0].notes, /Nota de sueldo privada/);
+  const contracts = await api.finance.getMovementRegister({ ...options, includeContracts: true });
+  assert.equal(contracts.meta.total, 2);
+  assert.match(contracts.data[0].notes, /Contrato confidencial/);
 });
 
 test("closure and the shared payables reader count only confirmed salary in peso debt", async (t) => {

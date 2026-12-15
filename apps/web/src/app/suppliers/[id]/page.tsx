@@ -122,7 +122,7 @@ export default async function SupplierDetailPage({ params, searchParams }: Suppl
         <section aria-label="Cuenta corriente" className="grid min-w-0 gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div><h2 className="text-xl font-black">Cuenta corriente</h2><p className="text-sm text-[color:var(--muted)]">Saldo comercial pendiente <strong>{formatCurrency(summary.outstandingBalance)}</strong></p></div>
-            {canPay && openPurchases.some((purchase) => purchase.balance >= 0.01) ? <EcheqPanel
+            {canPay && detail.echeqsAvailable && openPurchases.some((purchase) => purchase.balance >= 0.01) ? <EcheqPanel
               accounts={accounts}
               requestId={randomUUID()}
               supplierId={supplier.id}

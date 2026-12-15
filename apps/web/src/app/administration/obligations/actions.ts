@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { payCostObligation } from "@/lib/cost-obligations-core";
-import { payProjectedObligation } from "@/lib/administration-daily-core";
+import { requiresSalaryWrite } from "@/lib/administration-schema";
+import { correctOutgoingEcheqDebit, instrumentObligationWithEcheq, payProjectedObligation, returnObligationEcheq } from "@/lib/administration-daily-core";
 import { withCompanyContext } from "@/lib/db";
 import { issueSupplierEcheqForSession, reverseSupplierEcheqForSession, settleOutgoingEcheq } from "@/lib/finance";
 import {
@@ -13,6 +14,7 @@ import {
   ADMIN_TREASURY_WRITE_PERMISSION,
   requireApiSession,
   requireSessionPermission,
+  sessionAllows,
 } from "@/lib/route-auth";
 import { confirmSalaryObligation, type SalaryConfirmation } from "@/lib/salary-obligations";
 import { proposeSupplierEcheqAllocations } from "@/lib/supplier-echeqs";
@@ -108,6 +110,7 @@ function parseDraft(formData: FormData): ObligationPaymentDraft {
     date,
     amount: String(formData.get("amount") ?? ""),
     expectedPaidCents: String(formData.get("expectedPaidCents") ?? ""),
+    ...(kind === "echeq" && formData.get("correctionId") ? { correctionId: String(formData.get("correctionId")) } : {}),
     ...((kind === "cost" || kind === "echeq") && formData.get("earlyPaymentConfirmed") === "on" ? { earlyPaymentConfirmed: true } : {}),
     reference: String(formData.get("reference") ?? "").trim(),
   };
@@ -138,6 +141,7 @@ function binding(
       expectedPaidCents,
       reference: draft.reference,
       source: draft.source,
+      ...(draft.correctionId ? { correctionId: draft.correctionId } : {}),
       ...(draft.earlyPaymentConfirmed ? { earlyPaymentConfirmed: "on" } : {}),
     },
   };
@@ -167,11 +171,7 @@ export async function payObligationAction(
       && verifyTreasuryOverdraftChallenge(state.confirmationToken!, challenge);
     if (draft.kind === "cost") {
       await withCompanyContext(session.companyId, async (tx) => {
-        const row = await tx.query<{ cost_id: string }>(
-          "SELECT cost_id FROM admin_cost_obligations WHERE empresa_id=$1 AND id=$2",
-          [session.companyId, draft!.obligationId],
-        );
-        if (row.rows[0]?.cost_id.startsWith("salary:"))
+        if (await requiresSalaryWrite(tx, session.companyId, { obligationId: draft!.obligationId }))
           await requireSessionPermission(session, [ADMIN_SALARIES_WRITE_PERMISSION]);
         await payCostObligation(tx, session.companyId, session.userId, {
           obligationId: draft!.obligationId,
@@ -215,7 +215,7 @@ export async function payObligationAction(
       await settleOutgoingEcheq(session, {
         echeqId: draft.obligationId,
         settlementDate: draft.date,
-        expected: { amountCents, accountId: draft.accountId },
+        expected: { amountCents, accountId: draft.accountId, ...(draft.correctionId ? { correctionId: draft.correctionId } : {}) },
         allowNegativeConfirmed,
         ...(draft.earlyPaymentConfirmed ? { earlyPaymentConfirmed: true } : {}),
       });
@@ -240,6 +240,10 @@ export async function payObligationAction(
 }
 
 const ECHEQ_ERRORS = new Set([
+  "El saldo pendiente cambió", "Fecha de corrección inválida",
+  "El débito ya fue corregido o no coincide con el E-cheq",
+  "Confirmá el importe y la emisión del E-cheq", "Falta actualizar el vínculo de E-cheqs",
+  "Elegí una cuenta bancaria en pesos", "Elegí una cuenta bancaria en USD",
   "Confirmá la emisión y las imputaciones del E-cheq",
   "El total imputado debe coincidir con el importe del E-cheq",
   "El importe supera el saldo pendiente del proveedor",
@@ -311,6 +315,51 @@ export async function issueSupplierEcheqAction(
   }
 }
 
+export async function issueObligationEcheqAction(
+  _state: EcheqActionState, formData: FormData,
+): Promise<EcheqActionState> {
+  try {
+    const session = await requireEcheqWriteSession();
+    const field = (name: string) => String(formData.get(name) ?? "");
+    if (field("confirmed") !== "on") throw Error("Confirmá el importe y la emisión del E-cheq");
+    const obligationId = z.uuid().parse(field("obligationId"));
+    const today = localDateIso();
+    await withCompanyContext(session.companyId, async tx => {
+      if (await requiresSalaryWrite(tx, session.companyId, { obligationId }))
+        await requireSessionPermission(session, [ADMIN_SALARIES_WRITE_PERMISSION]);
+      await instrumentObligationWithEcheq(tx, session.companyId, session.userId, {
+        requestId: field("requestId"), obligationId, accountId: field("accountId"),
+        chequeNumber: field("chequeNumber"), dueDate: field("dueDate"), beneficiary: field("beneficiary"),
+        expectedPaidCents: nonnegativeInteger(formData.get("expectedPaidCents"), "Saldo esperado"),
+        expectedBalanceCents: nonnegativeInteger(formData.get("expectedBalanceCents"), "Saldo esperado"),
+      }, today);
+    });
+    revalidateAdministration();
+    return { status: "success", message: "E-cheq emitido por el saldo pendiente" };
+  } catch (error) {
+    return echeqFailure(error, "No se pudo emitir el E-cheq");
+  }
+}
+
+export async function correctEcheqDebitAction(
+  _state: EcheqActionState, formData: FormData,
+): Promise<EcheqActionState> {
+  try {
+    const session = await requireApiSession([ADMIN_TREASURY_WRITE_PERMISSION]);
+    const canWriteSalaries = await sessionAllows(session, [ADMIN_SALARIES_WRITE_PERMISSION]);
+    const field = (name: string) => String(formData.get(name) ?? "");
+    await withCompanyContext(session.companyId, tx => correctOutgoingEcheqDebit(tx, session.companyId, session.userId, {
+      requestId: field("requestId"), echeqId: field("echeqId"), movementId: field("movementId"),
+      date: field("date"), reason: field("reason"),
+    }, localDateIso(), canWriteSalaries));
+    revalidateAdministration();
+    revalidateSupplierAccounts();
+    return { status: "success", message: "Débito corregido. El E-cheq queda pendiente de débito." };
+  } catch (error) {
+    return echeqFailure(error, "No se pudo corregir el débito");
+  }
+}
+
 export async function reverseOutgoingEcheqAction(
   _state: EcheqActionState, formData: FormData,
 ): Promise<EcheqActionState> {
@@ -320,9 +369,14 @@ export async function reverseOutgoingEcheqAction(
     const status = z.enum(["cancelled", "returned"]).parse(field("status"));
     const reason = field("reason").trim();
     if (reason.length < 5) throw Error("Indicá el motivo de la reversión");
-    await reverseSupplierEcheqForSession(session, {
-      requestId: field("requestId"), echeqId: field("echeqId"), status, reason,
-    });
+    const input = { requestId: field("requestId"), echeqId: field("echeqId"), status, reason };
+    if (field("source") === "cost_obligation") {
+      const canWriteSalaries = await sessionAllows(session, [ADMIN_SALARIES_WRITE_PERMISSION]);
+      await withCompanyContext(session.companyId, tx =>
+        returnObligationEcheq(tx, session.companyId, session.userId, input, localDateIso(), canWriteSalaries));
+    } else {
+      await reverseSupplierEcheqForSession(session, input);
+    }
     revalidateAdministration();
     revalidateSupplierAccounts();
     return { status: "success", message: status === "returned" ? "E-cheq rechazado" : "E-cheq cancelado" };
@@ -362,7 +416,8 @@ export async function confirmSalaryAction(
     };
     const today = localDateIso();
     if (!validAdministrationMonth(draft.period)) throw Error("Revisá el mes seleccionado");
-    if (draft.period !== today.slice(0, 7)) throw Error("Los períodos anteriores son sólo de consulta");
+    if (String(formData.get("workspaceMonth") ?? draft.period) !== today.slice(0, 7))
+      throw Error("Los períodos anteriores son sólo de consulta");
 
     const input: SalaryConfirmation = {
       salaryCostId: draft.salaryCostId,

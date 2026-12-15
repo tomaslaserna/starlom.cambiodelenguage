@@ -1,6 +1,7 @@
 import type {CostSql} from './cost-obligations-core.ts';
 import {assertTreasuryFunds,lockTreasuryAccounts} from './treasury-funds.ts';
 export const supplierBalanceSql = "p.total_amount - COALESCE(p.paid_amount, 0)";
+export const supplierSpendableCentsSql = `floor((${supplierBalanceSql}) * 100)`;
 export const openSupplierPurchaseSql = `p.status <> 'cancelada' AND (${supplierBalanceSql}) > 0.005`;
 export type SupplierInput={intent:'schedule'|'pay';purchaseId:string;requestId:string;accountId?:string;date:string;amountCents:number;expectedPaidCents:number;allowNegativeConfirmed?:boolean;reference?:string};
 const uuid=(v:string)=>typeof v==='string'&&/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(v);
@@ -16,10 +17,10 @@ export async function writeSupplierPayment(tx:CostSql,companyId:number,actor:str
  const prior=await tx.query<{id:string;request_payload:typeof payload}>('SELECT id,request_payload FROM admin_supplier_payment_operations WHERE id=$1 AND empresa_id=$2',[b.requestId,companyId]);
  if(prior.rows[0]){if(Object.keys(payload).some(k=>prior.rows[0].request_payload[k as keyof typeof payload]!==payload[k as keyof typeof payload])) throw Error('Este intento ya se registró con otros datos');return {id:prior.rows[0].id};}
  if((await tx.query("SELECT id FROM admin_finance_monthly_closures WHERE empresa_id=$1 AND status='closed' AND month IN (($2||'-01')::date,($3||'-01')::date)",[companyId,b.date.slice(0,7),today.slice(0,7)])).rows.length) throw Error('Período cerrado');
- const p=(await tx.query<{total:string;paid:string;status:string;name:string}>(`SELECT (p.total_amount*100)::bigint::text total,(coalesce(p.paid_amount,0)*100)::bigint::text paid,p.status,coalesce(s.display_name,'Proveedor') name FROM purchases p LEFT JOIN suppliers s ON s.id=p.supplier_id AND s.empresa_id=p.empresa_id WHERE p.empresa_id=$1 AND p.id=$2 FOR UPDATE OF p`,[companyId,b.purchaseId])).rows[0];
+ const p=(await tx.query<{available:string;paid:string;status:string;name:string}>(`SELECT ${supplierSpendableCentsSql}::text available,(coalesce(p.paid_amount,0)*100)::bigint::text paid,p.status,coalesce(s.display_name,'Proveedor') name FROM purchases p LEFT JOIN suppliers s ON s.id=p.supplier_id AND s.empresa_id=p.empresa_id WHERE p.empresa_id=$1 AND p.id=$2 FOR UPDATE OF p`,[companyId,b.purchaseId])).rows[0];
  if(!p||p.status==='cancelada') throw Error('Compra no disponible');
  if(Number(p.paid)!==b.expectedPaidCents) throw Error('El saldo cambió: actualizá antes de pagar');
- if(b.amountCents>Number(p.total)-Number(p.paid)) throw Error('El importe supera el pendiente');
+ if(b.amountCents>Number(p.available)) throw Error('El importe supera el pendiente');
  // The unified Administration workflow is authoritative. A pending request from
  // the retired approval circuit is superseded by this direct, transactional
  // operation so it cannot block or duplicate the payment later.
@@ -47,9 +48,9 @@ export async function readSupplierPayments(tx:CostSql,companyId:number){
    id:string; name:string; number:string; balanceCents:string; paidCents:string;
    scheduledDate:string|null; scheduledCents:string; legacy:boolean;
  }>(`SELECT p.id, COALESCE(s.display_name,'Proveedor') AS name, COALESCE(p.purchase_number,p.id::text) AS number,
-      ((${supplierBalanceSql}) * 100)::bigint::text AS "balanceCents",
+      ${supplierSpendableCentsSql}::text AS "balanceCents",
       (COALESCE(p.paid_amount,0) * 100)::bigint::text AS "paidCents", o.due_date::text AS "scheduledDate",
-      COALESCE(o.amount_cents-o.paid_cents,0)::text AS "scheduledCents",
+      LEAST(COALESCE(o.amount_cents-o.paid_cents,0),${supplierSpendableCentsSql})::text AS "scheduledCents",
       EXISTS (SELECT 1 FROM app_solicitudes r WHERE r.empresa_id=p.empresa_id AND r.estado='pendiente'
         AND r.metadata->>'action'='supplier_payment' AND r.metadata->>'purchaseId'=p.id::text) AS legacy
     FROM purchases p LEFT JOIN suppliers s ON s.id=p.supplier_id AND s.empresa_id=p.empresa_id

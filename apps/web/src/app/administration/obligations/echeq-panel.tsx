@@ -5,7 +5,7 @@ import { Button } from "@/components/ui";
 import { formatCurrency } from "@/lib/format";
 import type { SupplierEcheqAllocation } from "@/lib/supplier-echeqs";
 import { AdministrationActionPanel } from "../administration-action-panel";
-import { issueSupplierEcheqAction, proposeSupplierEcheqAllocationsAction } from "./actions";
+import { issueObligationEcheqAction, issueSupplierEcheqAction, proposeSupplierEcheqAllocationsAction } from "./actions";
 import { PaymentFeedback } from "./payment-feedback";
 
 export type EcheqActionState = {
@@ -41,12 +41,42 @@ type PanelProps = {
   accounts: { id: string; name: string; currency: string; accountType: string; institution?: string }[];
 };
 
+export function ObligationEcheqPanel({ accounts, balance, beneficiary, currency, obligationId, paid, requestId, today }: {
+  accounts: { id: string; name: string }[]; balance: number; beneficiary: string; currency: string;
+  obligationId: string; paid: number; requestId: string; today: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [state, action, pending] = useActionState(issueObligationEcheqAction, initialState);
+  const close = () => { if (!pending) setOpen(false); };
+  return <div className="lg:col-start-2 lg:w-80">
+    <Button disabled={!accounts.length} onClick={() => setOpen(true)} type="button" variant="secondary">Pagar con E-cheq</Button>
+    {!accounts.length ? <p className="text-xs">Necesitás una cuenta bancaria activa en {currency}.</p> : null}
+    <AdministrationActionPanel description={beneficiary} open={open} onClose={close} title="Emitir E-cheq">
+      <form action={action} className="grid gap-3" key={String(open)}>
+        <input name="obligationId" type="hidden" value={obligationId} />
+        <input name="requestId" type="hidden" value={requestId} />
+        <input name="expectedBalanceCents" type="hidden" value={Math.round(balance * 100)} />
+        <input name="expectedPaidCents" type="hidden" value={Math.round(paid * 100)} />
+        <label className={labelStyle}>Beneficiario<input className={fieldStyle} name="beneficiary" required maxLength={150} defaultValue={beneficiary} /></label>
+        <label className={labelStyle}>Cuenta emisora<select className={fieldStyle} name="accountId" required>
+          {accounts.map(a => <option key={a.id} value={a.id}>{a.name} · {currency}</option>)}
+        </select></label>
+        <label className={labelStyle}>Número<input className={fieldStyle} name="chequeNumber" pattern="[0-9]{1,20}" required inputMode="numeric" /></label>
+        <label className={labelStyle}>Fecha de débito<input className={fieldStyle} name="dueDate" type="date" required defaultValue={today} /></label>
+        <label className="text-sm"><input type="checkbox" required name="confirmed" /> Confirmo la emisión por el saldo de {formatCurrency(balance, currency)}. El banco se debitará al confirmar el débito.</label>
+        <PaymentFeedback state={state} />
+        <Button disabled={pending || state.status === "success"} type="submit">Confirmar emisión</Button>
+      </form>
+    </AdministrationActionPanel>
+  </div>;
+}
+
 export function EcheqPanel(props: PanelProps) {
   const [open, setOpen] = useState(false);
   const [requestId, setRequestId] = useState(props.requestId);
   return <>
     <Button onClick={() => setOpen(true)} type="button">Pagar con E-cheq</Button>
-    <IssueDialog {...props} key={requestId} open={open} requestId={requestId} onClose={(issued) => {
+    <IssueDialog {...props} key={requestId + String(open)} open={open} requestId={requestId} onClose={(issued) => {
       setOpen(false);
       if (issued) setRequestId(crypto.randomUUID());
     }} />

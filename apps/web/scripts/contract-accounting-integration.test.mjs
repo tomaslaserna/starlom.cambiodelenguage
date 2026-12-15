@@ -4,7 +4,8 @@ import { PGlite } from "@electric-sql/pglite";
 import { renderToStaticMarkup } from "react-dom/server";
 import { instrumentObligationWithEcheq } from "../src/lib/administration-daily-core.ts";
 import { cancelContract, createContract, reviseContract } from "../src/lib/administration-contracts.ts";
-import { cancelCostObligation, payCostObligation } from "../src/lib/cost-obligations-core.ts";
+import { cancelCostObligation, payCostObligation, reverseCostPayment } from "../src/lib/cost-obligations-core.ts";
+import { confirmSalaryObligation } from "../src/lib/salary-obligations.ts";
 import { createMonthlyCost } from "../src/lib/monthly-costs.ts";
 import { actor, contractFixture, month, readers, today } from "./administration-daily-fixture.mjs";
 
@@ -63,6 +64,78 @@ async function prepareCashflow(db) {
     SET ROLE starlim_app;`);
 }
 
+test("payroll restrictions cover future flows, direct payments, reversals and estimates independently of the feature flag", async t => {
+  enableCostObligations(t);
+  const { api, db, grants, add, page } = await setup(t);
+  await prepareCashflow(db);
+  grants.add("treasury.read");
+  await add({ name: "Local", amountCents: 1111 });
+  await page("obligations/page");
+  const read = async () => api.db.withCompanyReadSnapshot(1, async () =>
+    (await api.app("api/admin/cashflow/route").GET()).json());
+  assert.doesNotMatch(JSON.stringify(await read()), /Empleado|salary:9/);
+  const { obligationId } = await db.transaction(tx => confirmSalaryObligation(tx, 1, actor, {
+    salaryCostId: "salary:9", period: month, amountCents: 5200, expectedBaseCents: 5000, note: "Ajuste aprobado",
+    requestId: crypto.randomUUID(), earlyPaymentConfirmed: true,
+    payment: { date: today, accountId: "1", amountCents: 800 },
+  }, today));
+  const period = { kind: "month", key: month };
+  for (const flag of ["true", "false"]) {
+    process.env.COST_OBLIGATIONS_ENABLED = flag;
+    grants.delete("salaries.read");
+    const hidden = await read();
+    assert.ok(!JSON.stringify(hidden).includes(obligationId));
+    assert.doesNotMatch(JSON.stringify(hidden), /Empleado|salary:9/);
+    grants.add("salaries.read");
+    const full = await read();
+    assert.equal(full.meta.outflow, hidden.meta.outflow);
+    assert.equal(full.data.find(i => i.label === "Local · Cuota 1")?.amount, 11.11);
+    assert.equal(full.data.find(i => i.id === "cost:" + obligationId)?.amount, 44);
+    assert.ok(!full.data.some(i => i.id === "salary:9"));
+  }
+  const payment = (await db.query("SELECT id FROM admin_cost_obligation_payments WHERE obligation_id=$1", [obligationId])).rows[0];
+  await db.transaction(tx => reverseCostPayment(tx, 1, actor, { paymentId: payment.id, date: today, reason: "Rectificación" }, today));
+  const hidden = await api.readTreasuryWorkspace(1, period, today, { includeSalaries: false });
+  const full = await api.readTreasuryWorkspace(1, period, today, { includeSalaries: true });
+  assert.deepEqual(hidden.accounts, full.accounts);
+  assert.equal(full.movements.length - hidden.movements.length, 2);
+  assert.doesNotMatch(JSON.stringify(hidden), /Empleado/);
+  await issueCheque(db, { id: obligationId }, "1");
+  grants.delete("salaries.read");
+  const forecast = await read();
+  assert.doesNotMatch(JSON.stringify(forecast), /559977|Beneficiario reservado|Empleado|salary:9/);
+  grants.add("salaries.read");
+  assert.ok(!(await read()).data.some(i => i.id === "salary:9" || i.id === "cost:" + obligationId));
+});
+
+test("contract receipts stay out of general audit summaries, action filters and counts", async t => {
+  const { api, db, add } = await setup(t);
+  await db.exec("RESET ROLE; ALTER TABLE profiles ADD email text; ALTER TABLE audit_log ADD id bigserial, ADD created_at timestamptz DEFAULT now(); SET ROLE starlim_app");
+  await add({ notes: "Cláusula reservada" });
+  const action = "administration.daily.contract-create";
+  assert.equal((await api.audit.listAuditLog({ companyId: 1, action })).meta.total, 0);
+  assert.ok(!(await api.audit.listAuditActions(1)).some(i => i.value === action));
+  const full = await api.audit.listAuditLog({ companyId: 1, action, includeContracts: true });
+  assert.match(full.data[0].detail, /Cláusula reservada/);
+  await db.exec(`RESET ROLE;
+    INSERT INTO audit_log(empresa_id,actor_id,action,entity_table,entity_id,new_data)
+    VALUES(1,'${actor}','administration.contract.installment-correction','admin_contract_installments','1','{"reason":"Ajuste reservado"}');
+    SET ROLE starlim_app`);
+  const trigger = { companyId: 1, action: "administration.contract.installment-correction" };
+  assert.equal((await api.audit.listAuditLog(trigger)).meta.total, 0);
+  assert.equal((await api.audit.listAuditLog({ ...trigger, includeContracts: true })).meta.total, 1);
+});
+
+test("partial contract migration omits unsupported schedule reads, materialization and controls", async t => {
+  const { api, db, add, page } = await setup(t);
+  await add({});
+  await db.exec("RESET ROLE; ALTER TABLE admin_contract_revisions RENAME COLUMN correction_installment_id TO pending_column; SET ROLE starlim_app");
+  const result = await api.app("administration/contracts/page").default({ searchParams: Promise.resolve({ new: "1" }) });
+  assert.match(renderToStaticMarkup(result), /actualización/);
+  assert.ok(!(await page("obligations/page")).rows.some(row => row.contractId));
+  assert.equal((await db.query("SELECT 1 FROM admin_contract_installments")).rows.length, 0);
+});
+
 async function issueCheque(db, row, accountId) {
   return db.transaction(tx => instrumentObligationWithEcheq(tx, 1, actor, {
     requestId: crypto.randomUUID(), obligationId: row.id, accountId, expectedPaidCents: 0,
@@ -102,6 +175,30 @@ test("purchases-only API and legacy payables page exclude contract rows and link
     instrumented.id, "Contrato privado", "Locador reservado", "Beneficiario reservado", "559977"]) {
     assert.ok(!serialized.includes(secret), secret);
   }
+});
+
+test("Treasury retains account totals without exposing contract cheques or payment details", async t => {
+  const { api, db, grants, add, page } = await setup(t);
+  const paid = await add({ name: "Contrato privado" });
+  const issued = await add({ name: "Póliza privada" });
+  const rows = (await page("obligations/page")).rows;
+  const debt = rows.find(row => row.contractId === paid.contractId);
+  await db.transaction(tx => payCostObligation(tx, 1, actor, {
+    obligationId: debt.id, date: today, accountId: "1", amountCents: 1201, expectedPaidCents: 0,
+    requestId: crypto.randomUUID(),
+  }, today));
+  await issueCheque(db, rows.find(row => row.contractId === issued.contractId), "1");
+  grants.add("salaries.read");
+  const read = async () => (await api.app("administration/treasury/page").default({
+    searchParams: Promise.resolve({ month }),
+  })).props;
+  const full = await read();
+  grants.delete("payables.read");
+  const hidden = await read();
+  assert.deepEqual(hidden.data.accounts, full.data.accounts);
+  assert.equal(full.data.movements.length - hidden.data.movements.length, 1);
+  assert.equal(full.echeqs.length - hidden.echeqs.length, 1);
+  assert.doesNotMatch(JSON.stringify(hidden), /Contrato privado|Póliza privada|Beneficiario reservado|559977/);
 });
 
 test("Results warns about blocked installments without disclosing details to a writer without contract read", async t => {

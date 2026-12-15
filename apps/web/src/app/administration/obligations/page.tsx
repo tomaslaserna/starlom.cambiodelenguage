@@ -39,9 +39,9 @@ export default async function AdministrationObligationsPage({ searchParams }: { 
       materializeAs: isCurrentMonth && canWritePayables ? session.userId : undefined,
     }),
     canWriteTreasury && isCurrentMonth ? readTreasuryAccounts(session.companyId, today, true) : [],
-    readOutgoingEcheqs(session.companyId, canReadSalaries),
+    readOutgoingEcheqs(session.companyId, canReadSalaries, true),
   ]);
-  const accounts = rawAccounts.map((account) => ({ id: account.account_id, name: account.account, currency: account.currency }));
+  const accounts = rawAccounts.map((account) => ({ id: account.account_id, name: account.account, currency: account.currency, accountType: account.account_type }));
   return <ObligationsWorkspace
     accounts={accounts}
     canDebit={canWriteTreasury && isCurrentMonth}

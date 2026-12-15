@@ -65,7 +65,7 @@ before(async () => {
   };
   modules = readers(db, new Map([
     ["next/link", { default: "a" }],
-    ["@/lib/env", { envValue: name => name === "STARLIM_SESSION_SECRET" ? signingSecret : undefined }],
+    ["@/lib/env", { envValue: name => name === "STARLIM_SESSION_SECRET" ? signingSecret : name === "CRON_SECRET" ? "test-cron" : undefined }],
     ["@/lib/db", {
     getDbPool: () => db,
     queryWithCompanyContext: (companyId, sql, params) => context(companyId, tx => tx.query(sql, params)),
@@ -333,6 +333,24 @@ test("overlapping writers cannot correlate a known salary obligation with a sequ
   assert.notEqual(rotated.activity.entityId, first.activity.entityId);
   assert.notEqual(rotated.event.eventKey, first.event.eventKey);
   assert.deepEqual(rotated.items.filter(item => item !== rotated.activity), first.items.filter(item => item !== first.activity));
+});
+
+test("the authenticated daily route runs for active companies without a page visit and records the company writer", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const { contractId: id } = await db.transaction(tx => createContract(tx, 1, actor, {
+    requestId: crypto.randomUUID(), name: "Seguro", kind: "insurance", treatment: "expense", resultCategory: "Seguro",
+    startDate: "2026-01-01", firstDueDate: "2026-01-01", dueDay: 1, installmentCount: 24, nextUnpaidNumber: 12,
+    amountCents: 400, currency: "ARS", notes: "Póliza",
+  }));
+  const route = modules.app("api/cron/contract-installments/route");
+  const run = async headers => route.GET(new Request("https://example.test/api/cron/contract-installments", { headers }));
+  assert.equal((await run({})).status, 401);
+  const headers = { authorization: "Bearer test-cron" };
+  assert.equal((await run(headers)).status, 200);
+  assert.equal((await (await run(headers)).json()).created, 0);
+  const { rows } = await db.query("SELECT installment_number,created_by FROM admin_contract_installments WHERE contract_id=$1 ORDER BY installment_number", [id]);
+  assert.equal(rows[0].installment_number, 12);
+  assert.ok(rows.every(r => r.created_by === actor));
 });
 
 test("legacy E-cheq schema without source links preserves manual activities and skips unclassifiable signals", async t => {
