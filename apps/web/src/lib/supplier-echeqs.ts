@@ -30,6 +30,7 @@ export type ReverseSupplierEcheqInput = z.input<typeof reversal>;
 
 export async function proposeSupplierEcheqAllocations(
   tx: CostSql, companyId: number, supplierId: string, amountCents: number, currency: string,
+  { includeUnallocated = false }: { includeUnallocated?: boolean } = {},
 ): Promise<SupplierEcheqAllocation[]> {
   pesos.parse(currency);
   let remaining = cents.parse(amountCents);
@@ -46,8 +47,9 @@ export async function proposeSupplierEcheqAllocations(
     const applied = Math.min(expectedOpenCents, remaining);
     allocations.push({ purchaseId: row.id, amountCents: applied, expectedOpenCents });
     remaining -= applied;
-    if (!remaining) return allocations;
+    if (!remaining && !includeUnallocated) return allocations;
   }
+  if (!remaining) return allocations;
   throw Error("El importe supera el saldo pendiente del proveedor");
 }
 

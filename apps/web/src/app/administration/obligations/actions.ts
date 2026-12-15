@@ -1,10 +1,12 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 import { payCostObligation } from "@/lib/cost-obligations-core";
 import { payProjectedObligation } from "@/lib/administration-daily-core";
 import { withCompanyContext } from "@/lib/db";
-import { settleOutgoingEcheq } from "@/lib/finance";
+import { issueSupplierEcheqForSession, reverseSupplierEcheqForSession, settleOutgoingEcheq } from "@/lib/finance";
 import {
   ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION,
   ADMIN_SALARIES_WRITE_PERMISSION,
@@ -13,6 +15,7 @@ import {
   requireSessionPermission,
 } from "@/lib/route-auth";
 import { confirmSalaryObligation, type SalaryConfirmation } from "@/lib/salary-obligations";
+import { proposeSupplierEcheqAllocations } from "@/lib/supplier-echeqs";
 import { writeSupplierPayment } from "@/lib/supplier-payments-core";
 import { localDateIso } from "@/lib/timezone";
 import {
@@ -21,11 +24,13 @@ import {
   type TreasuryOverdraftBinding,
 } from "@/lib/treasury-overdraft-challenge.server";
 import { administrationPaths, validAdministrationMonth } from "../administration-routes";
+import type { EcheqActionState, EcheqProposalState } from "./echeq-panel";
 import type { ObligationPaymentDraft, ObligationPaymentState, SalaryConfirmationDraft, SalaryConfirmationState } from "./state";
 
 type PaymentKind = "cost" | "supplier" | "echeq" | "projected";
 
 const SAFE_ERRORS = [
+  /^(?:Sin permiso|No autenticado|La sesion ya no es valida)$/,
   /^Saldo insuficiente\. Confirmá para dejar el saldo negativo\.$/,
   /^El pendiente cambió\./,
   /^El saldo cambió:/,
@@ -35,11 +40,13 @@ const SAFE_ERRORS = [
   /^La fecha de pago no puede ser futura$/,
   /^El débito no puede tener fecha futura$/,
   /^El mes de pago está cerrado$/,
+  /^El mes está cerrado$/,
   /^Período cerrado$/,
   /^Los períodos anteriores son sólo de consulta$/,
   /^El E-cheq ya fue procesado o no existe$/,
   /^La cuenta del E-cheq no pertenece/,
   /^La moneda del E-cheq debe coincidir con la cuenta y la obligación$/,
+  /^Revisá las imputaciones del E-cheq del proveedor antes de debitar$/,
   /^Revisá la moneda de la cuota vinculada$/,
   /^Seleccioná una cuenta/,
   /^Obligación no encontrada$/,
@@ -60,6 +67,11 @@ const SALARY_ERRORS = [
 
 function revalidateAdministration() {
   for (const path of Object.values(administrationPaths)) revalidatePath(path);
+}
+function revalidateSupplierAccounts() {
+  revalidatePath("/purchases");
+  revalidatePath("/suppliers");
+  revalidatePath("/suppliers/[id]", "page");
 }
 function cents(value: FormDataEntryValue | null) {
   const raw = String(value ?? "").trim().replace(/\s/g, "");
@@ -139,8 +151,9 @@ export async function payObligationAction(
   let draft: ObligationPaymentDraft | undefined;
   let challenge: TreasuryOverdraftBinding | undefined;
   try {
-    const session = await requireApiSession([ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION]);
-    await requireSessionPermission(session, [ADMIN_TREASURY_WRITE_PERMISSION]);
+    const isDebit = formData.get("kind") === "echeq";
+    const session = await requireApiSession([isDebit ? ADMIN_TREASURY_WRITE_PERMISSION : ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION]);
+    if (!isDebit) await requireSessionPermission(session, [ADMIN_TREASURY_WRITE_PERMISSION]);
     draft = parseDraft(formData);
     const today = localDateIso();
     if (draft.month !== today.slice(0, 7)) throw Error("Los períodos anteriores son sólo de consulta");
@@ -198,15 +211,15 @@ export async function payObligationAction(
       }, today));
     } else {
       const instrument = await withCompanyContext(session.companyId, (tx) => tx.query<{
-        amount_cents: string; account_id: string; status: string; source_cost_id: string | null;
+        amount_cents: string; account_id: string; status: string; source_cost_id: string | null; cleared_on: string | null;
       }>(`SELECT (cheque.amount*100)::bigint::text AS amount_cents,cheque.account_id::text,cheque.status,
-                 linked.cost_id AS source_cost_id
+                 linked.cost_id AS source_cost_id,cheque.cleared_on::text
           FROM admin_outgoing_echeqs cheque
           LEFT JOIN admin_cost_obligations linked
             ON linked.empresa_id=cheque.empresa_id AND cheque.source_type='cost_obligation' AND linked.id=cheque.source_id
          WHERE cheque.empresa_id=$1 AND cheque.id=$2`, [session.companyId, draft!.obligationId]));
       const current = instrument.rows[0];
-      if (!current || !["issued", "accepted"].includes(current.status))
+      if (!current || (!["issued", "accepted"].includes(current.status) && !(current.status === "cleared" && current.cleared_on === draft.date)))
         throw Error("El E-cheq ya fue procesado o no existe");
       if (Number(current.amount_cents) !== amountCents || current.account_id !== draft.accountId || expectedPaidCents !== 0)
         throw Error("El pendiente cambió. Actualizá antes de pagar");
@@ -220,6 +233,7 @@ export async function payObligationAction(
       });
     }
     revalidateAdministration();
+    if (draft.kind === "echeq" || draft.kind === "supplier") revalidateSupplierAccounts();
     return { status: "success", message: draft.kind === "echeq" ? "E-cheq debitado" : "Pago registrado" };
   } catch (error) {
     const safe = safeMessage(error);
@@ -234,6 +248,98 @@ export async function payObligationAction(
     if (safe) return { status: "error", message: safe, values: draft };
     console.error(label, error);
     return { status: "error", message: `${label}. Intentá nuevamente.`, values: draft };
+  }
+}
+
+const ECHEQ_ERRORS = new Set([
+  "Confirmá la emisión y las imputaciones del E-cheq",
+  "El total imputado debe coincidir con el importe del E-cheq",
+  "El importe supera el saldo pendiente del proveedor",
+  "Proveedor no disponible",
+  "Hay compras repetidas",
+  "El saldo de una compra cambió. Actualizá las imputaciones",
+  "La imputación supera el saldo de la compra",
+  "Elegí una cuenta bancaria activa en ARS",
+  "Ya existe un E-cheq con ese número",
+  "Indicá el motivo de la reversión",
+  "El E-cheq del proveedor ya fue procesado o no existe",
+  "Revisá las compras y sus pagos antes de revertir el E-cheq. Las imputaciones ya no coinciden",
+]);
+
+function echeqFailure(error: unknown, fallback: string): EcheqActionState {
+  if (error instanceof z.ZodError || error instanceof SyntaxError)
+    return { status: "error", message: "Revisá los datos del E-cheq y volvé a intentar." };
+  const message = safeMessage(error) ?? (error instanceof Error && ECHEQ_ERRORS.has(error.message) ? error.message : null);
+  if (message) return { status: "error", message };
+  console.error(fallback, error);
+  return { status: "error", message: `${fallback}. Intentá nuevamente.` };
+}
+
+const allocationSelection = z.array(z.strictObject({
+  purchaseId: z.uuid(), amountCents: z.number().int().positive(), expectedOpenCents: z.number().int().positive(),
+}));
+
+async function requireEcheqWriteSession() {
+  const session = await requireApiSession([ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION]);
+  await requireSessionPermission(session, [ADMIN_TREASURY_WRITE_PERMISSION]);
+  return session;
+}
+
+export async function proposeSupplierEcheqAllocationsAction(
+  _state: EcheqProposalState, formData: FormData,
+): Promise<EcheqProposalState> {
+  try {
+    const session = await requireEcheqWriteSession();
+    const supplierId = z.uuid().parse(formData.get("supplierId"));
+    const amountCents = cents(formData.get("amount"));
+    const allocations = await withCompanyContext(session.companyId, (tx) =>
+      proposeSupplierEcheqAllocations(tx, session.companyId, supplierId, amountCents, "ARS", { includeUnallocated: true }));
+    return { status: "success", message: "", allocations, amountCents, reviewId: randomUUID() };
+  } catch (error) {
+    return echeqFailure(error, "No se pudo proponer la imputación");
+  }
+}
+
+export async function issueSupplierEcheqAction(
+  _state: EcheqActionState, formData: FormData,
+): Promise<EcheqActionState> {
+  try {
+    const session = await requireEcheqWriteSession();
+    if (formData.get("confirmed") !== "on") throw Error("Confirmá la emisión y las imputaciones del E-cheq");
+    const field = (name: string) => String(formData.get(name) ?? "");
+    const amountCents = cents(formData.get("amount"));
+    const allocations = allocationSelection.parse(JSON.parse(field("allocations")));
+    if (allocations.reduce((total, row) => total + row.amountCents, 0) !== amountCents)
+      throw Error("El total imputado debe coincidir con el importe del E-cheq");
+    await issueSupplierEcheqForSession(session, {
+      requestId: field("requestId"), supplierId: field("supplierId"), accountId: field("accountId"),
+      chequeNumber: field("chequeNumber"), dueDate: field("dueDate"), currency: "ARS", amountCents, allocations,
+    });
+    revalidateAdministration();
+    revalidateSupplierAccounts();
+    return { status: "success", message: "E-cheq emitido e imputado al proveedor" };
+  } catch (error) {
+    return echeqFailure(error, "No se pudo emitir el E-cheq");
+  }
+}
+
+export async function reverseOutgoingEcheqAction(
+  _state: EcheqActionState, formData: FormData,
+): Promise<EcheqActionState> {
+  try {
+    const session = await requireEcheqWriteSession();
+    const field = (name: string) => String(formData.get(name) ?? "");
+    const status = z.enum(["cancelled", "returned"]).parse(field("status"));
+    const reason = field("reason").trim();
+    if (reason.length < 5) throw Error("Indicá el motivo de la reversión");
+    await reverseSupplierEcheqForSession(session, {
+      requestId: field("requestId"), echeqId: field("echeqId"), status, reason,
+    });
+    revalidateAdministration();
+    revalidateSupplierAccounts();
+    return { status: "success", message: status === "returned" ? "E-cheq rechazado" : "E-cheq cancelado" };
+  } catch (error) {
+    return echeqFailure(error, "No se pudo revertir el E-cheq");
   }
 }
 

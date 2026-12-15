@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { requireStaffSession } from "@/lib/auth";
 import { readUnifiedObligations } from "@/lib/administration-daily-read";
 import { currentMonth } from "@/lib/month-range";
+import { readOutgoingEcheqs } from "@/lib/outgoing-echeqs-read";
 import { requirePagePermission } from "@/lib/page-auth";
 import {
   ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION,
@@ -32,25 +33,30 @@ export default async function AdministrationObligationsPage({ searchParams }: { 
   const today = localDateIso();
   const isCurrentMonth = month === today.slice(0, 7);
   const canWrite = canWritePayables && canWriteTreasury && isCurrentMonth;
-  const [data, rawAccounts] = await Promise.all([
+  const [data, rawAccounts, echeqs] = await Promise.all([
     readUnifiedObligations(session.companyId, today, {
       includeSalaries: canReadSalaries,
       materializeAs: isCurrentMonth && canWritePayables ? session.userId : undefined,
     }),
-    canWrite ? readTreasuryAccounts(session.companyId, today, true) : [],
+    canWriteTreasury && isCurrentMonth ? readTreasuryAccounts(session.companyId, today, true) : [],
+    readOutgoingEcheqs(session.companyId, canReadSalaries),
   ]);
   const accounts = rawAccounts.map((account) => ({ id: account.account_id, name: account.account, currency: account.currency }));
   return <ObligationsWorkspace
     accounts={accounts}
+    canDebit={canWriteTreasury && isCurrentMonth}
     canWrite={canWrite}
     canWriteSalaries={canWriteSalaries}
     canConfirmSalaries={canWritePayables && canWriteSalaries && isCurrentMonth}
     data={data}
+    echeqs={echeqs}
+    echeqRequestIds={Object.fromEntries(echeqs.map((instrument) => [instrument.id, randomUUID()]))}
     filters={{ type: single(params.type), due: single(params.due), beneficiary: single(params.beneficiary), account: single(params.account) }}
     month={month}
     notice={single(params.notice)}
     requestIds={Object.fromEntries(data.rows.map((row) => [row.key, randomUUID()]))}
     readOnlyReason={isCurrentMonth ? undefined : "historical"}
+    selectedEcheq={single(params.echeq)}
     today={today}
   />;
 }

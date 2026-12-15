@@ -736,6 +736,9 @@ test("legacy Treasury E-cheq action requires salary permission and blocks early 
         assert.deepEqual(permissions, [treasuryWrite]);
         return { companyId: 1, userId: actor };
       },
+      requireSessionPermission: async (_session, permissions) => {
+        assert.deepEqual(permissions, [treasuryWrite]);
+      },
       sessionAllows: async (_session, permissions) => {
         assert.deepEqual(permissions, [salaryWrite]);
         return allowed;

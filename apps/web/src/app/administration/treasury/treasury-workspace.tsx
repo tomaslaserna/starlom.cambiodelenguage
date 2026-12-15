@@ -1,7 +1,9 @@
 import { Card, CardContent, CardHeader, CardTitle, StatusBadge } from "@/components/ui";
 import type { TreasuryWorkspaceData } from "@/lib/administration-daily-read";
 import { formatDate } from "@/lib/format";
+import type { OutgoingEcheq } from "@/lib/outgoing-echeqs-read";
 import { administrationPaths } from "../administration-routes";
+import { EcheqList } from "../obligations/echeq-list";
 import { AccountPanel } from "./account-panel";
 import { MovementPanel } from "./movement-panel";
 import { TransferPanel } from "./transfer-panel";
@@ -14,19 +16,29 @@ const typeLabels: Record<string, string> = { bank: "Banco", cash: "Caja", wallet
 
 export function TreasuryWorkspace({
   canWrite,
+  canReverseEcheqs = false,
+  canWriteSalaries = false,
   data,
+  echeqs,
+  echeqRequestIds,
   filters = {},
   month,
   notice,
   requestIds,
+  selectedEcheq,
   today,
 }: {
   canWrite: boolean;
+  canReverseEcheqs?: boolean;
+  canWriteSalaries?: boolean;
   data: TreasuryWorkspaceData;
+  echeqs?: OutgoingEcheq[];
+  echeqRequestIds?: Record<string, string>;
   filters?: { account?: string; date?: string; direction?: string; query?: string };
   month: string;
   notice?: string;
   requestIds: { account: string; movement: string; transfer: string; accounts?: Record<string, string> };
+  selectedEcheq?: string;
   today: string;
 }) {
   const movements = data.movements.filter((movement) =>
@@ -59,6 +71,17 @@ export function TreasuryWorkspace({
     </section>
 
     {canWrite ? <div className="grid gap-4 xl:grid-cols-2"><MovementPanel accounts={data.accounts} month={month} requestId={requestIds.movement} today={today} /><TransferPanel accounts={data.accounts} month={month} requestId={requestIds.transfer} today={today} /></div> : null}
+
+    {echeqs ? <EcheqList
+      canDebit={canWrite && month === today.slice(0, 7)}
+      canReverse={canReverseEcheqs && canWrite && month === today.slice(0, 7)}
+      canWriteSalaries={canWriteSalaries}
+      instruments={echeqs}
+      month={month}
+      requestIds={echeqRequestIds}
+      selectedId={selectedEcheq}
+      today={today}
+    /> : null}
 
     <Card><CardHeader><CardTitle>Movimientos del período</CardTitle><p className="text-xs text-[color:var(--muted)]">Los cobros confirmados se incorporan de forma automática y no se cargan nuevamente.</p></CardHeader><CardContent className="grid gap-4">
       <form action={administrationPaths.treasury} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">

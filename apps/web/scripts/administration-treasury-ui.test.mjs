@@ -87,6 +87,63 @@ test("Treasury keeps currencies separate and exposes all daily actions inline", 
   assert.match(html, /Filtrar por fecha/);
 });
 
+test("Treasury exposes direct debit for open instruments and keeps closed instruments read-only", () => {
+  const { TreasuryWorkspace } = loadWebModule(resolve(webRoot, "src/app/administration/treasury/treasury-workspace"));
+  const issued = {
+    id: "91", number: "98763", beneficiary: "Proveedor Papel", status: "issued",
+    accountId: "1", accountName: "Santander", bankName: "Santander", dueDate: "2026-11-27", clearedOn: null,
+    currency: "ARS", amount: 999, allocations: [],
+  };
+  const props = {
+    data, month: "2026-11", today: "2026-11-24",
+    echeqs: [issued, { ...issued, id: "92", number: "98764", status: "cleared", clearedOn: "2026-11-24" }],
+    requestIds: { account: crypto.randomUUID(), movement: crypto.randomUUID(), transfer: crypto.randomUUID() },
+    echeqRequestIds: { "91": crypto.randomUUID(), "92": crypto.randomUUID() },
+  };
+  const html = renderToStaticMarkup(createElement(TreasuryWorkspace, { ...props, canWrite: true }));
+  assert.match(html, /98763/);
+  assert.match(html, /98764/);
+  assert.match(html, /Confirmar débito del E-cheq/);
+  assert.equal((html.match(/name="kind" value="echeq"/g) ?? []).length, 1);
+  const readOnly = renderToStaticMarkup(createElement(TreasuryWorkspace, { ...props, canWrite: false }));
+  assert.doesNotMatch(readOnly, /Confirmar débito/);
+});
+
+test("direct debit checks treasury permission without requiring payables write", async () => {
+  const permissions = [];
+  const treasury = { resource: "admin.tesoreria", action: "editar" };
+  const payables = { resource: "admin.cuentas_por_pagar", action: "editar" };
+  const session = { companyId: 7, userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
+  const debits = [];
+  const check = (required) => {
+    permissions.push(...required);
+    if (required.includes(payables)) throw Error("Sin permiso");
+  };
+  const actions = loadWebModule(resolve(webRoot, "src/app/administration/obligations/actions"), new Map([
+    ["next/cache", { revalidatePath: () => {} }],
+    ["@/lib/route-auth", {
+      ADMIN_TREASURY_WRITE_PERMISSION: treasury, ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION: payables,
+      requireApiSession: async (required) => { check(required); return session; },
+      requireSessionPermission: async (_session, required) => check(required),
+    }],
+    ["@/lib/db", { withCompanyContext: async (_company, run) => run({ query: async () => ({
+      rows: [{ source_cost_id: null, amount_cents: "10000", account_id: "1", status: "accepted" }],
+    }) }) }],
+    ["@/lib/finance", { settleOutgoingEcheq: async (...args) => debits.push(args) }],
+    ["@/lib/timezone", { localDateIso: () => "2026-11-24" }],
+  ]));
+  const form = new FormData();
+  for (const [name, value] of Object.entries({
+    kind: "echeq", obligationId: "91", month: "2026-11", date: "2026-11-24", accountId: "1",
+    amount: "100,00", expectedPaidCents: "0", requestId: crypto.randomUUID(),
+  })) form.set(name, value);
+  const result = await actions.payObligationAction({ status: "idle", message: "" }, form);
+  assert.equal(result.status, "success");
+  assert.deepEqual(debits, [[session, { echeqId: "91", settlementDate: "2026-11-24", allowNegativeConfirmed: false }]]);
+  assert.ok(permissions.includes(treasury));
+  assert.ok(!permissions.includes(payables));
+});
+
 test("Treasury actions use authoritative commands, preserve the selected month, and require explicit overdraft confirmation", async () => {
   const calls = [];
   const revalidated = [];
@@ -157,7 +214,7 @@ test("Treasury actions use authoritative commands, preserve the selected month, 
     notes: "Viaje especial",
     allowNegativeConfirmed: true,
   });
-  assert.deepEqual(revalidated, ["/administration", "/administration/results", "/administration/treasury", "/administration/obligations"]);
+  assert.deepEqual(revalidated, ["/administration", "/administration/results", "/administration/treasury", "/administration/obligations", "/administration/contracts"]);
 
   const wrongMonth = new FormData();
   for (const [key, value] of movement.entries()) wrongMonth.set(key, value);

@@ -83,6 +83,9 @@ test("FIFO proposes only open received purchases in ARS, in purchase order, with
     { ...allocations[0], amountCents: 8000 }, { ...allocations[1], amountCents: 1001 },
   ]);
   assert.deepEqual(await propose(1), [{ ...allocations[0], amountCents: 1 }]);
+  assert.deepEqual(await proposeSupplierEcheqAllocations(db, 1, supplierId, 1, "ARS", { includeUnallocated: true }), [
+    { ...allocations[0], amountCents: 1 }, { ...allocations[1], amountCents: 0 },
+  ]);
   await assert.rejects(propose(17001), /supera/i);
   await assert.rejects(propose(500, "USD"), /ARS|pesos/i);
   await assert.rejects(proposeSupplierEcheqAllocations(db, 2, supplierId, 1, "ARS"));

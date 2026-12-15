@@ -91,6 +91,24 @@ test("the payment panel offers only accounts matching the contract currency", ()
   assert.doesNotMatch(html, /Pesos · ARS/);
 });
 
+test("Obligations shows outgoing E-cheq history and links to allocated purchases", () => {
+  const { ObligationsWorkspace } = loadWebModule(resolve(webRoot, "src/app/administration/obligations/obligations-workspace"));
+  const statuses = ["issued", "accepted", "cleared", "returned", "cancelled"];
+  const html = renderToStaticMarkup(createElement(ObligationsWorkspace, {
+    accounts: [], canWrite: false, data: obligations, month: "2026-11", requestIds: {}, today: "2026-11-24",
+    echeqs: statuses.map((status, index) => ({
+      id: String(index + 1), number: `901${index}`, status, beneficiary: "AFASON", supplierName: "AFASON Papel",
+      supplierId: "71111111-1111-4111-8111-111111111111", dueDate: "2026-12-08",
+      accountId: "1", accountName: "Cuenta corriente", bankName: "Santander", currency: "ARS", amount: 75,
+      clearedOn: status === "cleared" ? "2026-11-23" : null,
+      allocations: [{ purchaseId: "22222222-2222-4222-8222-222222222222", amount: 75 }],
+    })),
+  }));
+  for (const label of ["E-cheqs emitidos", "Filtrar por estado", "Emitido", "Aceptado", "Debitado", "Rechazado", "Cancelado", "AFASON Papel", "Santander", "9014"]) assert.ok(html.includes(label), `Missing ${label}`);
+  assert.match(html, /href="\/purchases\?q=22222222-2222-4222-8222-222222222222"/);
+  assert.doesNotMatch(html, /href="[^"]*approvals/);
+});
+
 test("typed actions dispatch cost, supplier and E-cheq payments and preserve concurrency inputs", async () => {
   const calls = [];
   const permission = { payables: {}, treasury: {}, salary: {} };

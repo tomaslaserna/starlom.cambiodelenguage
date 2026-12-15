@@ -200,6 +200,7 @@ function financialReads() {
         };
       },
     }],
+    ["@/lib/outgoing-echeqs-read", { readOutgoingEcheqs: record("outgoing instruments", []) }],
     ["@/lib/admin-metrics", {
       getAdministrationPositionMetrics: record("position", { stock: metrics.stock, receivables: metrics.receivables }),
       getManagerialResultMetrics: record("results", { sales: metrics.sales, margin: metrics.margin }),
@@ -236,8 +237,8 @@ test("a single destination permission authorizes only reads needed by that desti
   for (const [file, permission, expected] of [
     ["page.tsx", "admin.balance.ver", ["daily overview"]],
     ["results/page.tsx", "admin.metricas.ver", ["daily results"]],
-    ["treasury/page.tsx", "admin.tesoreria.ver", ["daily treasury"]],
-    ["obligations/page.tsx", "admin.cuentas_por_pagar.ver", ["payables"]],
+    ["treasury/page.tsx", "admin.tesoreria.ver", ["daily treasury", "outgoing instruments"]],
+    ["obligations/page.tsx", "admin.cuentas_por_pagar.ver", ["outgoing instruments", "payables"]],
   ]) {
     const { calls, substitutes } = financialReads();
     await loadPage(file, [permission], substitutes)({ searchParams: Promise.resolve({ month: "2026-11" }) });
@@ -264,9 +265,15 @@ test("Obligations passes salary visibility to the reader before employee details
         return { today: "2026-11-24", total: 0, estimated: 0, overdue: 0, dueToday: 0, dueSevenDays: 0, byCurrency: [], next: null, qualityIssues: [], sourceLabel: "Obligaciones pendientes", href: "#", rows: [] };
       },
     });
+    substitutes.set("@/lib/outgoing-echeqs-read", {
+      readOutgoingEcheqs: async (_company, includeSalaries) => {
+        selected.push(includeSalaries);
+        return [];
+      },
+    });
     const page = loadPage("obligations/page.tsx", permissions, substitutes);
     await page({ searchParams: Promise.resolve({ month: "2026-11" }) });
-    assert.deepEqual(selected, [canReadSalaries]);
+    assert.deepEqual(selected, [canReadSalaries, canReadSalaries]);
   }
 });
 

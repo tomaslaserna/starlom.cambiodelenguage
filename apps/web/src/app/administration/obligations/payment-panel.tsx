@@ -8,7 +8,7 @@ import { payObligationAction } from "./actions";
 import { PaymentFeedback } from "./payment-feedback";
 import { initialObligationPaymentState } from "./state";
 
-type Row = UnifiedObligationsData["rows"][number];
+type Row = Pick<UnifiedObligationsData["rows"][number], "id" | "source" | "beneficiary" | "balance" | "paid" | "accountId" | "currency" | "salaryPeriod">;
 type Account = { id: string; name: string; currency: string };
 
 function parseAmount(raw: string) {
@@ -23,8 +23,9 @@ function money(value: number, currency: string) {
   return new Intl.NumberFormat("es-AR", { style: "currency", currency, maximumFractionDigits: 2 }).format(value);
 }
 
-export function PaymentPanel({ accounts, month, requestId, row, today }: {
+export function PaymentPanel({ accounts, buttonLabel, month, requestId, row, today }: {
   accounts: Account[];
+  buttonLabel?: string;
   month: string;
   requestId: string;
   row: Row;
@@ -50,7 +51,7 @@ export function PaymentPanel({ accounts, month, requestId, row, today }: {
 
   return <>
     <button className="h-10 w-full rounded-lg bg-[color:var(--accent)] px-4 text-sm font-black text-white" onClick={() => setOpen(true)} type="button">
-      {isEcheq ? "Confirmar débito" : "Pagar"}
+      {buttonLabel ?? (isEcheq ? "Confirmar débito" : "Pagar")}
     </button>
     <AdministrationActionPanel
       description={`${row.beneficiary} · pendiente ${row.balance === null ? "sin confirmar" : money(row.balance, row.currency ?? "ARS")}`}
@@ -82,15 +83,15 @@ export function PaymentPanel({ accounts, month, requestId, row, today }: {
         </label>
       </div>}
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="grid gap-1 text-sm font-bold">Fecha de pago
+        <label className="grid gap-1 text-sm font-bold">{isEcheq ? "Fecha de débito" : "Fecha de pago"}
           <input className="h-10 rounded-lg border border-[color:var(--border)] px-3" max={today} min={`${month}-01`} name="date" onChange={(event) => {
             setDate(event.currentTarget.value);
             setEarlyConfirmed(false);
           }} required type="date" value={date} />
         </label>
-        <label className="grid gap-1 text-sm font-bold">Referencia o detalle
+        {!isEcheq ? <label className="grid gap-1 text-sm font-bold">Referencia o detalle
           <input className="h-10 rounded-lg border border-[color:var(--border)] px-3" defaultValue={saved?.reference ?? ""} maxLength={240} name="reference" placeholder="Opcional" />
-        </label>
+        </label> : null}
       </div>
       {earlySalaryPayment ? <label className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
         <input checked={earlyConfirmed} className="mt-1" name="earlyPaymentConfirmed" onChange={(event) => setEarlyConfirmed(event.currentTarget.checked)} required type="checkbox" />

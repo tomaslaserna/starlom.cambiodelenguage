@@ -1,7 +1,9 @@
 import { Card, CardContent, CardHeader, CardTitle, StatusBadge } from "@/components/ui";
 import type { UnifiedObligationsData } from "@/lib/administration-daily-read";
 import { formatDate } from "@/lib/format";
+import type { OutgoingEcheq } from "@/lib/outgoing-echeqs-read";
 import { administrationPaths } from "../administration-routes";
+import { EcheqList } from "./echeq-list";
 import { PaymentPanel } from "./payment-panel";
 import { SalaryPaymentPanel } from "./salary-payment-panel";
 
@@ -14,17 +16,21 @@ function money(value: number | null, currency = "ARS") {
 }
 const bucketLabels: Record<string, string> = { overdue: "Vencida", today: "Vence hoy", sevenDays: "Próximos 7 días", later: "Próxima", undated: "Sin vencimiento", closed: "Cerrada / reemplazada", estimate: "Estimado" };
 
-export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = false, canConfirmSalaries = canWrite && canWriteSalaries, data, filters = {}, month, notice, readOnlyReason, requestIds, today }: {
+export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = false, canConfirmSalaries = canWrite && canWriteSalaries, canDebit = canWrite, data, echeqs, echeqRequestIds, filters = {}, month, notice, readOnlyReason, requestIds, selectedEcheq, today }: {
   accounts: Account[];
+  canDebit?: boolean;
   canConfirmSalaries?: boolean;
   canWrite: boolean;
   canWriteSalaries?: boolean;
   data: UnifiedObligationsData;
+  echeqs?: OutgoingEcheq[];
+  echeqRequestIds?: Record<string, string>;
   filters?: Filters;
   month: string;
   notice?: string;
   readOnlyReason?: "historical";
   requestIds: Record<string, string>;
+  selectedEcheq?: string;
   today: string;
 }) {
   const monthLabel = new Intl.DateTimeFormat("es-AR", { month: "long", year: "numeric", timeZone: "UTC" });
@@ -38,6 +44,7 @@ export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = fa
     row.bucket !== "closed" && row.balance !== null && row.balance > 0
     && ["costo_mensual", "contrato", "compra", "echeq", "impuesto", "servicio", "manual"].includes(row.source)
     && (!row.costId?.startsWith("salary:") || canWriteSalaries);
+  const listedEcheqs = new Set(echeqs?.map((instrument) => instrument.id));
 
   return <div className="grid gap-5">
     {notice ? <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900" role="status">{notice}</p> : null}
@@ -68,6 +75,17 @@ export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = fa
       </form>
     </CardContent></Card>
 
+    {echeqs ? <EcheqList
+      canDebit={canDebit && !readOnlyReason}
+      canReverse={canWrite && !readOnlyReason}
+      canWriteSalaries={canWriteSalaries}
+      instruments={echeqs}
+      month={month}
+      requestIds={echeqRequestIds}
+      selectedId={selectedEcheq}
+      today={today}
+    /> : null}
+
     <section className="grid gap-3" aria-label="Lista de obligaciones">
       {rows.length ? rows.map((row) => {
         const projectedSalary = row.source === "sueldo" && row.estimated;
@@ -77,7 +95,9 @@ export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = fa
         const canConfirm = projectedSalary && canConfirmSalaries && !readOnlyReason
           && salaryPeriod === month && salaryBase > 0 && row.bucket !== "closed";
 
-        return <article className={`grid gap-4 rounded-2xl border p-4 lg:grid-cols-[minmax(0,1fr)_auto] ${row.bucket === "closed" ? "border-slate-200 bg-slate-50 opacity-80" : "border-[color:var(--border)] bg-[color:var(--panel)]"}`} key={row.key}>
+        const listedInstrument = row.source === "echeq" && listedEcheqs.has(row.id);
+        const costAnchor = row.source === "costo_mensual" || row.source === "contrato" ? `obligation-${row.id}` : undefined;
+        return <article className={`grid scroll-mt-6 gap-4 rounded-2xl border p-4 lg:grid-cols-[minmax(0,1fr)_auto] ${row.bucket === "closed" ? "border-slate-200 bg-slate-50 opacity-80" : "border-[color:var(--border)] bg-[color:var(--panel)]"}`} id={costAnchor} key={row.key}>
           <div className="grid gap-3">
             <div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex flex-wrap gap-2"><StatusBadge tone={row.bucket === "overdue" ? "danger" : row.bucket === "today" || row.bucket === "estimate" ? "warning" : row.bucket === "closed" ? "neutral" : "accent"}>{bucketLabels[row.bucket] ?? row.bucket}</StatusBadge><StatusBadge tone="neutral">{row.sourceLabel}</StatusBadge></div><h3 className="mt-2 font-black">{row.beneficiary}</h3><p className="text-sm text-[color:var(--muted)]">{projectedSalary ? `Sueldo correspondiente a ${salaryPeriodLabel}` : row.concept}</p></div><div className="text-right"><strong className="text-lg tabular-nums">{money(row.balance, row.currency ?? "ARS")}</strong><p className="text-xs text-[color:var(--muted)]">{row.dueDate ? `${projectedSalary ? "Vencimiento estimado" : "Vence"} ${formatDate(row.dueDate)}` : "Sin vencimiento"}</p></div></div>
             <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4"><div><dt className="text-xs text-[color:var(--muted)]">Original</dt><dd className="font-bold">{money(row.original, row.currency ?? "ARS")}</dd></div><div><dt className="text-xs text-[color:var(--muted)]">Pagado</dt><dd className="font-bold">{money(row.paid, row.currency ?? "ARS")}</dd></div><div><dt className="text-xs text-[color:var(--muted)]">{projectedSalary ? "Pendiente de confirmar" : "Pendiente"}</dt><dd className="font-bold">{money(row.balance, row.currency ?? "ARS")}</dd></div><div><dt className="text-xs text-[color:var(--muted)]">Origen</dt><dd className="font-bold">{row.sourceLabel}</dd></div></dl>
@@ -95,7 +115,7 @@ export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = fa
             requestId={requestIds[row.key]}
             salaryCostId={row.costId ?? `salary:${row.id}`}
             today={today}
-          /> : canWrite && supported(row) ? <PaymentPanel accounts={accounts} month={month} requestId={requestIds[row.key]} row={row} today={today} /> : row.bucket === "closed" ? <p className="text-sm text-[color:var(--muted)]">No requiere otro pago.</p> : <p className="text-sm text-[color:var(--muted)]">{canWrite && row.costId?.startsWith("salary:") ? "Requiere permiso para pagar sueldos." : "Sólo lectura."}</p>}</div>
+          /> : listedInstrument ? <a className="text-sm font-bold underline" href={`#echeq-${row.id}`}>Ver E-cheq</a> : (row.source === "echeq" ? canDebit : canWrite) && supported(row) ? <PaymentPanel accounts={accounts} month={month} requestId={requestIds[row.key]} row={row} today={today} /> : row.bucket === "closed" ? <p className="text-sm text-[color:var(--muted)]">No requiere otro pago.</p> : <p className="text-sm text-[color:var(--muted)]">{canWrite && row.costId?.startsWith("salary:") ? "Requiere permiso para pagar sueldos." : "Sólo lectura."}</p>}</div>
         </article>;
       }) : <p className="rounded-xl border border-dashed border-[color:var(--border)] p-8 text-center text-sm text-[color:var(--muted)]">No hay obligaciones para estos filtros.</p>}
     </section>
