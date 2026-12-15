@@ -36,6 +36,11 @@ test('edits do not change earlier drafts or remove later planned versions',()=>{
   assert.equal(readCostMonth(s,'2026-12').rows[0].amountCents,90000000);
   assert.equal(readCostMonth(s,'2027-01').rows[0].amountCents,110000000);
 });
+test('renaming applies from the effective month without changing prior months',()=>{
+  const changed=editCostFromMonth(demoMonthlyCosts(),'rent','2026-11',90000000,true,'Alquiler depósito');
+  assert.equal(readCostMonth(changed,'2026-10').rows.find(r=>r.id==='rent').name,'Alquiler · ejemplo');
+  assert.equal(readCostMonth(changed,'2026-11').rows.find(r=>r.id==='rent').name,'Alquiler depósito');
+});
 test('deactivation applies from the chosen month only',()=>{
   const s=editCostFromMonth(demoMonthlyCosts(),'salary','2026-12',80000000,false);
   assert.equal(readCostMonth(s,'2026-11').rows[0].status,'included');

@@ -73,7 +73,7 @@ export function OccasionalExpensePanel({
               <Input defaultValue={defaultDate} id="occasional-date" min={monthStart} max={maximumDate} name="date" required type="date" />
             </Field>
             <Field className="xl:col-span-2" htmlFor="occasional-concept" label="Concepto" required>
-              <Input id="occasional-concept" maxLength={150} name="concept" required />
+              <Input autoComplete="off" id="occasional-concept" maxLength={150} name="concept" placeholder="Ej.: Comida, Ferretería" required />
             </Field>
             <Field htmlFor="occasional-amount" label="Importe final" required>
               <MoneyInput id="occasional-amount" min="0.01" name="amount" required />

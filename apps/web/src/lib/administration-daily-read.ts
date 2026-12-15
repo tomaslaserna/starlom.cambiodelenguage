@@ -104,7 +104,7 @@ async function resultPeriod(companyId: number, month: string, hasExpenses: boole
       }),
     );
   const recurringItems = (costs?.rows ?? legacyRows)
-    .filter((r) => !expenseIds.has(r.id) && r.status !== "expired")
+    .filter((r) => !expenseIds.has(r.id) && !["expired", "inactive"].includes(r.status))
     .map((r) => ({
       ...r,
       sourceLabel: r.source === "salary" ? "Sueldos" : "Costos mensuales",

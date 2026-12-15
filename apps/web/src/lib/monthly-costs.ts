@@ -1,5 +1,5 @@
 // Pure model for the local monthly-cost pilot. No ERP reads or writes.
-export type CostVersion = { from: string; amountCents: number; active: boolean; bonus: boolean; chargesPercent: number };
+export type CostVersion = { from: string; amountCents: number; active: boolean; bonus: boolean; chargesPercent: number; name?: string };
 export type MonthlyCost = { id: string; name: string; source: 'salary' | 'expense'; start: string; costType?: 'fijo' | 'variable' | 'unico'; durationMonths: number | null; versions: CostVersion[] };
 export type CostMonthRow = { id: string; name: string; source: MonthlyCost['source']; versionFrom: string; amountCents: number; provisionCents: number; chargesCents: number; totalCents: number; status: 'included' | 'pending' | 'suspended' | 'inactive' | 'expired' };
 export type CostMonth = { month: string; rows: CostMonthRow[]; totalCents: number; pending: number; savedAt?: string };
@@ -34,7 +34,7 @@ export function readCostMonth(state: MonthlyCostState,month: string): CostMonth 
     const provisionCents=cost.source==='salary'&&version?.bonus?Math.round(amountCents/12):0;
     const chargesCents=cost.source==='salary'?Math.round(amountCents*(version?.chargesPercent??0)/100):0;
     const totalCents=status==='included'?sumMoney([amountCents,provisionCents,chargesCents]):0;
-    return {id:cost.id,name:cost.name,source:cost.source,versionFrom:version?.from??cost.start,amountCents,provisionCents,chargesCents,totalCents,status};
+    return {id:cost.id,name:version?.name??cost.name,source:cost.source,versionFrom:version?.from??cost.start,amountCents,provisionCents,chargesCents,totalCents,status};
   });
   return {month,rows,totalCents:sumMoney(rows.map(r=>r.totalCents)),pending:rows.filter(r=>r.status==='pending').length};
 }
@@ -54,15 +54,17 @@ export function createMonthlyCost(state:MonthlyCostState,input:NewMonthlyCost,id
   if(input.source==='expense'&&input.durationMonths===null)next.decisions[input.month]={...next.decisions[input.month],[id]:true};
   event(next,'Alta de concepto',input.month,id);return next;
 }
-export function editCostFromMonth(state: MonthlyCostState,id: string,month: string,amountCents: number,active: boolean) {
+export function editCostFromMonth(state: MonthlyCostState,id: string,month: string,amountCents: number,active: boolean,name?: string) {
   if(id.startsWith("expense:occasional:"))throw new Error("El gasto ocasional conserva su importe original");
   assertEditable(state,month); checkMoney(amountCents);
   if(typeof active!=='boolean') throw new Error('Estado inválido');
+  const normalizedName=name?.trim();
+  if(name!==undefined&&(!normalizedName||normalizedName.length>150))throw new Error('Nombre inválido');
   const next=structuredClone(state),cost=findCost(next,id);
   if(month<cost.start) throw new Error('El cambio es anterior al inicio del costo');
   const base=cost.versions.filter(v=>v.from<=month).sort((a,b)=>a.from.localeCompare(b.from)).at(-1);
   if(!base) throw new Error('No hay condiciones de origen');
-  cost.versions=[...cost.versions.filter(v=>v.from!==month),{...base,from:month,amountCents,active}].sort((a,b)=>a.from.localeCompare(b.from));
+  cost.versions=[...cost.versions.filter(v=>v.from!==month),{...base,from:month,amountCents,active,...(normalizedName?{name:normalizedName}:{})}].sort((a,b)=>a.from.localeCompare(b.from));
   event(next,'Cambio de condiciones',month,id); return next;
 }
 export function decideCostMonth(state: MonthlyCostState,id: string,month: string,included: boolean) {
@@ -108,7 +110,7 @@ export function restoreMonthlyCosts(raw: string): MonthlyCostState {
       const versions=new Set<string>();
       for(const v of c.versions) {
         checkMonth(v.from);checkMoney(v.amountCents);
-        if(v.from<c.start||versions.has(v.from)||typeof v.active!=='boolean'||typeof v.bonus!=='boolean'||!Number.isFinite(v.chargesPercent)||v.chargesPercent<0||v.chargesPercent>100) throw new Error();
+        if(v.from<c.start||versions.has(v.from)||typeof v.active!=='boolean'||typeof v.bonus!=='boolean'||!Number.isFinite(v.chargesPercent)||v.chargesPercent<0||v.chargesPercent>100||v.name!==undefined&&(typeof v.name!=='string'||!v.name.trim()||v.name.trim().length>150)) throw new Error();
         versions.add(v.from);
       }
     }

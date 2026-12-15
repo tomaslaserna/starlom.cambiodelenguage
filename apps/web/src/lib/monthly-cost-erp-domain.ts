@@ -6,7 +6,7 @@ export type MonthlyCostSource = {
  decisions:{costId:string;month:string;included:boolean}[];
 };
 export type ErpCostState=MonthlyCostState & {companyId:number;baselineMonth:string;capturedAt:string;excluded:{costId:string;salaryId:string;name:string;amountCents:number}[]};
-export type CostCommand=({intent:'create';expectedRevision:number}&NewMonthlyCost)|{intent:'save';month:string;expectedRevision:number}|{intent:'edit';id:string;month:string;amountCents:number;active:boolean;expectedRevision:number}|{intent:'decide';id:string;month:string;included:boolean;expectedRevision:number};
+export type CostCommand=({intent:'create';expectedRevision:number}&NewMonthlyCost)|{intent:'save';month:string;expectedRevision:number}|{intent:'edit';id:string;month:string;name?:string;amountCents:number;active:boolean;expectedRevision:number}|{intent:'decide';id:string;month:string;included:boolean;expectedRevision:number};
 const normalize=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const cents=(n:number)=>{const c=Math.round(n*100);if(!Number.isFinite(n)||n<0||!Number.isSafeInteger(c)||Math.abs(c/100-n)>0.000001)throw new Error('Importe de origen inválido');return c;};
 const distance=(a:string,b:string)=>(Number(b.slice(0,4))-Number(a.slice(0,4)))*12+Number(b.slice(5))-Number(a.slice(5));
@@ -37,7 +37,7 @@ export function applyMonthlyCostCommand(state:ErpCostState,command:CostCommand,a
  let next:MonthlyCostState;
  if(command.intent==='create')next=createMonthlyCost(state,command,`${command.source}:new:${crypto.randomUUID()}`);
  else if(command.intent==='save')next=saveCostMonth(state,command.month);
- else if(command.intent==='edit')next=editCostFromMonth(state,command.id,command.month,command.amountCents,command.active);
+ else if(command.intent==='edit')next=editCostFromMonth(state,command.id,command.month,command.amountCents,command.active,command.name);
  else if(command.intent==='decide')next=decideCostMonth(state,command.id,command.month,command.included);
  else throw new Error('Acción inválida');
  next.events[next.events.length-1].actor=actor;

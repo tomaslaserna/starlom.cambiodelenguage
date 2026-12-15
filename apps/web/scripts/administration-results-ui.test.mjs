@@ -110,6 +110,7 @@ test("Results renders the six-step managerial waterfall and the complete inline 
     requestId: "11111111-1111-4111-8111-111111111111",
     today: "2026-12-24",
     recurringManagement: {
+      canInitialize: false,
       initialized: true,
       revision: 4,
       effectiveMonth: "2026-11",
@@ -118,6 +119,8 @@ test("Results renders the six-step managerial waterfall and the complete inline 
       items: [{
         id: "expense:1",
         name: "Alquiler",
+        source: "expense",
+        editable: true,
         amountCents: 9000000,
         totalCents: 9000000,
         status: "included",
@@ -152,11 +155,12 @@ test("Results renders the six-step managerial waterfall and the complete inline 
   assert.match(html, /value="2026-11-30"/);
   assert.match(html, /min="2026-11-01"/);
   assert.match(html, /max="2026-11-30"/);
-  assert.match(html, /Administrar gastos recurrentes/);
+  assert.doesNotMatch(html, /Administrar gastos recurrentes/);
   assert.match(html, /Sueldo · Persona autorizada/);
-  assert.match(html, /Editar importe/);
+  assert.match(html, /Editar/);
   assert.match(html, /Suspender en noviembre/);
-  assert.match(html, /Archivar desde noviembre/);
+  assert.match(html, /Eliminar desde noviembre/);
+  assert.equal((html.match(/>Alquiler</g) ?? []).length, 1, "el gasto recurrente no se duplica");
   assert.doesNotMatch(html, /Condiciones de cierre/);
   assert.doesNotMatch(html, /href="\/(?:cash|balance|rentabilidad|treasury\/accounts-payable)/);
 });
@@ -306,13 +310,14 @@ test("the occasional-expense action keeps validation errors inline and revalidat
     accountId: "1",
     allowNegativeConfirmed: false,
   });
-  assert.deepEqual(revalidated, [
+  const administrationPaths = [
     "/administration",
     "/administration/results",
     "/administration/treasury",
     "/administration/obligations",
     "/administration/contracts",
-  ]);
+  ];
+  assert.deepEqual(revalidated, administrationPaths);
 });
 
 test("unexpected occasional-expense failures are logged server-side and hidden from the browser", async () => {
@@ -358,7 +363,7 @@ test("unexpected occasional-expense failures are logged server-side and hidden f
   }
 });
 
-test("recurring expense management rejects salary ids and sends expense commands with the selected month preserved", async () => {
+test("recurring management edits expenses and salaries from the selected month with the proper permission", async () => {
   const commands = [];
   const revalidated = [];
   const ledger = {
@@ -373,14 +378,17 @@ test("recurring expense management rejects salary ids and sends expense commands
       snapshots: {},
     },
   };
+  const salaryPermission = { resource: "admin.sueldos", action: "editar" };
+  const checkedPermissions = [];
   const substitutes = new Map([
     ["next/cache", { revalidatePath: (path) => revalidated.push(path) }],
     ["@/lib/route-auth", {
       ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION: {},
       ADMIN_METRICS_WRITE_PERMISSION: { resource: "admin.metricas", action: "editar" },
+      ADMIN_SALARIES_WRITE_PERMISSION: salaryPermission,
       ADMIN_TREASURY_WRITE_PERMISSION: {},
       requireApiSession: async () => ({ companyId: 1, userId: "22222222-2222-4222-8222-222222222222" }),
-      requireSessionPermission: async () => {},
+      requireSessionPermission: async (_session, permission) => { checkedPermissions.push(permission); },
     }],
     ["@/lib/monthly-cost-ledger", {
       readMonthlyCostLedger: async () => ledger,
@@ -401,9 +409,9 @@ test("recurring expense management rejects salary ids and sends expense commands
   salary.set("costId", "salary:1");
   salary.set("intent", "archive");
   salary.set("amount", "100");
-  const denied = await manageRecurringCostAction(initialRecurringCostState, salary);
-  assert.equal(denied.status, "error");
-  assert.deepEqual(commands, []);
+  salary.set("name", "Persona");
+  const archived = await manageRecurringCostAction(initialRecurringCostState, salary);
+  assert.deepEqual(archived, { status: "success", message: "Gasto recurrente eliminado" });
 
   const expense = new FormData();
   expense.set("selectedMonth", "2026-11");
@@ -412,23 +420,35 @@ test("recurring expense management rejects salary ids and sends expense commands
   expense.set("costId", "expense:2");
   expense.set("intent", "edit");
   expense.set("amount", "90.000,00");
+  expense.set("name", "Alquiler depósito");
   const saved = await manageRecurringCostAction(initialRecurringCostState, expense);
   assert.deepEqual(saved, { status: "success", message: "Gasto recurrente actualizado" });
   assert.deepEqual(commands, [{
     intent: "edit",
+    id: "salary:1",
+    month: "2026-11",
+    name: "Persona",
+    amountCents: 10000,
+    active: false,
+    expectedRevision: 7,
+  }, {
+    intent: "edit",
     id: "expense:2",
     month: "2026-11",
+    name: "Alquiler depósito",
     amountCents: 9000000,
     active: true,
     expectedRevision: 7,
   }]);
-  assert.deepEqual(revalidated, [
+  assert.deepEqual(checkedPermissions, [[salaryPermission]]);
+  const administrationPaths = [
     "/administration",
     "/administration/results",
     "/administration/treasury",
     "/administration/obligations",
     "/administration/contracts",
-  ]);
+  ];
+  assert.deepEqual(revalidated, [...administrationPaths, ...administrationPaths]);
 });
 
 test("recurring expense management initializes the authoritative ledger inline with salary-write permission", async () => {

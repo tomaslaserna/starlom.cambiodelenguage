@@ -1,6 +1,7 @@
 import { Card, CardContent, CardHeader, CardTitle, StatusBadge } from "@/components/ui";
 import type { ManagerialResults } from "@/lib/administration-daily-read";
 import { formatCurrency, formatDate } from "@/lib/format";
+import { groupOccasionalExpenses } from "@/lib/occasional-expense-groups";
 import { administrationPaths } from "../administration-routes";
 import { OccasionalExpensePanel } from "./occasional-expense-panel";
 import { RecurringCostsPanel, type RecurringCostManagement } from "./recurring-costs-panel";
@@ -50,6 +51,7 @@ export function ResultsWorkspace({
     ["Resultado gerencial", data.result, false],
   ] as const;
   const confidenceIssue = data.missingCostSales > 0 || data.pendingCosts > 0 || data.qualityIssues.length > 0;
+  const occasionalGroups = groupOccasionalExpenses(data.occasionalExpenses);
 
   return (
     <div className="grid gap-5">
@@ -120,13 +122,8 @@ export function ResultsWorkspace({
         <Card>
           <CardHeader><CardTitle>Gastos operativos recurrentes</CardTitle></CardHeader>
           <CardContent className="grid gap-4">
-            <div className="grid gap-2">
-              {data.recurringItems.length ? data.recurringItems.map((item) => (
-                <div className="flex items-center justify-between gap-4 rounded-xl border border-[color:var(--border)] px-4 py-3" key={item.id}>
-                  <div><strong>{item.name}</strong><p className="mt-0.5 text-xs text-[color:var(--muted)]">{item.sourceLabel} · {item.status}</p></div>
-                  <strong className="whitespace-nowrap font-mono">{formatCurrency(item.totalCents / 100)}</strong>
-                </div>
-              )) : !data.contractItems?.length && data.recurringCosts === 0 ? <p className="text-sm text-[color:var(--muted)]">No hay gastos recurrentes registrados para el período.</p> : null}
+            <div className="grid gap-3">
+              <RecurringCostsPanel items={data.recurringItems} management={recurringManagement} />
               {data.contractItems?.map((item) => (
                 <a className="flex items-center justify-between gap-4 rounded-xl border border-[color:var(--border)] px-4 py-3" href={item.href} key={item.installmentId}>
                   <div>
@@ -140,21 +137,24 @@ export function ResultsWorkspace({
                 </a>
               ))}
             </div>
-            {recurringManagement ? (
-              <div className="border-t border-[color:var(--border)] pt-4">
-                <RecurringCostsPanel management={recurringManagement} />
-              </div>
-            ) : null}
           </CardContent>
         </Card>
         <Card>
           <CardHeader><CardTitle>Gastos ocasionales</CardTitle></CardHeader>
           <CardContent className="grid gap-2">
-            {data.occasionalExpenses.length ? data.occasionalExpenses.map((item) => (
-              <div className="rounded-xl border border-[color:var(--border)] px-4 py-3" key={item.costId}>
-                <div className="flex items-start justify-between gap-4"><div><strong>{item.concept}</strong><p className="mt-0.5 text-xs text-[color:var(--muted)]">{formatDate(item.date)} · {item.settlement === "paid" ? "Pagado" : "Pendiente"}</p></div><strong className="whitespace-nowrap font-mono">{formatCurrency(item.recognized)}</strong></div>
-                <p className="mt-2 text-sm text-[color:var(--muted)]">{item.detail}</p>
-                <p className="mt-1 text-xs text-[color:var(--muted)]">Importe final {formatCurrency(item.gross)} · IVA separado {formatCurrency(item.vatCredit)}</p>
+            {occasionalGroups.length ? occasionalGroups.map((group) => (
+              <div className="rounded-xl border border-[color:var(--border)] px-4 py-3" key={group.key}>
+                <div className="flex items-start justify-between gap-4">
+                  <div><strong>{group.concept}</strong><p className="mt-0.5 text-xs text-[color:var(--muted)]">{group.entries.length} {group.entries.length === 1 ? "movimiento" : "movimientos"} · {group.settlement === "paid" ? "Pagado" : group.settlement === "pending" ? "Pendiente" : "Pago mixto"}</p></div>
+                  <strong className="whitespace-nowrap font-mono">{formatCurrency(group.recognized)}</strong>
+                </div>
+                <details className="mt-2 text-sm text-[color:var(--muted)]">
+                  <summary className="cursor-pointer font-semibold">Ver detalle</summary>
+                  <div className="mt-2 grid gap-2">
+                    {group.entries.map((item) => <div className="flex flex-wrap justify-between gap-2" key={item.costId}><span>{formatDate(item.date)} · {item.detail}</span><span>{formatCurrency(item.recognized)}</span></div>)}
+                  </div>
+                </details>
+                <p className="mt-2 text-xs text-[color:var(--muted)]">Importe final {formatCurrency(group.gross)} · IVA separado {formatCurrency(group.vatCredit)}</p>
               </div>
             )) : <p className="text-sm text-[color:var(--muted)]">No hay gastos ocasionales registrados para el período.</p>}
           </CardContent>

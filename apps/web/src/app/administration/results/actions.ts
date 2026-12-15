@@ -24,6 +24,7 @@ import type { OccasionalExpenseActionState, RecurringCostActionState } from "./s
 
 const SAFE_ERRORS = [
   /^Ingresá /,
+  /^Nombre inválido$/,
   /^El importe (?:no es válido|debe ser mayor a cero)$/,
   /^La alícuota de IVA no es válida$/,
   /^La fecha del gasto no puede ser futura$/,
@@ -65,6 +66,12 @@ function percentage(value: FormDataEntryValue | null) {
   const parsed = Number(normalized);
   if (!Number.isFinite(parsed)) throw Error("La alícuota de IVA no es válida");
   return parsed;
+}
+
+function recurringName(value: FormDataEntryValue | null) {
+  const name = String(value ?? "").trim().replace(/\s+/g, " ");
+  if (!name || name.length > 150) throw Error("Nombre inválido");
+  return name;
 }
 
 function occasionalExpenseFromForm(formData: FormData): OccasionalExpenseInput {
@@ -186,9 +193,10 @@ export async function manageRecurringCostAction(
       throw Error("La información cambió. Actualizá antes de guardar");
     }
     const cost = ledger.state.costs.find((candidate) => candidate.id === costId);
-    if (!cost || cost.source !== "expense" || cost.id.startsWith("expense:occasional:")) {
+    if (!cost || cost.id.startsWith("expense:occasional:")) {
       throw Error("El gasto recurrente seleccionado no es editable");
     }
+    if (cost.source === "salary") await requireSessionPermission(session, [ADMIN_SALARIES_WRITE_PERMISSION]);
     if (intent === "decide") {
       if (effectiveMonth !== selectedMonth || cost.durationMonths !== null) {
         throw Error("El costo no admite confirmación en esta vigencia");
@@ -205,10 +213,12 @@ export async function manageRecurringCostAction(
         intent: "edit",
         id: cost.id,
         month: effectiveMonth,
+        name: recurringName(formData.get("name")),
         amountCents: moneyCents(formData.get("amount")),
         active: intent === "edit",
         expectedRevision,
       });
+      if (intent === "archive") successMessage = "Gasto recurrente eliminado";
     } else {
       throw Error("El gasto recurrente seleccionado no es editable");
     }
