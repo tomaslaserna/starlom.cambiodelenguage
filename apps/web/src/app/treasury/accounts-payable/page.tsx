@@ -35,8 +35,11 @@ export default async function AccountsPayablePage({ searchParams }: AccountsPaya
   await requirePagePermission(session, [ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION, PURCHASES_READ_PERMISSION]);
   const params = await searchParams;
   const today = localDateIso();
-  const includeSalaries = await sessionAllows(session, [ADMIN_SALARIES_READ_PERMISSION]);
-  const payables = await getAccountsPayable(session.companyId, today, undefined, { includeSalaries });
+  const [includeSalaries, includeContracts] = await Promise.all([
+    sessionAllows(session, [ADMIN_SALARIES_READ_PERMISSION]),
+    sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION]),
+  ]);
+  const payables = await getAccountsPayable(session.companyId, today, undefined, { includeSalaries, includeContracts });
 
   return (
     <ModulePage
@@ -106,7 +109,7 @@ export default async function AccountsPayablePage({ searchParams }: AccountsPaya
                   </DataTableRow>
                 ) : (
                   payables.data.map((item) => {
-                    const currency = item.source === "echeq" ? item.currency : "ARS";
+                    const currency = ["echeq", "contrato", "costo_mensual"].includes(item.source) ? item.currency : "ARS";
                     return (
                     <DataTableRow key={`${item.source}-${item.id}`}>
                       <DataTableCell className="whitespace-nowrap">{formatDate(item.date)}</DataTableCell>

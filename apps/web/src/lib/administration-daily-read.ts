@@ -174,10 +174,16 @@ export async function readManagerialResults(
   return withCompanyReadSnapshot(companyId, async () => {
     const { results } = await managerial(companyId, month);
     const items = includeContracts ? await readContractCostItems(companyId, month) : [];
+    const notices = !includeContracts && blocked.length ? [{
+      kind: "contractsIncomplete",
+      label: "No se pudieron generar todas las cuotas de contratos. Pedí una revisión a Administración.",
+      sourceLabel: "Contratos",
+      href: "",
+    }] : blocked;
     return {
       ...results,
       contractItems: items.map(item => ({ ...item, href: contractHref(item.contractId, month) })),
-      qualityIssues: [...results.qualityIssues, ...blocked],
+      qualityIssues: [...results.qualityIssues, ...notices],
     };
   });
 }

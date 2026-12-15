@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
+import { renderToStaticMarkup } from "react-dom/server";
+import { instrumentObligationWithEcheq } from "../src/lib/administration-daily-core.ts";
 import { cancelContract, createContract, reviseContract } from "../src/lib/administration-contracts.ts";
 import { cancelCostObligation, payCostObligation } from "../src/lib/cost-obligations-core.ts";
 import { createMonthlyCost } from "../src/lib/monthly-costs.ts";
@@ -15,9 +17,18 @@ async function setup(t) {
     ["next/cache", { revalidatePath() {} }],
     ["@/lib/auth", { requireStaffSession: async () => ({ companyId: 1, userId: actor }) }],
     ["@/lib/page-auth", { requirePagePermission: async () => {} }],
+    ["@/components/module-page", { ModulePage: ({ children }) => children }],
+    ["@/app/treasury/accounts-payable/actions", {}],
     ["@/lib/route-auth", {
       ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION: "payables.read",
       ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION: "payables.write",
+      ADMIN_SALARIES_READ_PERMISSION: "salaries.read",
+      PURCHASES_READ_PERMISSION: "purchases.read",
+      requireApiSession: async required => {
+        const aliases = { compras: "purchases.read", "admin.cuentas_por_pagar": "payables.read", "admin.tesoreria": "treasury.read" };
+        assert.ok(required.some(permission => grants.has(aliases[permission.resource] ?? permission)));
+        return { companyId: 1, userId: actor };
+      },
       sessionAllows: async (_, [permission]) => grants.has(permission),
     }],
     ["@/lib/timezone", { localDateIso: () => today }],
@@ -34,6 +45,147 @@ async function setup(t) {
   }));
   return { db, api, grants, add, page };
 }
+
+function enableCostObligations(t) {
+  const previous = process.env.COST_OBLIGATIONS_ENABLED;
+  t.after(() => {
+    if (previous === undefined) delete process.env.COST_OBLIGATIONS_ENABLED;
+    else process.env.COST_OBLIGATIONS_ENABLED = previous;
+  });
+  process.env.COST_OBLIGATIONS_ENABLED = "true";
+}
+
+async function prepareCashflow(db) {
+  await db.exec(`RESET ROLE;
+    ALTER TABLE app_solicitudes ADD id bigint, ADD titulo text;
+    ALTER TABLE sales ADD client_name text, ADD sale_number text;
+    UPDATE admin_treasury_accounts SET account_type='bank' WHERE id=4 AND empresa_id=1;
+    SET ROLE starlim_app;`);
+}
+
+async function issueCheque(db, row, accountId) {
+  return db.transaction(tx => instrumentObligationWithEcheq(tx, 1, actor, {
+    requestId: crypto.randomUUID(), obligationId: row.id, accountId, expectedPaidCents: 0,
+    chequeNumber: "559977", beneficiary: "Beneficiario reservado", dueDate: "2026-11-26",
+  }, today));
+}
+
+test("purchases-only API and legacy payables page exclude contract rows and linked instruments", async t => {
+  enableCostObligations(t);
+  const { api, db, grants, add, page } = await setup(t);
+  const { contractId } = await add({ name: "Contrato privado", counterparty: "Locador reservado", plannedAccountId: "1" });
+  const other = await add({ name: "Póliza privada" });
+  const rows = (await page("obligations/page")).rows;
+  const cost = rows.find(row => row.contractId === contractId);
+  const instrumented = rows.find(row => row.contractId === other.contractId);
+  await issueCheque(db, instrumented, "1");
+  const GET = api.app("api/admin/accounts-payable/route").GET;
+  const Page = api.app("treasury/accounts-payable/page").default;
+  const read = async () => {
+    const response = await GET();
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const render = async () => renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }));
+  const full = await read();
+  assert.equal(full.data.find(row => row.contractId === contractId)?.installmentId, cost.installmentId);
+  assert.ok(full.data.some(row => row.sourceObligationId === instrumented.id));
+  assert.match(await render(), /Locador reservado/);
+  grants.clear();
+  grants.add("purchases.read");
+  const restricted = await read();
+  assert.ok(restricted.data.some(row => row.source === "compra"));
+  assert.equal(restricted.data.some(row => row.source === "contrato"), false);
+  assert.equal(restricted.meta.total, 212);
+  const serialized = JSON.stringify(restricted) + await render();
+  for (const secret of [contractId, other.contractId, cost.id, cost.installmentId, cost.costId,
+    instrumented.id, "Contrato privado", "Locador reservado", "Beneficiario reservado", "559977"]) {
+    assert.ok(!serialized.includes(secret), secret);
+  }
+});
+
+test("Results warns about blocked installments without disclosing details to a writer without contract read", async t => {
+  const { db, grants, add, api } = await setup(t);
+  const { contractId } = await add({ name: "Reserva sensible", firstDueDate: "2026-10-24" });
+  await db.exec(`RESET ROLE;
+    INSERT INTO admin_finance_monthly_closures(empresa_id,month,status) VALUES (1,'2026-10-01','closed');
+    SET ROLE starlim_app;`);
+  grants.delete("payables.read");
+  const Page = api.app("administration/results/page").default;
+  const output = await Page({ searchParams: Promise.resolve({ month }) });
+  const { qualityIssues } = output.props.data;
+  assert.equal(qualityIssues.length, 1);
+  assert.match(qualityIssues[0].label, /contrato/i);
+  const detail = JSON.stringify(qualityIssues) + renderToStaticMarkup(output);
+  assert.doesNotMatch(detail, /Reserva sensible|Cuota 1|2026-10|\/administration\/contracts|Revisar contrato/);
+  assert.ok(!detail.includes(contractId));
+});
+
+for (const mode of ["before ledger baseline", "without a ledger"]) {
+  test("break-even includes expenses and interest once " + mode, async t => {
+    const { db, api, add, page } = await setup(t);
+    const terms = { firstDueDate: "2026-10-24", installmentCount: 2 };
+    await add(terms);
+    await add({ ...terms, name: "Préstamo", kind: "loan", treatment: "debt_amortization",
+      amountCents: 30000, principalCents: 29201, interestCents: 799 });
+    await add({ ...terms, name: "Garantía", treatment: "financial_only", amountCents: 18000 });
+    await add({ ...terms, name: "Alquiler exterior", currency: "USD", amountCents: 12000 });
+    await page("obligations/page");
+    assert.equal((await api.breakEven(1, month)).fixedCosts, 291);
+    if (mode === "without a ledger") {
+      await db.exec("RESET ROLE; ALTER TABLE admin_monthly_cost_ledger RENAME TO unavailable; SET ROLE starlim_app");
+    }
+    assert.equal((await api.breakEven(1, "2026-10")).fixedCosts, 70);
+  });
+}
+
+test("peso cash-flow excludes USD installments, cheques and future movements from the calendar and projection", async t => {
+  enableCostObligations(t);
+  const { db, api, add, page } = await setup(t);
+  await prepareCashflow(db);
+  const read = () => api.db.withCompanyReadSnapshot(1, () => api.metrics.getCashflow(1, today));
+  const before = await read();
+  await add({ name: "Seguro local" });
+  await add({ name: "Seguro exterior", currency: "USD", amountCents: 8000 });
+  const other = await add({ name: "Alquiler exterior", currency: "USD", amountCents: 6500 });
+  const debt = (await page("obligations/page")).rows.find(row => row.contractId === other.contractId);
+  await issueCheque(db, debt, "4");
+  await db.exec(`INSERT INTO admin_treasury_movements(empresa_id,account_id,movement_date,direction,amount,concept,source_type)
+    VALUES(1,4,'2026-11-26','outflow',150,'Movimiento exterior','manual')`);
+  const after = await read();
+  assert.equal(after.meta.outflow, before.meta.outflow + 12.01);
+  assert.equal(after.meta.horizons[0].outflow, before.meta.horizons[0].outflow + 12.01);
+  assert.match(JSON.stringify(after.calendar), /Seguro local/);
+  assert.doesNotMatch(JSON.stringify(after), /exterior|559977|Beneficiario reservado/);
+});
+
+test("cash-flow API and page preserve ARS totals without exposing contract or instrument identities", async t => {
+  enableCostObligations(t);
+  const { db, api, add, page, grants } = await setup(t);
+  await prepareCashflow(db);
+  const { contractId } = await add({ name: "Póliza sensible" });
+  const other = await add({ name: "Contrato sensible" });
+  const rows = (await page("obligations/page")).rows;
+  const debt = rows.find(row => row.contractId === contractId);
+  await issueCheque(db, rows.find(row => row.contractId === other.contractId), "1");
+  grants.add("treasury.read");
+  const GET = api.app("api/admin/cashflow/route").GET;
+  const Page = api.app("treasury/cash-flow/page").default;
+  const read = () => api.db.withCompanyReadSnapshot(1, async () => {
+    const response = await GET();
+    assert.equal(response.status, 200);
+    return { payload: await response.json(), html: renderToStaticMarkup(await Page()) };
+  });
+  const full = await read();
+  assert.match(full.html, /Póliza sensible/);
+  assert.ok(full.payload.data.some(row => row.id === "cost:" + debt.id));
+  assert.match(JSON.stringify(full.payload), /Beneficiario reservado/);
+  grants.delete("payables.read");
+  const restricted = await read();
+  assert.deepEqual(restricted.payload.meta, full.payload.meta);
+  assert.ok(!JSON.stringify(restricted).includes(debt.id));
+  assert.doesNotMatch(JSON.stringify(restricted), /sensible|559977|Beneficiario reservado/);
+});
 
 test("Obligations maps the unique installment link, keeps the cost payment id and reads the reduced balance", async t => {
   const { db, api, add } = await setup(t);

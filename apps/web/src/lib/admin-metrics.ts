@@ -583,7 +583,7 @@ export async function getAccountsPayable(
   companyId: number,
   today = localDateIso(),
   dailyCosts?: CostObligation[],
-  { includeSalaries = true }: { includeSalaries?: boolean } = {},
+  { includeSalaries = true, includeContracts = true }: { includeSalaries?: boolean; includeContracts?: boolean } = {},
 ) {
   const schedules = await queryWithCompanyContext<{ available: boolean; cost_obligations_available: boolean; cost_reversals_available: boolean; instrument_links: boolean; ledger: boolean; contracts: boolean }>(companyId,
     `SELECT to_regclass('public.admin_supplier_payment_operations') IS NOT NULL AS available,
@@ -665,6 +665,10 @@ export async function getAccountsPayable(
          ON account.id = cheque.account_id AND account.empresa_id = cheque.empresa_id
       WHERE cheque.empresa_id = $1 AND (cheque.status IN ('issued', 'accepted')
         OR ($2::boolean AND to_jsonb(cheque)->>'source_id' IS NOT NULL))
+        ${!includeContracts && schedules.rows[0].contracts ? `AND NOT EXISTS (
+          SELECT 1 FROM admin_contract_installments i
+          WHERE i.empresa_id=cheque.empresa_id AND i.obligation_id=cheque.obligation_source_id
+        )` : ""}
         ${!includeSalaries && schedules.rows[0].cost_obligations_available ? `AND NOT EXISTS (
           SELECT 1 FROM admin_cost_obligations linked
           WHERE linked.empresa_id = cheque.empresa_id
@@ -786,6 +790,7 @@ export async function getAccountsPayable(
   let costs = dailyCosts ?? (cost_obligations_available && cost_reversals_available
     ? await withCompanyContext(companyId, (tx) => readCostObligations(tx, companyId, instrument_links, includeSalaries))
     : []);
+  if (!includeContracts) costs = costs.filter(cost => !cost.costId.startsWith("contract:"));
   const filterRestrictedCosts = !includeSalaries && dailyCosts !== undefined;
   const filterLegacySalaryAliases = includeSalaries && dailyCosts === undefined && process.env.COST_OBLIGATIONS_ENABLED !== "true";
   if (costs.length && (filterRestrictedCosts || filterLegacySalaryAliases)) {
@@ -797,7 +802,7 @@ export async function getAccountsPayable(
     costs = costs.filter(({ costId }) => visibleIds.has(costId));
   }
   const expenseObligations = costs.filter((obligation) => !obligation.cancelled);
-  const contractLinks = schedules.rows[0].contracts && costs.length
+  const contractLinks = includeContracts && schedules.rows[0].contracts && costs.length
     ? (await queryWithCompanyContext<ContractLink>(companyId,
       `SELECT i.obligation_id AS "obligationId", i.contract_id AS "contractId", i.id AS "installmentId",
          i.installment_number AS "installmentNumber", c.counterparty, c.planned_account_id::text AS "plannedAccountId"

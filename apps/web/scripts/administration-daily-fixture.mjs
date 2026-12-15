@@ -64,6 +64,7 @@ function readers(db, substitutes = new Map()) {
   return {
     ...load("administration-daily-read"),
     metrics: load("admin-metrics"),
+    breakEven: load("profitability").getBreakEvenStatus,
     scheduledCosts: load("profitability").listScheduledOperatingCosts,
     finance: load("finance"),
     closure: load("administration-closure"),

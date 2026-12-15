@@ -12,7 +12,7 @@ import {
 import { canonicalSalesSourceSql } from "@/lib/sales-source-sql";
 import { netSalesAmountSql } from "@/lib/sales-vat";
 import { payrollDuplicateEmployeeSql, salaryCostSql } from "@/lib/operating-cost-source";
-import { assertLegacyCostWritable } from "@/lib/monthly-cost-ledger";
+import { assertLegacyCostWritable, contractCostCents } from "@/lib/monthly-cost-ledger";
 import { readMonthlyCostStatus } from "@/lib/monthly-cost-aggregates";
 
 export type OperatingCost = {
@@ -268,7 +268,8 @@ export async function getBreakEvenStatus(companyId: number, month: string): Prom
     [companyId, start],
   );
   const { totals } = await readMonthlyCostStatus(companyId, normalizedMonth);
-  const fixedCosts = totals?.total ?? Number(costsResult.rows[0].total);
+  // Versioned totals already include contracts. Legacy months still need their accrual.
+  const fixedCosts = totals?.total ?? (Number(costsResult.rows[0].total) + await contractCostCents(companyId, normalizedMonth) / 100);
 
   const marginResult = await queryWithCompanyContext<{
     gross_revenue: string;
