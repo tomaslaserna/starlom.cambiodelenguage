@@ -208,17 +208,19 @@ export async function manageRecurringCostAction(
         included: String(formData.get("included")) === "true",
         expectedRevision,
       });
-    } else if (intent === "edit" || intent === "archive") {
+    } else if (["edit", "archive", "activate", "deactivate"].includes(intent)) {
+      const active = intent === "activate" ? true : intent === "deactivate" || intent === "archive" ? false : String(formData.get("active")) !== "false";
       await mutateMonthlyCostLedger(session.companyId, session.userId, {
         intent: "edit",
         id: cost.id,
         month: effectiveMonth,
         name: recurringName(formData.get("name")),
         amountCents: moneyCents(formData.get("amount")),
-        active: intent === "edit",
+        active,
         expectedRevision,
       });
-      if (intent === "archive") successMessage = "Gasto recurrente eliminado";
+      if (intent === "activate") successMessage = "Gasto recurrente activado";
+      if (intent === "deactivate" || intent === "archive") successMessage = "Gasto recurrente desactivado";
     } else {
       throw Error("El gasto recurrente seleccionado no es editable");
     }

@@ -157,12 +157,43 @@ test("Results renders the six-step managerial waterfall and the complete inline 
   assert.match(html, /max="2026-11-30"/);
   assert.doesNotMatch(html, /Administrar gastos recurrentes/);
   assert.match(html, /Sueldo · Persona autorizada/);
-  assert.match(html, /Editar/);
-  assert.match(html, /Suspender en noviembre/);
-  assert.match(html, /Eliminar desde noviembre/);
+  assert.match(html, /Acciones de Alquiler/);
+  assert.match(html, /Editar concepto e importe/);
+  assert.match(html, /Desactivar desde noviembre/);
+  assert.doesNotMatch(html, /Eliminar desde noviembre/);
+  assert.match(html, /90\.000,00/);
   assert.equal((html.match(/>Alquiler</g) ?? []).length, 1, "el gasto recurrente no se duplica");
   assert.doesNotMatch(html, /Condiciones de cierre/);
   assert.doesNotMatch(html, /href="\/(?:cash|balance|rentabilidad|treasury\/accounts-payable)/);
+});
+
+test("Results keeps an inactive recurring cost visible so it can be reactivated", () => {
+  const { RecurringCostsPanel } = loadWebModule(resolve(webRoot, "src/app/administration/results/recurring-costs-panel"));
+  const html = renderToStaticMarkup(createElement(RecurringCostsPanel, {
+    items: [],
+    management: {
+      canInitialize: false,
+      initialized: true,
+      revision: 5,
+      effectiveMonth: "2026-12",
+      selectedMonth: "2026-12",
+      locked: false,
+      items: [{
+        id: "expense:inactive",
+        name: "Marketing",
+        source: "expense",
+        editable: true,
+        amountCents: 12000000,
+        totalCents: 0,
+        status: "inactive",
+        durationMonths: null,
+      }],
+    },
+  }));
+
+  assert.match(html, /Marketing/);
+  assert.match(html, /120\.000,00/);
+  assert.match(html, /Activar desde diciembre/);
 });
 
 test("Results identifies interest separately and keeps foreign installments out of the peso total", () => {
@@ -411,7 +442,7 @@ test("recurring management edits expenses and salaries from the selected month w
   salary.set("amount", "100");
   salary.set("name", "Persona");
   const archived = await manageRecurringCostAction(initialRecurringCostState, salary);
-  assert.deepEqual(archived, { status: "success", message: "Gasto recurrente eliminado" });
+  assert.deepEqual(archived, { status: "success", message: "Gasto recurrente desactivado" });
 
   const expense = new FormData();
   expense.set("selectedMonth", "2026-11");

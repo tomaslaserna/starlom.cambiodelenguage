@@ -63,7 +63,7 @@ export default async function AdministrationResultsPage({ searchParams }: { sear
     locked: Boolean(costLedger.state.snapshots[month]),
     items: costDetail.rows.flatMap((row) => {
       const cost = costLedger.state.costs.find((candidate) => candidate.id === row.id);
-      if (!cost || cost.id.startsWith("expense:occasional:") || ["expired", "inactive"].includes(row.status) || cost.source === "salary" && !canReadSalaries) return [];
+      if (!cost || cost.id.startsWith("expense:occasional:") || row.status === "expired" || cost.source === "salary" && !canReadSalaries) return [];
       return [{
         id: row.id,
         name: row.name,
