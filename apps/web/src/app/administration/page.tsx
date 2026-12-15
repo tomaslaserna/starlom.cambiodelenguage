@@ -5,6 +5,7 @@ import { currentMonth } from "@/lib/month-range";
 import { requirePagePermission } from "@/lib/page-auth";
 import {
   ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION,
+  ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION,
   ADMIN_BALANCE_READ_PERMISSION,
   ADMIN_METRICS_READ_PERMISSION,
   ADMIN_SALARIES_READ_PERMISSION,
@@ -39,14 +40,17 @@ export default async function AdministrationPage({ searchParams }: { searchParam
   const month = validAdministrationMonth(params.month ?? params.period) ?? currentMonth();
   const session = await requireStaffSession();
   await requirePagePermission(session, [ADMIN_BALANCE_READ_PERMISSION]);
-  const [canReadResults, canReadTreasury, canReadObligations, canReadSalaries] = await Promise.all([
+  const [canReadResults, canReadTreasury, canReadObligations, canReadSalaries, canWritePayables] = await Promise.all([
     sessionAllows(session, [ADMIN_METRICS_READ_PERMISSION]),
     sessionAllows(session, [ADMIN_TREASURY_READ_PERMISSION]),
     sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION]),
     sessionAllows(session, [ADMIN_SALARIES_READ_PERMISSION]),
+    sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION]),
   ]);
-  const data = await readAdministrationOverview(session.companyId, month, localDateIso(), {
+  const today = localDateIso();
+  const data = await readAdministrationOverview(session.companyId, month, today, {
     includeSalaries: canReadSalaries,
+    materializeAs: canWritePayables && month === today.slice(0, 7) ? session.userId : undefined,
   });
 
   return (

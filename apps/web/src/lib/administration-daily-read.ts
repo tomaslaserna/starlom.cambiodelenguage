@@ -1,4 +1,5 @@
 import { getAccountsPayable, getAdminMetrics } from "./admin-metrics";
+import { materializeDueContractInstallments } from "./administration-contracts";
 import { dailyDate } from "./administration-daily-inputs";
 import { readCostObligations } from "./cost-obligations-core";
 import { readOccasionalExpenses } from "./cost-obligations-read";
@@ -9,7 +10,7 @@ import {
   readTreasuryPeriodMovements,
 } from "./finance";
 import { shiftMonthKey } from "./month-range";
-import { readMonthlyCostLedger } from "./monthly-cost-ledger";
+import { hasContractInstallments, readContractCostItems, readMonthlyCostLedger } from "./monthly-cost-ledger";
 import { readCostMonth, type CostMonthRow } from "./monthly-costs";
 import { listScheduledOperatingCosts } from "./profitability";
 import type { Period } from "./period-range";
@@ -28,8 +29,24 @@ function sumCents(values: number[]) {
   return sum;
 }
 
-function section(name: "treasury" | "results" | "obligations", month: string) {
+function section(name: "treasury" | "results" | "obligations" | "contracts", month: string) {
   return `/administration/${name}?month=${encodeURIComponent(month)}`;
+}
+
+function contractHref(contractId: string, month: string) {
+  return section("contracts", month) + "&contract=" + encodeURIComponent(contractId);
+}
+
+// The page supplies an actor only after checking payables write permission.
+// Commit the materializer before entering the repeatable-read, read-only snapshot.
+async function refreshContracts(companyId: number, month: string, today: string, actor?: string): Promise<Priority[]> {
+  if (!actor || month !== today.slice(0, 7) || !await hasContractInstallments(companyId)) return [];
+  const result = await withCompanyContext(companyId, tx =>
+    materializeDueContractInstallments(tx, companyId, actor, today));
+  return (result.blocked ?? []).map(item => ({
+    kind: "contractBlocked", label: item.message, sourceLabel: "Contrato",
+    href: contractHref(item.contractId, item.period),
+  }));
 }
 
 async function resultPeriod(companyId: number, month: string, hasExpenses: boolean) {
@@ -147,8 +164,22 @@ async function managerial(companyId: number, month: string) {
   };
 }
 
-export function readManagerialResults(companyId: number, month: string) {
-  return withCompanyReadSnapshot(companyId, async () => (await managerial(companyId, month)).results);
+export async function readManagerialResults(
+  companyId: number, month: string,
+  { today = localDateIso(), materializeAs, includeContracts = false }: {
+    today?: string; materializeAs?: string; includeContracts?: boolean;
+  } = {},
+) {
+  const blocked = await refreshContracts(companyId, month, today, materializeAs);
+  return withCompanyReadSnapshot(companyId, async () => {
+    const { results } = await managerial(companyId, month);
+    const items = includeContracts ? await readContractCostItems(companyId, month) : [];
+    return {
+      ...results,
+      contractItems: items.map(item => ({ ...item, href: contractHref(item.contractId, month) })),
+      qualityIssues: [...results.qualityIssues, ...blocked],
+    };
+  });
 }
 export type ManagerialResults = Awaited<ReturnType<typeof readManagerialResults>>;
 
@@ -245,6 +276,7 @@ export function readTreasuryWorkspace(companyId: number, period: Period, asOf = 
 export type TreasuryWorkspaceData = Awaited<ReturnType<typeof readTreasuryWorkspace>>;
 
 const obligationLabels = {
+  contract: "Contrato",
   salary: "Sueldos",
   supplier: "Compra a proveedor",
   echeq: "E-cheq emitido",
@@ -311,6 +343,7 @@ async function unifiedObligations(
       href,
     });
   const kinds: Record<string, ObligationKind> = {
+    contrato: "contract",
     compra: "supplier",
     echeq: "echeq",
     sueldo: "salary",
@@ -328,13 +361,16 @@ async function unifiedObligations(
       const balance = r.amountUnknown ? null : cents(r.balance) / 100;
       const bucket = r.source === "sueldo" ? "estimate" as const : dueBucket(r.date, balance === null || balance > 0, today, limit);
       const status = balance !== null && balance > 0 && r.paid > 0 ? "partial" : r.status;
-      const currency = r.source === "echeq" || r.source === "costo_mensual" ? (r.currency ?? null) : "ARS";
+      const currency = ["echeq", "costo_mensual", "contrato"].includes(r.source) ? (r.currency ?? null) : "ARS";
       const key = r.source + ":" + id;
       return {
         key,
         id,
         kind,
         costId: costId ?? null,
+        contractId: r.contractId ?? null,
+        installmentId: r.installmentId ?? null,
+        installmentNumber: r.installmentNumber ?? null,
         salaryPeriod: r.source === "sueldo" ? today.slice(0, 7) : costId?.startsWith("salary:") ? (linkedCost ?? costsById.get(id))?.month ?? null : null,
         source: r.source,
         sourceLabel: obligationLabels[kind],
@@ -353,7 +389,7 @@ async function unifiedObligations(
         estimated: ["sueldo", "impuesto", "servicio"].includes(r.source),
         scheduledAmount: r.scheduledAmount,
         scheduledDate: r.scheduledDate,
-        href: href + "&item=" + encodeURIComponent(key),
+        href: r.contractId ? contractHref(r.contractId, month) : href + "&item=" + encodeURIComponent(key),
       };
     })
     .sort((a, b) => (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999") || a.key.localeCompare(b.key));
@@ -388,24 +424,30 @@ async function unifiedObligations(
   };
 }
 
-export function readUnifiedObligations(
+type ObligationReadOptions = { includeSalaries?: boolean; materializeAs?: string };
+
+export async function readUnifiedObligations(
   companyId: number,
   today: string,
-  { includeSalaries = true }: { includeSalaries?: boolean } = {},
+  { includeSalaries = true, materializeAs }: ObligationReadOptions = {},
 ) {
-  return withCompanyReadSnapshot(companyId, () =>
-    unifiedObligations(companyId, today, today.slice(0, 7), includeSalaries),
-  );
+  const month = today.slice(0, 7);
+  const blocked = await refreshContracts(companyId, month, today, materializeAs);
+  return withCompanyReadSnapshot(companyId, async () => {
+    const data = await unifiedObligations(companyId, today, month, includeSalaries);
+    return { ...data, qualityIssues: [...data.qualityIssues, ...blocked] };
+  });
 }
 export type UnifiedObligationsData = Awaited<ReturnType<typeof readUnifiedObligations>>;
 
 type Priority = { kind: string; label: string; sourceLabel: string; href: string };
-export function readAdministrationOverview(
+export async function readAdministrationOverview(
   companyId: number,
   month: string,
   today: string,
-  { includeSalaries = true }: { includeSalaries?: boolean } = {},
+  { includeSalaries = true, materializeAs }: ObligationReadOptions = {},
 ) {
+  const blocked = await refreshContracts(companyId, month, today, materializeAs);
   return withCompanyReadSnapshot(companyId, async () => {
     const { metrics, results } = await managerial(companyId, month);
     const treasury = await treasuryWorkspace(companyId, { kind: "month", key: month }, today);
@@ -522,7 +564,7 @@ export function readAdministrationOverview(
         sourceLabel: results.sourceLabel,
         href: results.href,
       });
-    priorities.push(...results.qualityIssues, ...debts.qualityIssues);
+    priorities.push(...results.qualityIssues, ...debts.qualityIssues, ...blocked);
     const foreignCurrencies = [
       ...new Set([
         ...treasury.byCurrency.map((group) => group.currency),

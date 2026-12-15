@@ -21,7 +21,7 @@ type PrimaryMetric = {
 function priorityAllowed(href: string, visibility: AdministrationOverviewVisibility) {
   if (href.startsWith(administrationPaths.results)) return visibility.results;
   if (href.startsWith(administrationPaths.treasury)) return visibility.treasury;
-  if (href.startsWith(administrationPaths.obligations)) return visibility.obligations;
+  if (href.startsWith(administrationPaths.obligations) || href.startsWith(administrationPaths.contracts)) return visibility.obligations;
   return true;
 }
 

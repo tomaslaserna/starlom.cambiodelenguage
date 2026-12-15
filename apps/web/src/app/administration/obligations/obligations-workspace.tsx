@@ -36,7 +36,7 @@ export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = fa
   );
   const supported = (row: UnifiedObligationsData["rows"][number]) =>
     row.bucket !== "closed" && row.balance !== null && row.balance > 0
-    && ["costo_mensual", "compra", "echeq", "impuesto", "servicio", "manual"].includes(row.source)
+    && ["costo_mensual", "contrato", "compra", "echeq", "impuesto", "servicio", "manual"].includes(row.source)
     && (!row.costId?.startsWith("salary:") || canWriteSalaries);
 
   return <div className="grid gap-5">
@@ -53,7 +53,9 @@ export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = fa
       ].map(([label, value, currency]) => <Card key={String(label)}><CardHeader><CardTitle>{label}</CardTitle></CardHeader><CardContent><strong className="text-xl tabular-nums">{money(value as number | null, String(currency))}</strong>{label === "Próximo compromiso" && data.next ? <p className="mt-1 text-xs text-[color:var(--muted)]">{data.next.beneficiary} · {data.next.dueDate ? formatDate(data.next.dueDate) : "sin fecha"}</p> : null}</CardContent></Card>)}
     </section>
     {data.byCurrency.filter((entry) => entry.currency !== "ARS").map((entry) => <p className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm" key={entry.currency}>Pendiente en {entry.currency}: <strong>{money(entry.balance, entry.currency)}</strong>. No se convierte ni suma al total ARS.</p>)}
-    {data.qualityIssues.map((issue) => <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950" key={`${issue.kind}:${issue.label}`}>{issue.label}</p>)}
+    {data.qualityIssues.map((issue) => <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950" key={`${issue.kind}:${issue.href}`}>
+      {issue.label} {issue.kind === "contractBlocked" ? <a className="font-bold underline" href={issue.href}>Revisar contrato</a> : null}
+    </p>)}
 
     <Card><CardHeader><CardTitle>Buscar y ordenar la agenda</CardTitle></CardHeader><CardContent>
       <form action={administrationPaths.obligations} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
@@ -79,6 +81,7 @@ export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = fa
           <div className="grid gap-3">
             <div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex flex-wrap gap-2"><StatusBadge tone={row.bucket === "overdue" ? "danger" : row.bucket === "today" || row.bucket === "estimate" ? "warning" : row.bucket === "closed" ? "neutral" : "accent"}>{bucketLabels[row.bucket] ?? row.bucket}</StatusBadge><StatusBadge tone="neutral">{row.sourceLabel}</StatusBadge></div><h3 className="mt-2 font-black">{row.beneficiary}</h3><p className="text-sm text-[color:var(--muted)]">{projectedSalary ? `Sueldo correspondiente a ${salaryPeriodLabel}` : row.concept}</p></div><div className="text-right"><strong className="text-lg tabular-nums">{money(row.balance, row.currency ?? "ARS")}</strong><p className="text-xs text-[color:var(--muted)]">{row.dueDate ? `${projectedSalary ? "Vencimiento estimado" : "Vence"} ${formatDate(row.dueDate)}` : "Sin vencimiento"}</p></div></div>
             <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4"><div><dt className="text-xs text-[color:var(--muted)]">Original</dt><dd className="font-bold">{money(row.original, row.currency ?? "ARS")}</dd></div><div><dt className="text-xs text-[color:var(--muted)]">Pagado</dt><dd className="font-bold">{money(row.paid, row.currency ?? "ARS")}</dd></div><div><dt className="text-xs text-[color:var(--muted)]">{projectedSalary ? "Pendiente de confirmar" : "Pendiente"}</dt><dd className="font-bold">{money(row.balance, row.currency ?? "ARS")}</dd></div><div><dt className="text-xs text-[color:var(--muted)]">Origen</dt><dd className="font-bold">{row.sourceLabel}</dd></div></dl>
+            {row.contractId ? <a className="text-sm font-bold underline" href={row.href}>Ver contrato · Cuota {row.installmentNumber}</a> : null}
             {row.instrumentId ? <p className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm"><strong>Instrumentada con E-cheq #{row.instrumentId}.</strong> El pasivo se cuenta una sola vez; el E-cheq representa ahora el compromiso a cubrir.</p> : null}
             {row.sourceObligationId ? <p className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">Este E-cheq reemplaza la obligación original #{row.sourceObligationId}; ambos quedan visibles para trazabilidad.</p> : null}
           </div>

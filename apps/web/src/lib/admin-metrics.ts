@@ -567,10 +567,16 @@ export async function getAccumulatedOperatingResult(
   };
 }
 
+type ContractLink = {
+  obligationId: string; contractId: string; installmentId: string; installmentNumber: number;
+  counterparty: string; plannedAccountId: string | null;
+};
+
 type PayableSourceRow = {
   id: string | number; provider: string; concept: string; total: number; paid: number; balance: number;
   date: string | null; status: string; scheduledAmount: number; scheduledDate: string | null; source: string;
   costId?: string; accountId?: string; currency?: string | null; sourceObligationId?: string | null; amountUnknown?: boolean;
+  contractId?: string; installmentId?: string; installmentNumber?: number;
 };
 
 export async function getAccountsPayable(
@@ -579,10 +585,11 @@ export async function getAccountsPayable(
   dailyCosts?: CostObligation[],
   { includeSalaries = true }: { includeSalaries?: boolean } = {},
 ) {
-  const schedules = await queryWithCompanyContext<{ available: boolean; cost_obligations_available: boolean; cost_reversals_available: boolean; instrument_links: boolean; ledger: boolean }>(companyId,
+  const schedules = await queryWithCompanyContext<{ available: boolean; cost_obligations_available: boolean; cost_reversals_available: boolean; instrument_links: boolean; ledger: boolean; contracts: boolean }>(companyId,
     `SELECT to_regclass('public.admin_supplier_payment_operations') IS NOT NULL AS available,
             to_regclass('public.admin_cost_obligations') IS NOT NULL AS cost_obligations_available,
             to_regclass('public.admin_cost_payment_reversals') IS NOT NULL AS cost_reversals_available,
+            to_regclass('public.admin_contract_installments') IS NOT NULL AS contracts,
             EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public'
               AND table_name='admin_outgoing_echeqs' AND column_name='source_type') AS instrument_links,
             to_regclass('public.admin_monthly_cost_ledger') IS NOT NULL AS ledger`, [], {cache:false});
@@ -790,16 +797,31 @@ export async function getAccountsPayable(
     costs = costs.filter(({ costId }) => visibleIds.has(costId));
   }
   const expenseObligations = costs.filter((obligation) => !obligation.cancelled);
+  const contractLinks = schedules.rows[0].contracts && costs.length
+    ? (await queryWithCompanyContext<ContractLink>(companyId,
+      `SELECT i.obligation_id AS "obligationId", i.contract_id AS "contractId", i.id AS "installmentId",
+         i.installment_number AS "installmentNumber", c.counterparty, c.planned_account_id::text AS "plannedAccountId"
+       FROM admin_contract_installments i
+       JOIN admin_contracts c ON c.empresa_id=i.empresa_id AND c.id=i.contract_id
+       WHERE i.empresa_id=$1 AND i.obligation_id=ANY($2::uuid[])`,
+      [companyId, costs.map(o => o.id)], { cache: false })).rows
+    : [];
+  const contracts = new Map(contractLinks.map(link => [link.obligationId, link]));
   const versionedPayroll = includeSalaries
     ? await monthlyPayrollPayables(companyId, currentStart.slice(0, 7), expenseObligations)
     : null;
   const data: PayableSourceRow[] = [
-    ...(dailyCosts ? costs : expenseObligations.filter(o => o.balanceCents > 0)).map(o => ({
-      id: o.id, provider: o.concept, concept: `Costo de ${o.month}`, total: o.amountCents / 100,
-      paid: o.paidCents / 100, balance: o.balanceCents / 100, date: o.dueDate,
-      status: o.cancelled ? "cancelled" : o.instrumented ? "instrumented" : o.balanceCents === 0 ? "paid" : o.paidCents ? "partial" : "pendiente",
-      costId: o.costId, currency: o.currency, scheduledAmount: 0, scheduledDate: null, source: "costo_mensual",
-    })),
+    ...(dailyCosts ? costs : expenseObligations.filter(o => o.balanceCents > 0)).map(o => {
+      const link = contracts.get(o.id);
+      return {
+        id: o.id, provider: link?.counterparty || o.concept, concept: link?.counterparty ? o.concept : `Costo de ${o.month}`,
+        total: o.amountCents / 100, paid: o.paidCents / 100, balance: o.balanceCents / 100, date: o.dueDate,
+        status: o.cancelled ? "cancelled" : o.instrumented ? "instrumented" : o.balanceCents === 0 ? "paid" : o.paidCents ? "partial" : "pendiente",
+        costId: o.costId, currency: o.currency, scheduledAmount: 0, scheduledDate: null,
+        source: link ? "contrato" : "costo_mensual", accountId: link?.plannedAccountId ?? undefined,
+        contractId: link?.contractId, installmentId: link?.installmentId, installmentNumber: link?.installmentNumber,
+      };
+    }),
     ...issuedCheques.rows.map((row) => ({
       id: row.id,
       provider: dailyCosts ? row.beneficiary : row.provider,
@@ -880,7 +902,7 @@ export async function getAccountsPayable(
   const balanceByCurrency = new Map<string, number>([["ARS", 0]]);
   for (const item of data) {
     if (item.source === "sueldo") continue;
-    const currency = item.source === "echeq" || item.source === "costo_mensual" ? item.currency : "ARS";
+    const currency = ["echeq", "costo_mensual", "contrato"].includes(item.source) ? item.currency : "ARS";
     if (!currency) continue;
     balanceByCurrency.set(currency, (balanceByCurrency.get(currency) ?? 0) + Math.round(item.balance * 100));
   }
