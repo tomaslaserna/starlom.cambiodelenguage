@@ -4,14 +4,16 @@ import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import ts from "typescript";
 
-function loadLib(name, dependencies = {}) {
+function loadLib(name, dependencies = {}, modules = new Map()) {
   const filename = new URL(`../src/lib/${name}.ts`, import.meta.url);
+  if (modules.has(filename.href)) return modules.get(filename.href).exports;
   const { outputText } = ts.transpileModule(readFileSync(filename, "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   });
   const target = { exports: {} };
+  modules.set(filename.href, target);
   Function("require", "module", "exports", outputText)(
-    (id) => dependencies[id] ?? (id === "@/lib/timezone" ? {localDateIso:()=>"2026-12-03"} : id.startsWith("@/lib/") ? loadLib(id.slice(6)) : {}), target, target.exports,
+    (id) => dependencies[id] ?? (id === "@/lib/timezone" ? {localDateIso:()=>"2026-12-03"} : id.startsWith("@/lib/") ? loadLib(id.slice(6), dependencies, modules) : {}), target, target.exports,
   );
   return target.exports;
 }
@@ -65,10 +67,21 @@ test("demand recommendations and alerts agree across recurrence, isolated sales,
 test("only an authorized session reads its own company's replenishment totals", async () => {
   const calls = [];
   const notifications = loadLib("operational-notifications", {
+    "@/lib/customer-reputation": { vendorReputationAlerts: async () => [] },
+    "@/lib/collections": { listSalesToCollect: async () => [] },
+    "@/lib/crm": { getVendorClients: async () => ({ groups: {} }), getVendorQuotes: async () => ({ buckets: {} }) },
+    "@/lib/crm-missions": { buildCrmMissions: () => [] },
+    "@/lib/db": { queryWithCompanyContext: async () => ({ rows: [] }) },
+    "@/lib/format": { formatCurrency: String },
+    "@/lib/leads": { getLeadFollowupAgenda: async () => [] },
+    "@/lib/order-status": { normalizedOrderStatusSql: () => "'cargado'" },
+    "@/lib/price-list-followups": { getPriceListFollowupSignals: async () => [] },
     "@/lib/replenishment-v2": { async getReplenishmentAlertCounts(companyId) {
       calls.push(companyId);
       return { urgent: 3, critical: 1 };
     } },
+    "@/lib/sales-missions": { getSalesMissionStates: async () => ({}) },
+    "@/lib/sales-source-sql": { canonicalSalesSourceSql: () => "TRUE" },
     "@/lib/tasks": { listTasks: async () => ({ personal: [], received: [] }) },
     "@/lib/timezone": { localDateIso: () => "2026-11-30" },
   });

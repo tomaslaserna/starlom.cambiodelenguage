@@ -47,6 +47,7 @@ const results = {
   grossMargin: 240000,
   marginPercent: 48,
   recurringCosts: 90000,
+  contractItems: [],
   payrollCosts: 50000,
   occasionalCosts: 15000,
   vatCredit: 2100,
@@ -158,6 +159,23 @@ test("Results renders the six-step managerial waterfall and the complete inline 
   assert.match(html, /Archivar desde noviembre/);
   assert.doesNotMatch(html, /Condiciones de cierre/);
   assert.doesNotMatch(html, /href="\/(?:cash|balance|rentabilidad|treasury\/accounts-payable)/);
+});
+
+test("Results identifies interest separately and keeps foreign installments out of the peso total", () => {
+  const { ResultsWorkspace } = loadWebModule(resolve(webRoot, "src/app/administration/results/results-workspace"));
+  const html = renderToStaticMarkup(createElement(ResultsWorkspace, {
+    accounts: [], canCreateExpense: false, canLeavePending: false, canPayNow: false,
+    month: "2026-11", today: "2026-11-24", recurringManagement: null,
+    data: { ...results, contractItems: [
+      { installmentId: "1", installmentNumber: 2, name: "Préstamo comercial", currency: "ARS",
+        treatment: "debt_amortization", totalCents: 599, href: "/administration/contracts?contract=loan" },
+      { installmentId: "2", installmentNumber: 1, name: "Seguro en dólares", currency: "USD",
+        treatment: "expense", totalCents: 8400, href: "/administration/contracts?contract=insurance" },
+    ] },
+  }));
+  assert.match(html, /href="\/administration\/contracts\?contract=loan"/);
+  assert.match(html, /Préstamo comercial.*[Ii]ntereses.*5,99/s);
+  assert.match(html, /Seguro en dólares.*USD.*(?:fuera|no se suma|no incluido)/is);
 });
 
 test("Results offers inline monthly-cost initialization before recurring expenses become editable", () => {
@@ -293,6 +311,7 @@ test("the occasional-expense action keeps validation errors inline and revalidat
     "/administration/results",
     "/administration/treasury",
     "/administration/obligations",
+    "/administration/contracts",
   ]);
 });
 
@@ -408,6 +427,7 @@ test("recurring expense management rejects salary ids and sends expense commands
     "/administration/results",
     "/administration/treasury",
     "/administration/obligations",
+    "/administration/contracts",
   ]);
 });
 

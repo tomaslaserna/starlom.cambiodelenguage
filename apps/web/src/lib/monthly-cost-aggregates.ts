@@ -1,6 +1,7 @@
 import { ApiError } from "@/lib/api-response";
 import { queryWithCompanyContext } from "@/lib/db";
 import { shiftMonthKey } from "./month-range";
+import { contractCostCents } from "./monthly-cost-ledger";
 
 type CostAggregate = {
   company_id: string;
@@ -86,13 +87,14 @@ export async function readMonthlyCostStatus(companyId: number, month: string) {
   const aggregate = await readCostAggregate(companyId, month, shiftMonthKey(month, 1));
   if (!aggregate?.months) return { initialized: Boolean(aggregate), totals: null };
   const salaries = Number(aggregate.salaries);
-  const expenses = Number(aggregate.expenses);
+  const expenses = (Math.round(Number(aggregate.expenses) * 100) + await contractCostCents(companyId, month)) / 100;
   return { initialized: true, totals: { total: salaries + expenses, salaries, expenses, pending: aggregate.pending } };
 }
 
 export async function readMonthlyCostAdjustment(companyId: number, from: string, toExclusive: string) {
   const aggregate = await readCostAggregate(companyId, from.slice(0, 7), toExclusive.slice(0, 7));
   const salaries = aggregate ? Number(aggregate.salaries) - Number(aggregate.original_salaries) : 0;
-  const expenses = aggregate ? Number(aggregate.expenses) - Number(aggregate.original_expenses) : 0;
+  const contracts = await contractCostCents(companyId, from.slice(0, 7), toExclusive.slice(0, 7));
+  const expenses = (aggregate ? Number(aggregate.expenses) - Number(aggregate.original_expenses) : 0) + contracts / 100;
   return { total: salaries + expenses, salaries, expenses };
 }

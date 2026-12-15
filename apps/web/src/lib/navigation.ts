@@ -1,8 +1,12 @@
 import type { AppIconName } from "@/components/ui/app-icon";
 import { type AuthSession } from "@/lib/auth";
-import { queryWithCompanyContext } from "@/lib/db";
+import { contractAttention } from "@/lib/administration-contract-attention";
+import { readContracts } from "@/lib/administration-contracts";
+import { queryWithCompanyContext, withCompanyContext } from "@/lib/db";
 import { normalizedOrderStatusSql } from "@/lib/order-status";
 import { mobileNavigationPermissions } from "@/lib/mobile-navigation";
+import { localDateIso } from "@/lib/timezone";
+import { administrationPaths } from "@/app/administration/administration-routes";
 import {
   ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION,
   ADMIN_BALANCE_READ_PERMISSION,
@@ -38,6 +42,7 @@ export type NavigationBadgeKey =
   | "orderRequests"
   | "quotes"
   | "payables"
+  | "contracts"
   | "purchases";
 
 export type NavigationItem = {
@@ -199,6 +204,13 @@ export const navigationGroups: NavigationGroup[] = [
         href: "/administration/obligations",
         label: "Obligaciones",
         active: "administration",
+        permission: ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION,
+      },
+      {
+        href: administrationPaths.contracts,
+        label: "Contratos",
+        active: "administration",
+        badge: "contracts",
         permission: ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION,
       },
     ],
@@ -416,8 +428,16 @@ export function emptyNavigationIndicators(): NavigationIndicators {
     orderRequests: 0,
     quotes: 0,
     payables: 0,
+    contracts: 0,
     purchases: 0,
   };
+}
+
+async function countContractsNeedingAttention(session: AuthSession) {
+  if (!(await sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION]))) return 0;
+  const today = localDateIso();
+  const contracts = await withCompanyContext(session.companyId, (tx) => readContracts(tx, session.companyId), true);
+  return contracts.filter((contract) => contractAttention(contract, today).needsAttention).length;
 }
 
 export async function getNavigationIndicators(session: AuthSession): Promise<NavigationIndicators> {
@@ -438,6 +458,10 @@ export async function getNavigationIndicators(session: AuthSession): Promise<Nav
            AND ${normalizedOrderStatusSql("sales")} = 'entregado')::text`
     : `'0'::text`;
 
+  const contractCount = countContractsNeedingAttention(session).catch((error: unknown) => {
+    console.error("[Administration contract indicator]", error);
+    return 0;
+  });
   const result = await queryWithCompanyContext<{
     collection_approvals: string;
     personal_tasks: string;
@@ -509,6 +533,7 @@ export async function getNavigationIndicators(session: AuthSession): Promise<Nav
     orderRequests: Number(row.order_requests),
     quotes: Number(row.quotes),
     payables: Number(row.payables),
+    contracts: await contractCount,
     purchases: Number(row.purchases),
   };
 

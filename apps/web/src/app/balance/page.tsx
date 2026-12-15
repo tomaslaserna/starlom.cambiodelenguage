@@ -117,7 +117,9 @@ export default async function BalancePage({
               </div>
               <div className="rounded-md bg-[color:var(--panel-subtle)] p-3">
                 <div className="text-xs text-[color:var(--muted)]">Por pagar</div>
-                <div className="mt-1 font-semibold">{formatCurrency(payables.meta.total)}</div>
+                {payables.meta.byCurrency.map(({ currency, balance }) => (
+                  <div className="mt-1 font-semibold" key={currency}>{currency} {formatCurrency(balance, currency)}</div>
+                ))}
               </div>
             </div>
           </section>

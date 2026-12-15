@@ -6,6 +6,7 @@ import { readMonthlyCostLedger } from "@/lib/monthly-cost-ledger";
 import { readCostMonth } from "@/lib/monthly-costs";
 import { requirePagePermission } from "@/lib/page-auth";
 import {
+  ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION,
   ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION,
   ADMIN_METRICS_READ_PERMISSION,
   ADMIN_METRICS_WRITE_PERMISSION,
@@ -30,16 +31,21 @@ export default async function AdministrationResultsPage({ searchParams }: { sear
   const month = validAdministrationMonth(params.month ?? params.period) ?? currentMonth();
   const session = await requireStaffSession();
   await requirePagePermission(session, [ADMIN_METRICS_READ_PERMISSION]);
-  const [canCreateExpense, canPayNow, canLeavePending, canReadSalaries, canInitializeCosts] = await Promise.all([
+  const [canCreateExpense, canPayNow, canLeavePending, canReadSalaries, canInitializeCosts, canReadContracts] = await Promise.all([
     sessionAllows(session, [ADMIN_METRICS_WRITE_PERMISSION]),
     sessionAllows(session, [ADMIN_TREASURY_WRITE_PERMISSION]),
     sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION]),
     sessionAllows(session, [ADMIN_SALARIES_READ_PERMISSION]),
     sessionAllows(session, [ADMIN_SALARIES_WRITE_PERMISSION]),
+    sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION]),
   ]);
   const today = localDateIso();
   const [data, accounts, costLedger] = await Promise.all([
-    readManagerialResults(session.companyId, month),
+    readManagerialResults(session.companyId, month, {
+      today,
+      includeContracts: canReadContracts,
+      materializeAs: canLeavePending && month === today.slice(0, 7) ? session.userId : undefined,
+    }),
     canCreateExpense && canPayNow ? readTreasuryAccounts(session.companyId, today, false) : [],
     canCreateExpense ? readMonthlyCostLedger(session.companyId) : null,
   ]);

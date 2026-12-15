@@ -1,7 +1,10 @@
+import { listAdministrationPushSignals, type AdministrationHref } from "@/lib/administration-calendar-signals";
 import { listSalesToCollect } from "@/lib/collections";
 import { getCustomerFollowUp } from "@/lib/customer-follow-up";
 import { getDbPool, queryWithCompanyContext } from "@/lib/db";
 import { BUSINESS_TIME_ZONE, localDateIso } from "@/lib/timezone";
+
+export { isAdministrationPushCurrent } from "@/lib/administration-calendar-signals";
 
 export type PushEventCategory = "collections" | "sales" | "calendar";
 
@@ -12,7 +15,7 @@ export type PushEvent = {
   category: PushEventCategory;
   title: string;
   body: string;
-  href: "/payments/accounts" | "/sales-engine" | "/crm/presupuestos" | "/calendar" | `/calendar?activity=${string}`;
+  href: AdministrationHref | "/payments/accounts" | "/sales-engine" | "/crm/presupuestos" | "/calendar" | `/calendar?activity=${string}`;
 };
 
 type RecipientRow = {
@@ -349,5 +352,8 @@ export async function listDuePushEvents(now: Date = new Date()): Promise<PushEve
     }
   }
 
+  if (isDailyCommercialDispatchWindow(now)) {
+    for (const signal of await listAdministrationPushSignals(now)) appendEvent(events, signal);
+  }
   return [...events.values()];
 }

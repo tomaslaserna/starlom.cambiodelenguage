@@ -8,9 +8,10 @@ export function formatNumber(value: number) {
   return ARGENTINE_NUMBER_FORMATTER.format(value);
 }
 
-/** Formato monetario único de todo el sistema: -$ 1.234,56. */
-export function formatCurrency(value: number) {
+/** Los importes en pesos usan el formato -$ 1.234,56. */
+export function formatCurrency(value: number, currency = "ARS") {
   const safeValue = Number.isFinite(value) ? value : 0;
+  if (currency !== "ARS") return new Intl.NumberFormat("es-AR", { style: "currency", currency }).format(safeValue);
   const sign = safeValue < 0 ? "-" : "";
   return `${sign}$ ${ARGENTINE_MONEY_FORMATTER.format(Math.abs(safeValue))}`;
 }

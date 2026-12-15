@@ -13,6 +13,7 @@ import {
 } from "@/lib/route-auth";
 
 import { withCompanyContext } from "@/lib/db";
+import { requiresSalaryWrite } from "@/lib/administration-schema";
 
 import {
   createCostObligation,
@@ -80,15 +81,11 @@ export async function POST(request: Request) {
     if (b.intent === "pay" || b.intent === "reverse")
       await requireSessionPermission(s, [ADMIN_TREASURY_WRITE_PERMISSION]);
     else if (!["create","cancel"].includes(b.intent)) throw new ApiError(400, "Acción inválida");
-    // Salary data is restricted even when it uses the common payment workspace.
-    const salary = b.intent === "create" ? String(b.costId).startsWith("salary:") : await withCompanyContext(s.companyId, async tx => {
-      const result = b.intent === "reverse"
-        ? await tx.query("SELECT o.cost_id FROM admin_cost_obligations o JOIN admin_cost_obligation_payments p ON p.obligation_id=o.id AND p.empresa_id=o.empresa_id WHERE o.empresa_id=$1 AND p.id=$2",[s.companyId,b.paymentId])
-        : await tx.query("SELECT cost_id FROM admin_cost_obligations WHERE empresa_id=$1 AND id=$2",[s.companyId,b.obligationId]);
-      return String(result.rows[0]?.cost_id??"").startsWith("salary:");
-    });
-    if(salary) await requireSessionPermission(s,[ADMIN_SALARIES_WRITE_PERMISSION]);
     const result = await withCompanyContext(s.companyId, async (tx) => {
+      const target = b.intent === "create" ? { costId: b.costId }
+        : b.intent === "reverse" ? { paymentId: b.paymentId } : { obligationId: b.obligationId };
+      if (await requiresSalaryWrite(tx, s.companyId, target))
+        await requireSessionPermission(s, [ADMIN_SALARIES_WRITE_PERMISSION]);
       try {
         if(b.intent === "cancel") return await cancelCostObligation(tx,s.companyId,s.userId,b,localDateIso());
         if(b.intent === "reverse") return await reverseCostPayment(tx,s.companyId,s.userId,b,localDateIso());

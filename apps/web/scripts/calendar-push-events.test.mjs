@@ -8,13 +8,14 @@ const require = createRequire(import.meta.url);
 const activityId = "11111111-1111-4111-8111-111111111111";
 const assigneeId = "00000000-0000-4000-8000-000000000002";
 
-function loadEvents({ recipients = [], activities = [] } = {}) {
+function loadEvents({ recipients = [], activities = [], signals = [] } = {}) {
   const source = readFileSync(new URL("../src/lib/push-notification-events.ts", import.meta.url), "utf8");
   const compiled = ts.transpileModule(source, {
     compilerOptions: { esModuleInterop: true, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const compiledModule = { exports: {} };
   const aliases = {
+    "@/lib/administration-calendar-signals": { listAdministrationPushSignals: async () => signals },
     "@/lib/collections": { listSalesToCollect: async () => [] },
     "@/lib/customer-follow-up": { getCustomerFollowUp: async () => ({ groups: {} }) },
     "@/lib/db": {
@@ -111,4 +112,39 @@ test("service worker accepts only a UUID calendar deep-link and falls back safel
   assert.match(source, /activity/);
   assert.match(source, /[0-9a-f].*\{8\}/i);
   assert.match(source, /return "\/calendar"/);
+});
+
+test("the daily dispatch includes Administration once per recipient alongside personal reminders", async () => {
+  const signal = { eventKey: "administration:1:echeq:91:due:2026-12-02", companyId: 1, userId: assigneeId,
+    category: "calendar", title: "E-cheq", body: "Vence hoy", href: "/administration/treasury?echeq=91#echeq-91" };
+  const events = loadEvents({
+    recipients: [{ user_id: assigneeId, calendar_enabled: true, role: "operador" }],
+    activities: [{ id: activityId, recipient_user_id: assigneeId, scheduled_at: "2026-12-02T12:02:00Z", title: "Stock" }],
+    signals: [signal, signal, { ...signal, userId: activityId }],
+  });
+  const due = await events.listDuePushEvents(new Date("2026-12-02T12:04:00Z"));
+  assert.deepEqual(due.filter(event => event.eventKey === signal.eventKey), [signal, { ...signal, userId: activityId }]);
+  assert.equal(due.length, 3);
+  assert.equal((await events.listDuePushEvents(new Date("2026-12-02T12:05:00Z"))).length, 1);
+});
+
+test("service worker admits only exact internal Administration targets with valid identifiers", () => {
+  const script = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
+  const safe = Function("self", script + "\nreturn safePushHref;")({
+    addEventListener() {}, location: { origin: "https://erp.example" },
+  });
+  const contract = "/administration/contracts?contract=" + activityId;
+  const salary = "/administration/obligations#obligation-" + assigneeId;
+  const cheque = "/administration/treasury?echeq=91#echeq-91";
+  const generic = "/administration/treasury#echeqs";
+  for (const href of [contract, salary, cheque, generic]) assert.equal(safe(href), href);
+  for (const href of ["//other.example" + generic, "https://other.example" + generic,
+    generic + "-91", generic + "?echeq=91", "/administration/treasury?echeq=91#echeqs"]) {
+    assert.equal(safe(href), "/", href);
+  }
+  for (const href of ["https://other.example" + contract, "//other.example" + salary, cheque + "1",
+    contract + "&extra=1", "/administration/contracts?contract=oops", "/administration/obligations#obligation-x",
+    "/administration/treasury?echeq=-1#echeq--1", "/administration/treasury?echeq=91&echeq=92#echeq-91"]) {
+    assert.equal(safe(href), "/", href);
+  }
 });

@@ -8,6 +8,8 @@ export type ObligationPaymentDraft = {
   date: string;
   amount: string;
   expectedPaidCents: string;
+  earlyPaymentConfirmed?: boolean;
+  correctionId?: string;
   reference: string;
 };
 
@@ -19,3 +21,25 @@ export type ObligationPaymentState = {
 };
 
 export const initialObligationPaymentState: ObligationPaymentState = { status: "idle", message: "" };
+
+
+export type SalaryConfirmationDraft = {
+  intent: "confirm" | "pay";
+  salaryCostId: string;
+  period: string;
+  requestId: string;
+  amount: string;
+  expectedBaseCents: string;
+  note: string;
+  date: string;
+  accountId: string;
+  paymentAmount: string;
+  reference: string;
+  earlyPaymentConfirmed: boolean;
+};
+
+export type SalaryConfirmationState = Omit<ObligationPaymentState, "values"> & {
+  values?: SalaryConfirmationDraft;
+};
+
+export const initialSalaryConfirmationState: SalaryConfirmationState = { status: "idle", message: "" };

@@ -1,8 +1,10 @@
 import { assertTreasuryFunds, lockTreasuryAccounts } from "./treasury-funds.ts";
+import { lastDayOfMonth } from "./month-range.ts";
 import { readCostMonth } from "./monthly-costs.ts";
+import { administrationSchema } from "./administration-schema.ts";
 import { salaryCostSql } from "./operating-cost-source.ts";
 
-import type { ErpCostState } from "./monthly-cost-erp-domain.ts";
+import { salaryCostAliases, type ErpCostState } from "./monthly-cost-erp-domain.ts";
 
 export interface CostSql {
   query<T extends Record<string, unknown> = Record<string, unknown>>(
@@ -29,6 +31,7 @@ export type PayObligation = {
   amountCents: number;
   expectedPaidCents: number;
   existingMovementId?: string;
+  earlyPaymentConfirmed?: boolean;
   allowNegativeConfirmed?: boolean;
   reference?: string;
 };
@@ -36,6 +39,7 @@ export type PayObligation = {
 export type CostObligation = {
   id: string;
   costId: string;
+  currency: string | null;
   month: string;
   concept: string;
   amountCents: number;
@@ -44,6 +48,7 @@ export type CostObligation = {
   dueDate: string;
   cancelled: boolean;
   instrumented?: boolean;
+  salarySensitive?: boolean;
 };
 
 function date(v: string) {
@@ -75,6 +80,7 @@ export async function createCostObligation(
   input: CreateObligation,
   today: string,
   occasionalGrossCents?: number,
+  options?: { allowSalaryAboveBase: boolean },
 ) {
   company(companyId);
   uuid(actor);
@@ -122,7 +128,7 @@ export async function createCostObligation(
     throw Error("Importe bruto de gasto ocasional inválido");
   let payableCents = occasionalGrossCents ?? row.totalCents;
   if (row.source === "salary") {
-    if (input.salaryConfirmed !== true || !Number.isSafeInteger(input.payableCents) || input.payableCents! <= 0 || input.payableCents! > row.amountCents)
+    if (input.salaryConfirmed !== true || !Number.isSafeInteger(input.payableCents) || input.payableCents! <= 0 || (input.payableCents! > row.amountCents && !options?.allowSalaryAboveBase))
       throw Error("Confirmá el importe del sueldo a pagar, sin provisiones ni cargas");
     if (input.payableCents !== row.amountCents && (!input.salaryNote || input.salaryNote.trim().length < 5))
       throw Error("Indicá el motivo de la diferencia con el sueldo base");
@@ -131,12 +137,16 @@ export async function createCostObligation(
     payableCents = input.payableCents!;
   }
 
-  const prior = (
-    await tx.query<{ id: string; due_date: string; amount_cents: string }>(
-      "SELECT id,due_date::text,amount_cents::text FROM admin_cost_obligations WHERE empresa_id=$1 AND cost_id=$2 AND month=$3 AND cancelled_at IS NULL",
-      [companyId, input.costId, input.month],
+  const aliases = row.source === "salary" ? salaryCostAliases(ledger.state, input.costId) : [input.costId];
+  const priors = (
+    await tx.query<{ id: string; cost_id: string; due_date: string; amount_cents: string }>(
+      "SELECT id,cost_id,due_date::text,amount_cents::text FROM admin_cost_obligations WHERE empresa_id=$1 AND cost_id=ANY($2::text[]) AND month=$3 AND cancelled_at IS NULL FOR UPDATE",
+      [companyId, aliases, input.month],
     )
-  ).rows[0];
+  ).rows;
+  if (priors.some((item) => item.cost_id !== input.costId))
+    throw Error("El sueldo de este período ya está confirmado. Actualizá las obligaciones");
+  const prior = priors.find((item) => item.cost_id === input.costId);
 
   if (prior) {
     if (
@@ -183,6 +193,25 @@ export async function createCostObligation(
   return { id };
 }
 
+export function assertSalaryPaymentDate(period: string, date: string, earlyPaymentConfirmed?: boolean) {
+  if (date < period + "-01") throw Error("La fecha de pago debe estar entre el inicio del período salarial y hoy");
+  if (date < lastDayOfMonth(period) && earlyPaymentConfirmed !== true)
+    throw Error("Confirmá el pago anticipado del período salarial");
+}
+
+// The contract migration also adds the currency column on outgoing E-cheqs.
+// Older installations still support ARS costs. Never infer ARS for an orphan contract.
+export async function costCurrencySql(tx: CostSql) {
+  const schema = await administrationSchema(tx);
+  const contracts = schema.installments;
+  const fallback = "CASE WHEN o.cost_id NOT LIKE 'contract:%' THEN 'ARS' END";
+  const currency = contracts
+    ? `COALESCE((SELECT i.currency FROM admin_contract_installments i
+          WHERE i.empresa_id=o.empresa_id AND i.obligation_id=o.id), ${fallback})`
+    : fallback;
+  return { contracts, currency, schema, salary: salaryCostSql("o.cost_id", schema.ledger, schema.legacyCosts) };
+}
+
 export async function payCostObligation(
   tx: CostSql,
   companyId: number,
@@ -219,6 +248,7 @@ export async function payCostObligation(
     amountCents: input.amountCents,
     expectedPaidCents: input.expectedPaidCents,
     existingMovementId: input.existingMovementId ?? null,
+    ...(input.earlyPaymentConfirmed === true ? { earlyPaymentConfirmed: true } : {}),
   };
 
   await tx.query("SELECT pg_advisory_xact_lock($1::integer,hashtext($2))", [
@@ -235,6 +265,7 @@ export async function payCostObligation(
 
   if (prior) {
     if (
+      payload.earlyPaymentConfirmed !== prior.request_payload.earlyPaymentConfirmed ||
       Object.keys(payload).some(
         (k) =>
           payload[k as keyof typeof payload] !==
@@ -245,19 +276,25 @@ export async function payCostObligation(
     return { movementId: prior.movement_id, replayed: true };
   }
 
+  const { currency, salary } = await costCurrencySql(tx);
   const o = (
     await tx.query<{
       id: string;
       amount_cents: string;
       concept: string;
       month: string;
+      cost_id: string;
+      salary: boolean;
+      currency: string | null;
     }>(
-      "SELECT id,amount_cents::text,concept,month FROM admin_cost_obligations WHERE empresa_id=$1 AND id=$2 AND cancelled_at IS NULL FOR UPDATE",
+      `SELECT id,amount_cents::text,concept,month,cost_id,${salary} AS salary,${currency} AS currency
+       FROM admin_cost_obligations o WHERE empresa_id=$1 AND id=$2 AND cancelled_at IS NULL FOR UPDATE`,
       [companyId, input.obligationId],
     )
   ).rows[0];
 
   if (!o) throw Error("Obligación no encontrada");
+  if (o.salary) assertSalaryPaymentDate(o.month, input.date, input.earlyPaymentConfirmed);
   await assertObligationUninstrumented(tx, companyId, o.id);
 
   const baseline = (
@@ -283,8 +320,9 @@ export async function payCostObligation(
     throw Error("El mes de pago está cerrado");
 
   const [account] = await lockTreasuryAccounts(tx, companyId, [input.accountId]);
-  if (account.currency !== "ARS")
-    throw Error("Seleccioná una cuenta activa en pesos de esta empresa");
+  if (!o.currency) throw Error("Revisá la moneda de la cuota vinculada");
+  if (account.currency !== o.currency)
+    throw Error(`Seleccioná una cuenta activa en ${o.currency === "ARS" ? "pesos" : o.currency} de esta empresa`);
 
   const paid = (
     await tx.query<{ paid: string }>(
@@ -377,9 +415,11 @@ export async function payCostObligation(
 
 // A cleared cheque still discharges the source. A returned or cancelled one releases it.
 const instrumentForObligation = `EXISTS (SELECT 1 FROM admin_outgoing_echeqs e
-  WHERE e.empresa_id=o.empresa_id AND e.source_id=o.id AND e.status IN ('issued','accepted','cleared'))`;
+  WHERE e.empresa_id=o.empresa_id AND e.source_type='cost_obligation' AND e.source_id=o.id AND e.status IN ('issued','accepted','cleared'))`;
 
 export async function assertObligationUninstrumented(tx: CostSql, companyId: number, id: string) {
+  const schema = await administrationSchema(tx);
+  if (!schema.sourceColumns) throw Error("Falta actualizar el vínculo de E-cheqs");
   const { rows } = await tx.query(`SELECT o.id FROM admin_cost_obligations o
     WHERE o.empresa_id=$1 AND o.id=$2 AND ${instrumentForObligation}`, [companyId,id]);
   if (rows.length) throw Error("La obligación está instrumentada con un E-cheq");
@@ -391,12 +431,12 @@ export async function readCostObligations(
   hasInstrumentLinks = true,
   includeSalaries = true,
 ): Promise<CostObligation[]> {
-  const hasLedger = !includeSalaries && (await tx.query<{ available: boolean }>(
-    "SELECT to_regclass('public.admin_monthly_cost_ledger') IS NOT NULL AS available",
-  )).rows[0].available;
+  const { currency, salary, schema } = await costCurrencySql(tx);
+  hasInstrumentLinks = hasInstrumentLinks && schema.sourceColumns;
   const r = await tx.query<{
     id: string;
     cost_id: string;
+    currency: string | null;
     month: string;
     concept: string;
     amount_cents: string;
@@ -404,15 +444,16 @@ export async function readCostObligations(
     due_date: string;
     cancelled: boolean;
     instrumented: boolean;
+    salary: boolean;
   }>(
-    `SELECT o.id, o.cost_id, o.month, o.concept, o.amount_cents::text, o.due_date::text,
+    `SELECT o.id, o.cost_id, ${salary} AS salary, ${currency} AS currency, o.month, o.concept, o.amount_cents::text, o.due_date::text,
             (o.cancelled_at IS NOT NULL) AS cancelled,
             ${hasInstrumentLinks ? instrumentForObligation : "false"} AS instrumented,
             COALESCE(SUM(p.amount_cents) FILTER (WHERE r.payment_id IS NULL),0)::text AS paid_cents
      FROM admin_cost_obligations o
      LEFT JOIN admin_cost_obligation_payments p ON p.obligation_id=o.id AND p.empresa_id=o.empresa_id
      LEFT JOIN admin_cost_payment_reversals r ON r.payment_id=p.id AND r.empresa_id=o.empresa_id
-     WHERE o.empresa_id=$1 ${includeSalaries ? "" : `AND NOT ${salaryCostSql("o.cost_id", hasLedger)}`}
+     WHERE o.empresa_id=$1 ${includeSalaries ? "" : `AND NOT ${salary}`}
      GROUP BY o.id ORDER BY o.due_date,o.id`,
     [companyId],
   );
@@ -420,6 +461,7 @@ export async function readCostObligations(
   return r.rows.map((o) => ({
     id: o.id,
     costId: o.cost_id,
+    currency: o.currency,
     month: o.month,
     concept: o.concept,
     amountCents: Number(o.amount_cents),
@@ -428,6 +470,7 @@ export async function readCostObligations(
     dueDate: o.due_date,
     cancelled: o.cancelled,
     instrumented: o.instrumented,
+    salarySensitive: o.salary,
   }));
 }
 

@@ -1,8 +1,9 @@
 import type { CostObligation } from './cost-obligations-core';
+import { administrationSchemaSql, type AdministrationSchema } from "./administration-schema";
 import { assertAdministrationWrite } from './cost-obligations-core';
 import { queryWithCompanyContext, withCompanyContext } from '@/lib/db';
 import { ApiError } from '@/lib/api-response';
-import { applyMonthlyCostCommand, importMonthlyCostSource, restoreErpCostState, type CostCommand, type MonthlyCostSource } from './monthly-cost-erp-domain';
+import { applyMonthlyCostCommand, canonicalSalaryCostId, importMonthlyCostSource, restoreErpCostState, type CostCommand, type MonthlyCostSource } from './monthly-cost-erp-domain';
 import { monthlyCostSourceSql } from './monthly-cost-source-sql';
 import { readCostMonth } from './monthly-costs';
 import { readMonthlyExpenseObligations } from './cost-obligations';
@@ -52,7 +53,10 @@ export async function mutateMonthlyCostLedger(companyId:number,userId:string,com
     if(JSON.stringify(readCostMonth(state,closed.month))!==JSON.stringify(readCostMonth(next,closed.month)))throw new ApiError(409,'El cambio afectaría un mes cerrado. Elegí un mes posterior.');
   }
   if(process.env.COST_OBLIGATIONS_ENABLED==='true'){
-   const linked=await client.query<{cost_id:string;month:string;amount_cents:string}>('SELECT cost_id,month,COALESCE(source_total_cents,amount_cents)::text AS amount_cents FROM admin_cost_obligations WHERE empresa_id=$1 AND cancelled_at IS NULL',[companyId]);
+   // Contract obligations are backed by installment snapshots, never by editable cost versions.
+   const linked=await client.query<{cost_id:string;month:string;amount_cents:string}>(
+    `SELECT cost_id,month,COALESCE(source_total_cents,amount_cents)::text AS amount_cents
+     FROM admin_cost_obligations WHERE empresa_id=$1 AND cancelled_at IS NULL AND cost_id NOT LIKE 'contract:%'`,[companyId]);
    for(const o of linked.rows){const row=readCostMonth(next,o.month).rows.find(r=>r.id===o.cost_id);if(!row||row.totalCents!==Number(o.amount_cents))throw new ApiError(409,'Este mes ya tiene una obligación programada. Aplicá el cambio desde un mes posterior.');}
   }
   await client.query('UPDATE admin_monthly_cost_ledger SET state=$2::jsonb,updated_by=$3::uuid,updated_at=now() WHERE empresa_id=$1',[companyId,JSON.stringify(next),userId]);
@@ -62,11 +66,55 @@ export async function mutateMonthlyCostLedger(companyId:number,userId:string,com
 export async function assertLegacyCostWritable(companyId:number) {
  if(await readMonthlyCostLedger(companyId))throw new ApiError(409,'Los costos tienen versiones mensuales. Usá Administración → Costos por mes para conservar los históricos.');
 }
+// The obligation supplies cancellation state only. Settlement never changes accrual.
+const contractCentsSql = `CASE i.treatment WHEN 'expense' THEN i.amount_cents
+  WHEN 'debt_amortization' THEN i.interest_cents ELSE 0 END`;
+const contractSourceSql = `FROM admin_contract_installments i
+  JOIN admin_cost_obligations o ON o.empresa_id=i.empresa_id AND o.id=i.obligation_id
+    AND o.cancelled_at IS NULL AND i.status NOT IN ('cancelled','replaced')`;
+
+export async function hasContractInstallments(companyId: number, accountingOnly = false) {
+  const { rows } = await queryWithCompanyContext<AdministrationSchema>(companyId,
+    administrationSchemaSql, [], { cache: false });
+  const schema = rows[0];
+  return accountingOnly ? schema.obligations && schema.installments : schema.contracts;
+}
+
+export async function contractCostCents(companyId: number, month: string, endExclusive?: string) {
+  if (!await hasContractInstallments(companyId, true)) return 0;
+  const { rows } = await queryWithCompanyContext<{ cents: string }>(companyId,
+    `SELECT COALESCE(SUM(${contractCentsSql}),0)::text AS cents ${contractSourceSql}
+     WHERE i.empresa_id=$1 AND i.currency='ARS'
+       AND ${endExclusive ? "i.period >= $2 AND i.period < $3" : "i.period = $2"}`,
+    endExclusive ? [companyId, month, endExclusive] : [companyId, month], { cache: false });
+  const cents = Number(rows[0].cents);
+  if (!Number.isSafeInteger(cents)) throw new ApiError(409, "Total de contratos fuera del rango admitido");
+  return cents;
+}
+
+export async function readContractCostItems(companyId: number, month: string) {
+  if (!await hasContractInstallments(companyId, true)) return [];
+  const { rows } = await queryWithCompanyContext<{
+    contractId: string; installmentId: string; installmentNumber: number; name: string;
+    treatment: "expense" | "debt_amortization"; currency: string; totalCents: number;
+  }>(companyId,
+    `SELECT i.contract_id AS "contractId", i.id AS "installmentId", i.installment_number AS "installmentNumber",
+       c.name, i.treatment, i.currency, (${contractCentsSql})::float8 AS "totalCents"
+     ${contractSourceSql}
+     JOIN admin_contracts c ON c.empresa_id=i.empresa_id AND c.id=i.contract_id
+     WHERE i.empresa_id=$1 AND i.period=$2 AND (${contractCentsSql}) > 0
+     ORDER BY i.due_date, c.name, i.id`, [companyId, month], { cache: false });
+  return rows;
+}
+
 export async function monthlyCostTotals(companyId:number,month:string) {
  const ledger=await readMonthlyCostLedger(companyId);
  if(!ledger||month<ledger.state.baselineMonth)return null;
  const detail=readCostMonth(ledger.state,month);
- return {total:detail.totalCents/100,salaries:detail.rows.filter(r=>r.source==='salary').reduce((s,r)=>s+r.totalCents,0)/100,expenses:detail.rows.filter(r=>r.source==='expense').reduce((s,r)=>s+r.totalCents,0)/100,pending:detail.pending};
+ const contracts=await contractCostCents(companyId,month);
+ const salaries=detail.rows.filter(r=>r.source==='salary').reduce((s,r)=>s+r.totalCents,0);
+ const expenses=detail.rows.filter(r=>r.source==='expense').reduce((s,r)=>s+r.totalCents,contracts);
+ return {total:(detail.totalCents+contracts)/100,salaries:salaries/100,expenses:expenses/100,pending:detail.pending};
 }
 
 // Read-only estimate: changing a cost never creates a salary payment.
@@ -82,7 +130,7 @@ export async function monthlyPayrollPayables(companyId:number,month:string,known
   WHERE c.empresa_id=$1 GROUP BY c.id`,[companyId,month],{cache:false});
  const obligations=knownObligations ?? await readMonthlyExpenseObligations(companyId);
  const payments=new Map(paid.rows.map(r=>[`salary:${r.id}`,Number(r.paid)]));
- return readCostMonth(ledger.state,month).rows.filter(r=>r.source==='salary' && r.status==='included' && !obligations.some(o=>o.costId===r.id&&o.month===month)).map(r=>{
+ return readCostMonth(ledger.state,month).rows.filter(r=>r.source==='salary' && r.status==='included' && !obligations.some(o=>canonicalSalaryCostId(ledger.state,o.costId)===r.id&&o.month===month)).map(r=>{
   const total=r.amountCents/100,payment=payments.get(r.id)??0;
   return {id:r.id.slice(7),employee:r.name,total,paid:payment,balance:Math.max(0,Math.round((total-payment)*100)/100)};
  });
@@ -90,7 +138,8 @@ export async function monthlyPayrollPayables(companyId:number,month:string,known
 
 export async function monthlyCostAdjustment(companyId:number,from:string,toExclusive:string) {
  const ledger=await readMonthlyCostLedger(companyId);
- const delta={total:0,salaries:0,expenses:0};
+ const contracts=await contractCostCents(companyId,from.slice(0,7),toExclusive.slice(0,7))/100;
+ const delta={total:contracts,salaries:0,expenses:contracts};
  if(!ledger)return delta;
  const legacy=importMonthlyCostSource(ledger.source);
  let month=from.slice(0,7)>ledger.state.baselineMonth?from.slice(0,7):ledger.state.baselineMonth;

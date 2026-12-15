@@ -64,9 +64,10 @@ function activityRow(overrides = {}) {
   };
 }
 
-function loadDomain(dbOverrides = {}) {
+function loadDomain(dbOverrides = {}, signals = []) {
   return loadTypeScriptModule("../src/lib/calendar-activities.ts", {
     "@/lib/api-response": { ApiError },
+    "@/lib/administration-calendar-signals": { listAdministrationCalendarSignals: async () => signals },
     "@/lib/db": {
       queryWithCompanyContext: async () => ({ rows: [] }),
       withCompanyContext: async () => undefined,
@@ -205,4 +206,14 @@ test("calendar activity API routes require an authenticated session and delegate
   assert.match(collectionRoute, /201/);
   assert.match(itemRoute, /requireApiSession\(/);
   assert.match(itemRoute, /updateCalendarActivity\(\s*session/);
+});
+
+test("calendar merges derived and personal rows before applying priority order and limit", async () => {
+  const signal = { id: "administration:7:echeq:91:due:2099-12-02", kind: "system", priority: "high",
+    dueAt: "2099-12-02T12:00:00Z", href: "/administration/treasury?echeq=91#echeq-91" };
+  const domain = loadDomain({ queryWithCompanyContext: async () => ({ rows: [activityRow()] }) }, [signal]);
+  const rows = await domain.listCalendarActivities(session);
+  assert.deepEqual(rows.map(row => row.id), [signal.id, activityRow().id]);
+  assert.deepEqual(await domain.listCalendarActivities(session, { limit: 1 }), [signal]);
+  await assert.rejects(domain.updateCalendarActivity(session, signal.id, 1, { type: "start" }), { status: 400 });
 });

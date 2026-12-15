@@ -1,4 +1,6 @@
 import { getAccountsPayable, getAdminMetrics } from "./admin-metrics";
+import { readOutgoingEcheqSchema } from "./outgoing-echeqs-read";
+import { materializeDueContractInstallments } from "./administration-contracts";
 import { dailyDate } from "./administration-daily-inputs";
 import { readCostObligations } from "./cost-obligations-core";
 import { readOccasionalExpenses } from "./cost-obligations-read";
@@ -9,7 +11,8 @@ import {
   readTreasuryPeriodMovements,
 } from "./finance";
 import { shiftMonthKey } from "./month-range";
-import { readMonthlyCostLedger } from "./monthly-cost-ledger";
+import { hasContractInstallments, readContractCostItems, readMonthlyCostLedger } from "./monthly-cost-ledger";
+import { salaryCostAliases } from "./monthly-cost-erp-domain";
 import { readCostMonth, type CostMonthRow } from "./monthly-costs";
 import { listScheduledOperatingCosts } from "./profitability";
 import type { Period } from "./period-range";
@@ -28,8 +31,24 @@ function sumCents(values: number[]) {
   return sum;
 }
 
-function section(name: "treasury" | "results" | "obligations", month: string) {
+function section(name: "treasury" | "results" | "obligations" | "contracts", month: string) {
   return `/administration/${name}?month=${encodeURIComponent(month)}`;
+}
+
+function contractHref(contractId: string, month: string) {
+  return section("contracts", month) + "&contract=" + encodeURIComponent(contractId);
+}
+
+// The page supplies an actor only after checking payables write permission.
+// Commit the materializer before entering the repeatable-read, read-only snapshot.
+async function refreshContracts(companyId: number, month: string, today: string, actor?: string): Promise<Priority[]> {
+  if (!actor || month !== today.slice(0, 7) || !await hasContractInstallments(companyId)) return [];
+  const result = await withCompanyContext(companyId, tx =>
+    materializeDueContractInstallments(tx, companyId, actor, today));
+  return (result.blocked ?? []).map(item => ({
+    kind: "contractBlocked", label: item.message, sourceLabel: "Contrato",
+    href: contractHref(item.contractId, item.period),
+  }));
 }
 
 async function resultPeriod(companyId: number, month: string, hasExpenses: boolean) {
@@ -147,8 +166,28 @@ async function managerial(companyId: number, month: string) {
   };
 }
 
-export function readManagerialResults(companyId: number, month: string) {
-  return withCompanyReadSnapshot(companyId, async () => (await managerial(companyId, month)).results);
+export async function readManagerialResults(
+  companyId: number, month: string,
+  { today = localDateIso(), materializeAs, includeContracts = false }: {
+    today?: string; materializeAs?: string; includeContracts?: boolean;
+  } = {},
+) {
+  const blocked = await refreshContracts(companyId, month, today, materializeAs);
+  return withCompanyReadSnapshot(companyId, async () => {
+    const { results } = await managerial(companyId, month);
+    const items = includeContracts ? await readContractCostItems(companyId, month) : [];
+    const notices = !includeContracts && blocked.length ? [{
+      kind: "contractsIncomplete",
+      label: "No se pudieron generar todas las cuotas de contratos. Pedí una revisión a Administración.",
+      sourceLabel: "Contratos",
+      href: "",
+    }] : blocked;
+    return {
+      ...results,
+      contractItems: items.map(item => ({ ...item, href: contractHref(item.contractId, month) })),
+      qualityIssues: [...results.qualityIssues, ...notices],
+    };
+  });
 }
 export type ManagerialResults = Awaited<ReturnType<typeof readManagerialResults>>;
 
@@ -160,23 +199,25 @@ const movementLabels: Record<string, string> = {
   monthly_cost_reversal: "Reversión de pago",
   transfer: "Transferencia",
   outgoing_echeq_clearing: "Débito de E-cheq",
+  outgoing_echeq_reversal: "Corrección de débito de E-cheq",
   echeq_clearing: "Acreditación de E-cheq",
   supplier_payment: "Pago a proveedor",
   manual: "Movimiento manual",
 };
 
-async function treasuryWorkspace(companyId: number, period: Period, asOf: string) {
+async function treasuryWorkspace(companyId: number, period: Period, asOf: string, includeSalaries: boolean, includeContracts = false) {
   dailyDate.parse(asOf);
   const month = period.kind === "month" ? period.key : asOf.slice(0, 7);
   const href = section("treasury", month);
   const balances = await readTreasuryAccounts(companyId, asOf, true);
-  const activity = await readTreasuryPeriodMovements(companyId, period, asOf);
+  const activity = await readTreasuryPeriodMovements(companyId, period, asOf, includeSalaries, includeContracts);
   const periodFlows = new Map<string, { inflow: number; outflow: number }>();
-  const movements = activity.map((m) => {
+  const movements = activity.flatMap((m) => {
     const amount = Number(m.cents);
     const flows = periodFlows.get(m.accountId) ?? { inflow: 0, outflow: 0 };
     flows[m.direction] += amount;
     periodFlows.set(m.accountId, flows);
+    if (m.restricted) return [];
     return {
       id: m.id,
       accountId: m.accountId,
@@ -239,12 +280,16 @@ async function treasuryWorkspace(companyId: number, period: Period, asOf: string
   };
 }
 
-export function readTreasuryWorkspace(companyId: number, period: Period, asOf = localDateIso()) {
-  return withCompanyReadSnapshot(companyId, () => treasuryWorkspace(companyId, period, asOf));
+export function readTreasuryWorkspace(
+  companyId: number, period: Period, asOf = localDateIso(),
+  { includeSalaries = true, includeContracts = false }: { includeSalaries?: boolean; includeContracts?: boolean } = {},
+) {
+  return withCompanyReadSnapshot(companyId, () => treasuryWorkspace(companyId, period, asOf, includeSalaries, includeContracts));
 }
 export type TreasuryWorkspaceData = Awaited<ReturnType<typeof readTreasuryWorkspace>>;
 
 const obligationLabels = {
+  contract: "Contrato",
   salary: "Sueldos",
   supplier: "Compra a proveedor",
   echeq: "E-cheq emitido",
@@ -271,26 +316,50 @@ async function unifiedObligations(
   includeSalaries = true,
 ) {
   dailyDate.parse(today);
-  const {
-    rows: [schema],
-  } = await queryWithCompanyContext<{ costs: boolean; links: boolean }>(
-    companyId,
-    `SELECT to_regclass('public.admin_cost_payment_reversals') IS NOT NULL AS costs,
-       EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public'
-       AND table_name='admin_outgoing_echeqs' AND column_name='source_id') AS links`,
-  );
+  const schema = await readOutgoingEcheqSchema(companyId);
   const costs = schema.costs
     ? await withCompanyContext(companyId, (tx) =>
-        readCostObligations(tx, companyId, schema.links, includeSalaries),
+        readCostObligations(tx, companyId, schema.sourceColumns, includeSalaries),
       )
     : [];
   const { data } = await getAccountsPayable(companyId, today, costs, { includeSalaries });
+  // A salary becomes due on the first day of the following month. Keep each
+  // unconfirmed, open earned period available on today's operational page.
+  if (includeSalaries && schema.costs && schema.ledger) {
+    const ledger = await readMonthlyCostLedger(companyId);
+    if (ledger && ledger.state.baselineMonth < month) {
+      const { rows } = await queryWithCompanyContext<{ period: string; employee: string | null }>(companyId,
+        `SELECT to_char(month,'YYYY-MM') AS period, NULL AS employee
+           FROM admin_finance_monthly_closures WHERE empresa_id=$1 AND status='closed'
+         UNION ALL
+         SELECT to_char(m.periodo,'YYYY-MM'), 'salary:'||c.id::text
+           FROM admin_sueldo_movimientos m JOIN admin_sueldos_config c
+             ON c.empresa_id=m.empresa_id AND c.profile_id=m.profile_id
+          WHERE m.empresa_id=$1 AND m.tipo IN ('pago','retiro') AND m.monto<>0`, [companyId]);
+      const excluded = new Set(rows.map(row => row.period + ":" + (row.employee ?? "")));
+      for (const cost of costs) if (!cost.cancelled) {
+        for (const costId of salaryCostAliases(ledger.state, cost.costId)) excluded.add(cost.month + ":" + costId);
+      }
+      for (let earned = ledger.state.baselineMonth; earned < month; earned = shiftMonthKey(earned, 1)) {
+        if (excluded.has(earned + ":")) continue;
+        for (const row of readCostMonth(ledger.state, earned).rows) {
+          if (row.source !== "salary" || row.status !== "included" || row.amountCents <= 0 || excluded.has(earned + ":" + row.id)) continue;
+          data.push({
+            id: row.id.slice(7) + ":" + earned, costId: row.id, provider: row.name,
+            concept: "Sueldo base estimado · pendiente de confirmar", source: "sueldo", status: "sueldo",
+            total: row.amountCents / 100, paid: 0, balance: row.amountCents / 100,
+            date: shiftMonthKey(earned, 1) + "-01", scheduledAmount: 0, scheduledDate: null,
+          });
+        }
+      }
+    }
+  }
   const instruments = new Map(
     data
       .filter((r) => r.sourceObligationId && ["issued", "accepted", "cleared"].includes(r.status))
       .map((r) => [r.sourceObligationId, String(r.id)]),
   );
-  const linkedCostIds = new Map(costs.map((cost) => [String(cost.id), cost.costId]));
+  const costsById = new Map(costs.map((cost) => [String(cost.id), cost]));
   const end = new Date(today + "T12:00:00Z");
   end.setUTCDate(end.getUTCDate() + 7);
   const limit = end.toISOString().slice(0, 10);
@@ -303,7 +372,7 @@ async function unifiedObligations(
       sourceLabel: "Obligaciones de costos",
       href,
     });
-  if (!schema.links)
+  if (!schema.sourceColumns)
     qualityIssues.push({
       kind: "instrumentLinks",
       label: "El vínculo entre E-cheqs y obligaciones todavía no está disponible",
@@ -311,6 +380,7 @@ async function unifiedObligations(
       href,
     });
   const kinds: Record<string, ObligationKind> = {
+    contrato: "contract",
     compra: "supplier",
     echeq: "echeq",
     sueldo: "salary",
@@ -320,20 +390,26 @@ async function unifiedObligations(
   const rows = data
     .map((r) => {
       let kind = kinds[r.source] ?? "manual";
-      const costId = r.costId ?? (r.sourceObligationId ? linkedCostIds.get(String(r.sourceObligationId)) : null);
-      if (r.source !== "echeq" && costId?.startsWith("salary:")) kind = "salary";
+      const linkedCost = r.sourceObligationId ? costsById.get(String(r.sourceObligationId)) : undefined;
+      const costId = r.costId ?? linkedCost?.costId;
+      const cost = linkedCost ?? costsById.get(String(r.id));
+      if (r.source !== "echeq" && cost?.salarySensitive) kind = "salary";
       if (r.source !== "echeq" && costId?.startsWith("expense:occasional:")) kind = "occasional";
       const id = String(r.id);
       const balance = r.amountUnknown ? null : cents(r.balance) / 100;
-      const bucket = dueBucket(r.date, balance === null || balance > 0, today, limit);
+      const bucket = r.source === "sueldo" ? "estimate" as const : dueBucket(r.date, balance === null || balance > 0, today, limit);
       const status = balance !== null && balance > 0 && r.paid > 0 ? "partial" : r.status;
-      const currency = r.source === "echeq" ? (r.currency ?? null) : "ARS";
+      const currency = ["echeq", "costo_mensual", "contrato"].includes(r.source) ? (r.currency ?? null) : "ARS";
       const key = r.source + ":" + id;
       return {
         key,
         id,
         kind,
         costId: costId ?? null,
+        contractId: r.contractId ?? null,
+        installmentId: r.installmentId ?? null,
+        installmentNumber: r.installmentNumber ?? null,
+        salaryPeriod: r.source === "sueldo" && r.date ? shiftMonthKey(r.date.slice(0, 7), -1) : cost?.salarySensitive ? cost.month : null,
         source: r.source,
         sourceLabel: obligationLabels[kind],
         concept: r.concept,
@@ -351,13 +427,14 @@ async function unifiedObligations(
         estimated: ["sueldo", "impuesto", "servicio"].includes(r.source),
         scheduledAmount: r.scheduledAmount,
         scheduledDate: r.scheduledDate,
-        href: href + "&item=" + encodeURIComponent(key),
+        href: r.contractId ? contractHref(r.contractId, month) : href + "&item=" + encodeURIComponent(key),
       };
     })
     .sort((a, b) => (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999") || a.key.localeCompare(b.key));
+  const debtRows = rows.filter((row) => row.source !== "sueldo");
   function totalFor(currency: string, bucket?: DueBucket, estimatesOnly = false) {
     if (!schema.costs) return null;
-    const group = rows.filter(
+    const group = (estimatesOnly ? rows : debtRows).filter(
       (r) =>
         r.bucket !== "closed" &&
         (!estimatesOnly || r.estimated) &&
@@ -371,6 +448,7 @@ async function unifiedObligations(
     today,
     rows,
     qualityIssues,
+    canInstrument: schema.sourceColumns && schema.costs && schema.ledger,
     total: totalFor("ARS"),
     estimated: totalFor("ARS", undefined, true),
     overdue: totalFor("ARS", "overdue"),
@@ -379,33 +457,39 @@ async function unifiedObligations(
     byCurrency: [...new Set(rows.map((r) => r.currency).filter((c) => c !== null))]
       .sort()
       .map((currency) => ({ currency, balance: totalFor(currency) })),
-    next: rows.find((r) => r.bucket === "today" || r.bucket === "sevenDays" || r.bucket === "later") ?? null,
+    next: debtRows.find((r) => r.bucket === "today" || r.bucket === "sevenDays" || r.bucket === "later") ?? null,
     sourceLabel: "Obligaciones pendientes",
     href,
   };
 }
 
-export function readUnifiedObligations(
+type ObligationReadOptions = { includeSalaries?: boolean; materializeAs?: string };
+
+export async function readUnifiedObligations(
   companyId: number,
   today: string,
-  { includeSalaries = true }: { includeSalaries?: boolean } = {},
+  { includeSalaries = true, materializeAs }: ObligationReadOptions = {},
 ) {
-  return withCompanyReadSnapshot(companyId, () =>
-    unifiedObligations(companyId, today, today.slice(0, 7), includeSalaries),
-  );
+  const month = today.slice(0, 7);
+  const blocked = await refreshContracts(companyId, month, today, materializeAs);
+  return withCompanyReadSnapshot(companyId, async () => {
+    const data = await unifiedObligations(companyId, today, month, includeSalaries);
+    return { ...data, qualityIssues: [...data.qualityIssues, ...blocked] };
+  });
 }
 export type UnifiedObligationsData = Awaited<ReturnType<typeof readUnifiedObligations>>;
 
 type Priority = { kind: string; label: string; sourceLabel: string; href: string };
-export function readAdministrationOverview(
+export async function readAdministrationOverview(
   companyId: number,
   month: string,
   today: string,
-  { includeSalaries = true }: { includeSalaries?: boolean } = {},
+  { includeSalaries = true, materializeAs }: ObligationReadOptions = {},
 ) {
+  const blocked = await refreshContracts(companyId, month, today, materializeAs);
   return withCompanyReadSnapshot(companyId, async () => {
     const { metrics, results } = await managerial(companyId, month);
-    const treasury = await treasuryWorkspace(companyId, { kind: "month", key: month }, today);
+    const treasury = await treasuryWorkspace(companyId, { kind: "month", key: month }, today, includeSalaries);
     const currentMonth = today.slice(0, 7);
     const debts = await unifiedObligations(companyId, today, currentMonth, includeSalaries);
     const arsTreasury = treasury.byCurrency.find((g) => g.currency === "ARS");
@@ -415,7 +499,7 @@ export function readAdministrationOverview(
     const obligations = debts.total;
     const salaryComplete = includeSalaries;
     const missingObligationRegister = debts.qualityIssues.some((issue) => issue.kind === "costObligations");
-    const openDebtRows = debts.rows.filter((row) => row.bucket !== "closed");
+    const openDebtRows = debts.rows.filter((row) => row.bucket !== "closed" && row.source !== "sueldo");
     const availability = {
       available: !arsTreasury
         ? ("no-ars-account" as const)
@@ -451,8 +535,8 @@ export function readAdministrationOverview(
         ? null
         : sumCents([cents(available), cents(receivables), cents(stock), -cents(obligations)]) / 100;
     const priorities: Priority[] = [];
-    for (const r of debts.rows) {
-      if (r.bucket === "closed" || (r.bucket === "later" && r.balance !== null && r.currency !== null))
+    for (const r of openDebtRows) {
+      if (r.bucket === "later" && r.balance !== null && r.currency !== null)
         continue;
       const missing =
         r.balance === null
@@ -519,7 +603,7 @@ export function readAdministrationOverview(
         sourceLabel: results.sourceLabel,
         href: results.href,
       });
-    priorities.push(...results.qualityIssues, ...debts.qualityIssues);
+    priorities.push(...results.qualityIssues, ...debts.qualityIssues, ...blocked);
     const foreignCurrencies = [
       ...new Set([
         ...treasury.byCurrency.map((group) => group.currency),

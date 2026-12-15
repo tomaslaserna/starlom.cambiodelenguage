@@ -41,10 +41,11 @@ const destinations = [
   { href: "/administration/results", label: "Resultados", permission: "admin.metricas.ver" },
   { href: "/administration/treasury", label: "Tesorería", permission: "admin.tesoreria.ver" },
   { href: "/administration/obligations", label: "Obligaciones", permission: "admin.cuentas_por_pagar.ver" },
+  { href: "/administration/contracts", label: "Contratos", permission: "admin.cuentas_por_pagar.ver" },
 ];
 const allPermissions = destinations.map(({ permission }) => permission);
 
-function renderSidebar(pathname, query, permissions = allPermissions) {
+function renderSidebar(pathname, query, permissions = allPermissions, indicators = {}) {
   const substitutes = new Map([
     ["next/navigation", { usePathname: () => pathname, useSearchParams: () => new URLSearchParams(query) }],
     ["@/components/ui", { AppIcon: () => null, cn: (...classes) => classes.join(" ") }],
@@ -58,7 +59,7 @@ function renderSidebar(pathname, query, permissions = allPermissions) {
   return renderToStaticMarkup(createElement(ShellNavigation, {
     active: pathname.startsWith("/administration") ? "administration" : "home",
     sections,
-    indicators: emptyNavigationIndicators(),
+    indicators: { ...emptyNavigationIndicators(), ...indicators },
   }));
 }
 
@@ -67,10 +68,19 @@ function anchors(markup) {
     .map(([, attrs, label]) => ({ href: attrs.match(/\bhref="([^"]+)"/)?.[1], label }));
 }
 
-test("renders the four Administration destinations as actual anchors carrying the selected month", () => {
+test("renders the five Administration destinations as actual anchors carrying the selected month", () => {
   const markup = renderSidebar("/administration/results", "month=2026-11&notice=guardado");
   assert.deepEqual(anchors(markup), destinations.map(({ href, label }) => ({ href: `${href}?month=2026-11`, label })));
   assert.match(markup, /<a aria-current="page"[^>]*href="\/administration\/results\?month=2026-11"/);
+});
+
+test("marks Contracts as current and shows its actionable count on the link", () => {
+  const markup = renderSidebar("/administration/contracts", "month=2026-11&contract=selected", ["admin.cuentas_por_pagar.ver"], { contracts: 2 });
+  assert.match(markup, /<a aria-current="page"[^>]*href="\/administration\/contracts\?month=2026-11"[^>]*>.*?Contratos.*?>2<\/span>.*?<\/a>/);
+  assert.deepEqual(anchors(markup), [
+    { href: "/administration/obligations?month=2026-11", label: "Obligaciones" },
+    { href: "/administration/contracts?month=2026-11", label: "Contratos" },
+  ]);
 });
 
 test("does not carry invalid or unrelated month selections into Administration links", () => {
@@ -190,6 +200,7 @@ function financialReads() {
         };
       },
     }],
+    ["@/lib/outgoing-echeqs-read", { readOutgoingEcheqs: record("outgoing instruments", []) }],
     ["@/lib/admin-metrics", {
       getAdministrationPositionMetrics: record("position", { stock: metrics.stock, receivables: metrics.receivables }),
       getManagerialResultMetrics: record("results", { sales: metrics.sales, margin: metrics.margin }),
@@ -226,8 +237,8 @@ test("a single destination permission authorizes only reads needed by that desti
   for (const [file, permission, expected] of [
     ["page.tsx", "admin.balance.ver", ["daily overview"]],
     ["results/page.tsx", "admin.metricas.ver", ["daily results"]],
-    ["treasury/page.tsx", "admin.tesoreria.ver", ["daily treasury"]],
-    ["obligations/page.tsx", "admin.cuentas_por_pagar.ver", ["payables"]],
+    ["treasury/page.tsx", "admin.tesoreria.ver", ["daily treasury", "outgoing instruments"]],
+    ["obligations/page.tsx", "admin.cuentas_por_pagar.ver", ["outgoing instruments", "payables"]],
   ]) {
     const { calls, substitutes } = financialReads();
     await loadPage(file, [permission], substitutes)({ searchParams: Promise.resolve({ month: "2026-11" }) });
@@ -254,9 +265,39 @@ test("Obligations passes salary visibility to the reader before employee details
         return { today: "2026-11-24", total: 0, estimated: 0, overdue: 0, dueToday: 0, dueSevenDays: 0, byCurrency: [], next: null, qualityIssues: [], sourceLabel: "Obligaciones pendientes", href: "#", rows: [] };
       },
     });
+    substitutes.set("@/lib/outgoing-echeqs-read", {
+      readOutgoingEcheqs: async (_company, includeSalaries) => {
+        selected.push(includeSalaries);
+        return [];
+      },
+    });
     const page = loadPage("obligations/page.tsx", permissions, substitutes);
     await page({ searchParams: Promise.resolve({ month: "2026-11" }) });
-    assert.deepEqual(selected, [canReadSalaries]);
+    assert.deepEqual(selected, [canReadSalaries, canReadSalaries]);
+  }
+});
+
+test("Treasury passes salary visibility to both the movement and instrument readers", async () => {
+  for (const includeSalaries of [false, true]) {
+    const { substitutes } = financialReads();
+    const permissions = ["admin.tesoreria.ver"];
+    if (includeSalaries) permissions.push("admin.sueldos.ver");
+    const selected = [];
+    substitutes.set("@/lib/administration-daily-read", {
+      readTreasuryWorkspace: async (_company, _period, _today, options) => {
+        selected.push(["movements", options?.includeSalaries]);
+        return { accounts: [] };
+      },
+    });
+    substitutes.set("@/lib/outgoing-echeqs-read", {
+      readOutgoingEcheqs: async (_company, canReadSalaries) => {
+        selected.push(["instruments", canReadSalaries]);
+        return [];
+      },
+    });
+    const page = loadPage("treasury/page.tsx", permissions, substitutes);
+    await page({ searchParams: Promise.resolve({ month: "2026-11" }) });
+    assert.deepEqual(selected, [["movements", includeSalaries], ["instruments", includeSalaries]]);
   }
 });
 

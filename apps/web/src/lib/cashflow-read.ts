@@ -1,5 +1,7 @@
 import {afterReconciliationSql} from './treasury-cutoff';
 import {readMonthlyExpenseObligations} from '@/lib/cost-obligations';
+import { privateChequeSql, privateMovementSql } from './administration-schema';
+import { readOutgoingEcheqSchema } from './outgoing-echeqs-read';
 import { monthlyPayrollPayables } from '@/lib/monthly-cost-ledger';
 import { queryWithCompanyContext } from '@/lib/db';
 import { activeAccountMovementWhereSql } from '@/lib/accounts';
@@ -8,7 +10,10 @@ import { summarizeCashProjection } from '@/lib/cash-projection';
 import { readTreasuryAccounts } from '@/lib/treasury-read';
 import { SALE_DUE_DATE_SQL } from '@/lib/customer-account-due-date';
 
-export async function getCashflowSnapshot(companyId: number, asOf = localDateIso()) {
+export async function getCashflowSnapshot(
+  companyId: number, asOf = localDateIso(), { includeContracts = true, includeSalaries = false }: { includeContracts?: boolean; includeSalaries?: boolean } = {},
+) {
+  const schema = await readOutgoingEcheqSchema(companyId);
   const [accounts, result] = await Promise.all([
     readTreasuryAccounts(companyId, asOf),
     queryWithCompanyContext<{ id: string; label: string; amount: string; date: string | null; kind: string; source: string }>(companyId, `
@@ -71,15 +76,20 @@ export async function getCashflowSnapshot(companyId: number, asOf = localDateIso
         SELECT 'echeq-in:'||id::text,'E-cheq '||cheque_number||' · '||received_from,amount,due_date,'inflow','cheque_recibido'
         FROM admin_echeqs WHERE empresa_id=$1 AND status IN ('accepted','deposited')
         UNION ALL
-        SELECT 'echeq-out:'||id::text,'E-cheq '||cheque_number||' · '||beneficiary,amount,due_date,'outflow','cheque_emitido'
-        FROM admin_outgoing_echeqs WHERE empresa_id=$1 AND status IN ('issued','accepted')
+        SELECT 'echeq-out:'||e.id::text,'E-cheq '||e.cheque_number||' · '||e.beneficiary,e.amount,e.due_date,'outflow',
+          CASE WHEN ${privateChequeSql(schema, "e", includeSalaries, includeContracts)} THEN 'restricted' ELSE 'cheque_emitido' END
+        FROM admin_outgoing_echeqs e
+        JOIN admin_treasury_accounts a ON a.empresa_id=e.empresa_id AND a.id=e.account_id
+        WHERE e.empresa_id=$1 AND e.status IN ('issued','accepted')
+          AND COALESCE(to_jsonb(e)->>'currency', a.currency)='ARS'
         UNION ALL
-        SELECT 'movement:'||m.id::text,m.concept,m.amount,m.movement_date,m.direction,'movimiento_futuro'
+        SELECT 'movement:'||m.id::text,m.concept,m.amount,m.movement_date,m.direction,
+          CASE WHEN ${privateMovementSql(schema, includeSalaries, includeContracts)} THEN 'restricted' ELSE 'movimiento_futuro' END
         FROM admin_treasury_movements m JOIN admin_treasury_accounts a ON a.id=m.account_id AND a.empresa_id=m.empresa_id AND a.active
         LEFT JOIN LATERAL (SELECT r.reconciled_at,r.statement_date FROM admin_treasury_reconciliations r
           WHERE r.empresa_id=m.empresa_id AND r.account_id=m.account_id AND r.statement_date<=$2::date
           ORDER BY r.reconciled_at DESC,r.id DESC LIMIT 1) reconciliation ON TRUE
-        WHERE m.empresa_id=$1 AND m.movement_date>$2::date
+        WHERE m.empresa_id=$1 AND m.movement_date>$2::date AND a.currency='ARS'
           AND ${afterReconciliationSql('m','reconciliation')}
         UNION ALL
         SELECT 'salary:'||c.id::text,COALESCE(p.full_name,p.username,c.employee_name,'Empleado')||' · estimación mensual',
@@ -100,13 +110,35 @@ export async function getCashflowSnapshot(companyId: number, asOf = localDateIso
   ]);
   const expenseObligations = await readMonthlyExpenseObligations(companyId);
   const payroll = await monthlyPayrollPayables(companyId,asOf.slice(0,7),expenseObligations);
-  const rows = result.rows.filter(row=>!payroll||row.source!=='sueldo_estimado').map(row => ({ ...row, amount: Number(row.amount) }));
+  const rows = result.rows.filter(row => row.source !== 'sueldo_estimado' || (!payroll &&
+    !expenseObligations.some(o => o.month === asOf.slice(0,7) && o.costId === row.id))).map(row => ({ ...row, amount: Number(row.amount) }));
   if(payroll) {
     const due=new Date(`${asOf.slice(0,7)}-01T12:00:00Z`);due.setUTCMonth(due.getUTCMonth()+1);
     rows.push(...payroll.filter(r=>r.balance>0).map(r=>({id:`salary:${r.id}`,label:`${r.employee} · estimación mensual`,amount:r.balance,date:due.toISOString().slice(0,10),kind:'outflow',source:'sueldo_estimado'})));
   }
-  rows.push(...expenseObligations.filter(o=>o.balanceCents>0).map(o=>({id:`cost:${o.id}`,label:o.concept,amount:o.balanceCents/100,date:o.dueDate,kind:'outflow',source:'costo_mensual'})));
-  const items = rows.filter(row => row.kind !== 'credit');
+  for (const cost of expenseObligations) {
+    if (cost.currency !== "ARS" || cost.balanceCents <= 0) continue;
+    rows.push({
+      id: `cost:${cost.id}`, label: cost.concept, amount: cost.balanceCents / 100,
+      date: cost.dueDate, kind: "outflow",
+      source: (!includeContracts && cost.costId.startsWith("contract:")) || (!includeSalaries && cost.salarySensitive) ? "restricted" : "costo_mensual",
+    });
+  }
+  // Keep the peso forecast intact without sending identifiers to the calendar or API.
+  if (!includeSalaries) for (const row of rows) {
+    if (row.source === "sueldo_estimado") row.source = "restricted";
+  }
+  const items = rows.filter(row => row.kind !== 'credit' && row.source !== 'restricted');
+  const restricted = new Map<string, { date: string | null; kind: string; cents: number }>();
+  for (const row of rows) {
+    if (row.source === "restricted") {
+      const key = row.kind + ":" + row.date;
+      restricted.set(key, { date: row.date, kind: row.kind, cents: (restricted.get(key)?.cents ?? 0) + Math.round(row.amount * 100) });
+    }
+  }
+  for (const [id, { date, kind, cents }] of restricted) {
+    items.push({ id, label: kind === "inflow" ? "Otros ingresos" : "Otros egresos", amount: cents / 100, date, kind, source: "otros" });
+  }
   const openingBalance = accounts.reduce((sum,row)=>sum+Math.round(Number(row.balance)*100),0)/100;
   const meta = summarizeCashProjection(items, openingBalance, asOf);
   const calendar = Array.from(items.reduce((map,item)=>{

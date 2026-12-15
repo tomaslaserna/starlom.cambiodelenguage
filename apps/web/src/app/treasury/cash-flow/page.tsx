@@ -3,7 +3,10 @@ import { formatCurrency, formatDate } from "@/lib/format";
 import { getCashflow } from "@/lib/admin-metrics";
 import { requireStaffSession } from "@/lib/auth";
 import { requirePagePermission } from "@/lib/page-auth";
-import { ADMIN_CASHFLOW_READ_PERMISSION, ADMIN_TREASURY_READ_PERMISSION } from "@/lib/route-auth";
+import {
+  ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION, ADMIN_SALARIES_READ_PERMISSION, ADMIN_CASHFLOW_READ_PERMISSION,
+  ADMIN_TREASURY_READ_PERMISSION, sessionAllows,
+} from "@/lib/route-auth";
 import {
   Card,
   CardHeader,
@@ -20,7 +23,9 @@ import {
 export default async function CashFlowPage() {
   const session = await requireStaffSession();
   await requirePagePermission(session, [ADMIN_CASHFLOW_READ_PERMISSION, ADMIN_TREASURY_READ_PERMISSION]);
-  const cashflow = await getCashflow(session.companyId);
+  const includeSalaries = await sessionAllows(session, [ADMIN_SALARIES_READ_PERMISSION]);
+  const includeContracts = await sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION]);
+  const cashflow = await getCashflow(session.companyId, undefined, { includeContracts, includeSalaries });
 
   return (
     <ModulePage

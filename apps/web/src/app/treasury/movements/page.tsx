@@ -4,7 +4,13 @@ import { formatCurrency, formatDate } from "@/lib/format";
 import { getMovementRegister } from "@/lib/finance";
 import { requireStaffSession } from "@/lib/auth";
 import { requirePagePermission } from "@/lib/page-auth";
-import { ADMIN_MOVEMENTS_READ_PERMISSION, ADMIN_TREASURY_READ_PERMISSION } from "@/lib/route-auth";
+import {
+  ADMIN_MOVEMENTS_READ_PERMISSION,
+  ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION,
+  ADMIN_SALARIES_READ_PERMISSION,
+  ADMIN_TREASURY_READ_PERMISSION,
+  sessionAllows,
+} from "@/lib/route-auth";
 import {
   Button,
   ButtonLink,
@@ -33,6 +39,8 @@ export default async function MovementsPage({ searchParams }: MovementsPageProps
   const params = await searchParams;
   const result = await getMovementRegister({
     companyId: session.companyId,
+    includeContracts: await sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION]),
+    includeSalaries: await sessionAllows(session, [ADMIN_SALARIES_READ_PERMISSION]),
     type: params.type,
     page: params.page,
     pageSize: "25",

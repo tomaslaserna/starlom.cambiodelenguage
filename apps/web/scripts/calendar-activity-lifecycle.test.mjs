@@ -17,6 +17,7 @@ function loadDomain(client) {
   }).outputText;
   const compiledModule = { exports: {} };
   const aliases = {
+    "@/lib/administration-calendar-signals": { listAdministrationCalendarSignals: async () => [] },
     "@/lib/api-response": { ApiError },
     "@/lib/db": { queryWithCompanyContext: async () => ({ rows: [] }), withCompanyContext: async (_companyId, callback) => callback(client) },
     "@/lib/timezone": { BUSINESS_TIME_ZONE: "America/Argentina/Cordoba" },

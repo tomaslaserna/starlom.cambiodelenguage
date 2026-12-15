@@ -1,3 +1,4 @@
+import { listAdministrationCalendarSignals, type AdministrationHref } from "@/lib/administration-calendar-signals";
 import { ApiError } from "@/lib/api-response";
 import type { PoolClient } from "pg";
 import type { AuthSession } from "@/lib/auth";
@@ -26,6 +27,7 @@ export type CalendarRecurrence = {
 };
 
 export type CalendarActivity = {
+  href?: AdministrationHref;
   id: string;
   companyId: number;
   creatorProfileId: string | null;
@@ -270,7 +272,17 @@ export async function listCalendarActivities(
     params,
     { cache: false },
   );
-  return result.rows.map(mapActivity);
+  const activities = result.rows.map(mapActivity);
+  const signals = await listAdministrationCalendarSignals(session, { ...filters, view });
+  if (!signals.length) return activities;
+  const rank = { urgent: 0, high: 1, normal: 2 };
+  const due = (item: CalendarActivity) => {
+    const time = item.dueAt || item.remindAt || item.startsAt;
+    return time ? Date.parse(time) : Infinity;
+  };
+  return activities.concat(signals).sort((a, b) =>
+    rank[a.priority] - rank[b.priority] || due(a) - due(b) || Date.parse(b.createdAt) - Date.parse(a.createdAt)
+  ).slice(0, limit);
 }
 
 export async function listCalendarAssignees(session: AuthSession) {

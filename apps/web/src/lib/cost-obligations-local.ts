@@ -40,8 +40,8 @@ export function localObligationDb() {
           ADD COLUMN IF NOT EXISTS updated_at timestamptz;
           ALTER TABLE admin_treasury_accounts ADD COLUMN IF NOT EXISTS account_type text NOT NULL DEFAULT 'bank',
           ADD COLUMN IF NOT EXISTS updated_at timestamptz DEFAULT now()`);
-        for (const name of ["20261016130345_outgoing_echeqs", "20261213183308_administration_daily_workspace",
-          "20261213184834_administration_treasury_account_metadata"]) {
+        for (const name of ["20261016130345_outgoing_echeqs", "20261214152010_administration_daily_workspace",
+          "20261214152017_administration_treasury_account_metadata"]) {
           await tx.exec(await readFile(path.resolve(process.cwd(), `../../supabase/migrations/${name}.sql`), "utf8"));
         }
       });

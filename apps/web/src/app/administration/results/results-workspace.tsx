@@ -99,7 +99,9 @@ export function ResultsWorkspace({
                   <p>Hay datos incompletos: {data.missingCostSales} ventas sin costo y {data.pendingCosts} gastos recurrentes pendientes de confirmar.</p>
                   {data.qualityIssues.length ? (
                     <ul className="mt-2 list-disc space-y-1 pl-5">
-                      {data.qualityIssues.map((issue) => <li key={`${issue.kind}:${issue.label}`}>{issue.label}</li>)}
+                      {data.qualityIssues.map((issue) => <li key={`${issue.kind}:${issue.href}`}>
+                        {issue.label} {issue.kind === "contractBlocked" ? <a className="font-bold underline" href={issue.href}>Revisar contrato</a> : null}
+                      </li>)}
                     </ul>
                   ) : null}
                 </div>
@@ -124,7 +126,19 @@ export function ResultsWorkspace({
                   <div><strong>{item.name}</strong><p className="mt-0.5 text-xs text-[color:var(--muted)]">{item.sourceLabel} · {item.status}</p></div>
                   <strong className="whitespace-nowrap font-mono">{formatCurrency(item.totalCents / 100)}</strong>
                 </div>
-              )) : <p className="text-sm text-[color:var(--muted)]">No hay gastos recurrentes registrados para el período.</p>}
+              )) : !data.contractItems?.length && data.recurringCosts === 0 ? <p className="text-sm text-[color:var(--muted)]">No hay gastos recurrentes registrados para el período.</p> : null}
+              {data.contractItems?.map((item) => (
+                <a className="flex items-center justify-between gap-4 rounded-xl border border-[color:var(--border)] px-4 py-3" href={item.href} key={item.installmentId}>
+                  <div>
+                    <strong className="underline">{item.name} · Cuota {item.installmentNumber}</strong>
+                    <p className="mt-0.5 text-xs text-[color:var(--muted)]">
+                      {item.treatment === "debt_amortization" ? "Intereses del préstamo" : "Gasto de contrato"}
+                      {item.currency !== "ARS" ? ` · ${item.currency} no se suma al resultado en pesos` : ""}
+                    </p>
+                  </div>
+                  <strong className="whitespace-nowrap font-mono">{formatCurrency(item.totalCents / 100, item.currency)}</strong>
+                </a>
+              ))}
             </div>
             {recurringManagement ? (
               <div className="border-t border-[color:var(--border)] pt-4">

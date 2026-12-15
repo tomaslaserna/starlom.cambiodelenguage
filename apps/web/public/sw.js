@@ -47,7 +47,7 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
-const PUSH_DESTINATIONS = new Set(["/payments/accounts", "/calendar", "/sales-engine", "/crm/presupuestos"]);
+const PUSH_DESTINATIONS = new Set(["/administration/treasury#echeqs", "/payments/accounts", "/calendar", "/sales-engine", "/crm/presupuestos"]);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function safePushHref(rawHref) {
@@ -55,7 +55,14 @@ function safePushHref(rawHref) {
   if (PUSH_DESTINATIONS.has(rawHref)) return rawHref;
   try {
     const url = new URL(rawHref, self.location.origin);
-    if (url.origin !== self.location.origin || url.pathname !== "/calendar") return "/";
+    if (url.origin !== self.location.origin) return "/";
+    const contract = url.searchParams.get("contract");
+    if (UUID_PATTERN.test(contract) && rawHref === `/administration/contracts?contract=${contract}`) return rawHref;
+    const obligation = url.hash.slice("#obligation-".length);
+    if (UUID_PATTERN.test(obligation) && rawHref === `/administration/obligations#obligation-${obligation}`) return rawHref;
+    const echeq = url.searchParams.get("echeq");
+    if (/^[1-9]\d{0,18}$/.test(echeq) && rawHref === `/administration/treasury?echeq=${echeq}#echeq-${echeq}`) return rawHref;
+    if (url.pathname !== "/calendar") return "/";
     const activity = url.searchParams.get("activity");
     if (!activity || !UUID_PATTERN.test(activity)) return "/calendar";
     return `/calendar?activity=${encodeURIComponent(activity)}`;

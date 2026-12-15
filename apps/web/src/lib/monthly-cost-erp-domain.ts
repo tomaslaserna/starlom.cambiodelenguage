@@ -10,6 +10,13 @@ export type CostCommand=({intent:'create';expectedRevision:number}&NewMonthlyCos
 const normalize=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const cents=(n:number)=>{const c=Math.round(n*100);if(!Number.isFinite(n)||n<0||!Number.isSafeInteger(c)||Math.abs(c/100-n)>0.000001)throw new Error('Importe de origen inválido');return c;};
 const distance=(a:string,b:string)=>(Number(b.slice(0,4))-Number(a.slice(0,4)))*12+Number(b.slice(5))-Number(a.slice(5));
+export function canonicalSalaryCostId(state:Pick<ErpCostState,'excluded'>,costId:string) {
+ return state.excluded.find(row=>row.costId===costId)?.salaryId??costId;
+}
+export function salaryCostAliases(state:Pick<ErpCostState,'excluded'>,costId:string) {
+ const canonical=canonicalSalaryCostId(state,costId);
+ return Array.from(new Set([canonical,...state.excluded.filter(row=>row.salaryId===canonical).map(row=>row.costId)]));
+}
 export function importMonthlyCostSource(source:MonthlyCostSource):ErpCostState {
  if(!Number.isSafeInteger(source.companyId)||source.companyId<=0||!Number.isFinite(Date.parse(source.capturedAt))||!/^20\d{2}-(0[1-9]|1[0-2])$/.test(source.baselineMonth))throw new Error('Origen inválido');
  const state:ErpCostState={schema:1,revision:0,companyId:source.companyId,baselineMonth:source.baselineMonth,capturedAt:source.capturedAt,costs:[],decisions:{},snapshots:{},events:[],excluded:[]};

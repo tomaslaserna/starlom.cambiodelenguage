@@ -1,5 +1,6 @@
 import { localDateIso } from '@/lib/timezone';
 import { monthlyCostTotals } from '@/lib/monthly-cost-ledger';
+import { missingContractInstallments } from "./administration-contracts";
 import { ApiError } from "@/lib/api-response";
 import type { AuthSession } from "@/lib/auth";
 import {
@@ -57,7 +58,7 @@ export type AdministrationClosureSnapshot = {
 };
 
 export type AdministrationCloseCheck = {
-  key: "sales_costs" | "bank_reconciliation" | "operating_costs" | "period_ended";
+  key: "sales_costs" | "bank_reconciliation" | "operating_costs" | "period_ended" | "contracts";
   label: string;
   ready: boolean;
   detail: string;
@@ -95,10 +96,13 @@ export async function getAdministrationClosePreview(
     getBankReconciliationSummary(companyId, period),
   ]);
   const versionedCosts = await monthlyCostTotals(companyId,month);
+  const missing = await withCompanyContext(companyId, tx => missingContractInstallments(tx, companyId, month));
   const suspendedIndefiniteCosts = versionedCosts?.pending ?? operatingCosts.filter((cost) => cost.durationMonths === null && !cost.included && !cost.payrollEmployee).length;
   const assets = treasury.meta.total + metrics.receivables.openTotal + metrics.stock.value;
 
   const checks: AdministrationCloseCheck[] = [
+    { key: "contracts", label: "Cuotas del mes generadas", ready: missing === 0,
+      detail: missing ? "Hay cuotas pendientes de generar. Revisá Contratos antes de cerrar." : "Sin cuotas pendientes de generar" },
     {key:"period_ended",label:"Período finalizado",ready:month<localDateIso().slice(0,7),detail:month<localDateIso().slice(0,7)?"El mes terminó":"El mes sigue en curso: podés revisar sin cerrarlo"},
     {
       key: "sales_costs",

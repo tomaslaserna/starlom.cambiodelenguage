@@ -20,15 +20,17 @@ export function payrollDuplicateEmployeeSql(costAlias: string) {
 // For visibility, protect explicit salary labels even before import. The ledger
 // keeps confirmed expense IDs after names, amounts or source rows change.
 // As in the enclosing readers, $1 is the current company.
-export function salaryCostSql(costId: string, hasLedger: boolean) {
-  return `(${costId} LIKE 'salary:%' OR ${costId} IN (
+export function salaryCostSql(costId: string, hasLedger: boolean, hasLegacyCosts = true) {
+  const sources: string[] = [];
+  if (hasLegacyCosts) sources.push(`
     SELECT 'expense:' || legacy.id::text FROM costos_operativos legacy
-    WHERE legacy.empresa_id = $1 AND ${normalize("legacy.concepto")} ~ '^(sueldo|salario) '
-    ${hasLedger ? `UNION ALL
+    WHERE legacy.empresa_id = $1 AND ${normalize("legacy.concepto")} ~ '^(sueldo|salario) '`);
+  if (hasLedger) sources.push(`
     SELECT excluded->>'costId' FROM admin_monthly_cost_ledger ledger
     CROSS JOIN LATERAL jsonb_array_elements(ledger.state->'excluded') excluded
-    WHERE ledger.empresa_id = $1` : ""}
-  ))`;
+    WHERE ledger.empresa_id = $1`);
+  const legacyMatch = sources.length ? ` OR ${costId} IN (${sources.join(" UNION ALL ")})` : "";
+  return `(${costId} LIKE 'salary:%'${legacyMatch})`;
 }
 
 /** Exact legacy operating-cost boundary used by the unified Obligations reader

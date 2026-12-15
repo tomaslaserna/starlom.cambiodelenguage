@@ -1,13 +1,14 @@
 "use client";
 
 import { useActionState, useState } from "react";
+import { lastDayOfMonth } from "@/lib/month-range";
 import type { UnifiedObligationsData } from "@/lib/administration-daily-read";
 import { AdministrationActionPanel } from "../administration-action-panel";
 import { payObligationAction } from "./actions";
 import { PaymentFeedback } from "./payment-feedback";
 import { initialObligationPaymentState } from "./state";
 
-type Row = UnifiedObligationsData["rows"][number];
+type Row = Pick<UnifiedObligationsData["rows"][number], "id" | "source" | "beneficiary" | "balance" | "paid" | "accountId" | "currency" | "salaryPeriod"> & { correctionId?: string | null };
 type Account = { id: string; name: string; currency: string };
 
 function parseAmount(raw: string) {
@@ -22,8 +23,9 @@ function money(value: number, currency: string) {
   return new Intl.NumberFormat("es-AR", { style: "currency", currency, maximumFractionDigits: 2 }).format(value);
 }
 
-export function PaymentPanel({ accounts, month, requestId, row, today }: {
+export function PaymentPanel({ accounts, buttonLabel, month, requestId, row, today }: {
   accounts: Account[];
+  buttonLabel?: string;
   month: string;
   requestId: string;
   row: Row;
@@ -32,6 +34,8 @@ export function PaymentPanel({ accounts, month, requestId, row, today }: {
   const [open, setOpen] = useState(false);
   const [state, action, pending] = useActionState(payObligationAction, initialObligationPaymentState);
   const saved = state.values;
+  const [date, setDate] = useState(saved?.date ?? today);
+  const [earlyConfirmed, setEarlyConfirmed] = useState(saved?.earlyPaymentConfirmed ?? false);
   const isEcheq = row.source === "echeq";
   const projected = ["impuesto", "servicio", "manual"].includes(row.source);
   const kind = row.source === "compra" ? "supplier" : isEcheq ? "echeq" : projected ? "projected" : "cost";
@@ -41,12 +45,13 @@ export function PaymentPanel({ accounts, month, requestId, row, today }: {
   const residual = Math.max(0, Math.round((row.balance ?? 0) * 100) - amountCents);
   const eligibleAccounts = isEcheq
     ? accounts.filter((account) => account.id === row.accountId)
-    : accounts.filter((account) => account.currency === "ARS");
+    : accounts.filter((account) => account.currency === row.currency);
+  const earlySalaryPayment = (kind === "cost" || kind === "echeq") && row.salaryPeriod && date && date < lastDayOfMonth(row.salaryPeriod);
   const selectedAccount = saved?.accountId ?? (isEcheq ? row.accountId ?? "" : eligibleAccounts[0]?.id ?? "");
 
   return <>
     <button className="h-10 w-full rounded-lg bg-[color:var(--accent)] px-4 text-sm font-black text-white" onClick={() => setOpen(true)} type="button">
-      {isEcheq ? "Confirmar débito" : "Pagar"}
+      {buttonLabel ?? (isEcheq ? "Confirmar débito" : "Pagar")}
     </button>
     <AdministrationActionPanel
       description={`${row.beneficiary} · pendiente ${row.balance === null ? "sin confirmar" : money(row.balance, row.currency ?? "ARS")}`}
@@ -66,6 +71,7 @@ export function PaymentPanel({ accounts, month, requestId, row, today }: {
       {isEcheq ? <>
         <input name="amount" type="hidden" value={displayAmount(row.balance ?? 0)} />
         <input name="accountId" type="hidden" value={selectedAccount} />
+        {row.correctionId ? <input name="correctionId" type="hidden" value={row.correctionId} /> : null}
         <p className="rounded-lg bg-[color:var(--background)] p-3 text-sm">Se debitará el importe completo de {eligibleAccounts[0]?.name ?? "la cuenta de emisión"}. Programarlo no disminuye caja; esta acción confirma el débito.</p>
       </> : <div className="grid gap-3 sm:grid-cols-2">
         <label className="grid gap-1 text-sm font-bold">Importe
@@ -78,13 +84,20 @@ export function PaymentPanel({ accounts, month, requestId, row, today }: {
         </label>
       </div>}
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="grid gap-1 text-sm font-bold">Fecha de pago
-          <input className="h-10 rounded-lg border border-[color:var(--border)] px-3" defaultValue={saved?.date ?? today} max={today} min={`${month}-01`} name="date" required type="date" />
+        <label className="grid gap-1 text-sm font-bold">{isEcheq ? "Fecha de débito" : "Fecha de pago"}
+          <input className="h-10 rounded-lg border border-[color:var(--border)] px-3" max={today} min={`${month}-01`} name="date" onChange={(event) => {
+            setDate(event.currentTarget.value);
+            setEarlyConfirmed(false);
+          }} required type="date" value={date} />
         </label>
-        <label className="grid gap-1 text-sm font-bold">Referencia o detalle
+        {!isEcheq ? <label className="grid gap-1 text-sm font-bold">Referencia o detalle
           <input className="h-10 rounded-lg border border-[color:var(--border)] px-3" defaultValue={saved?.reference ?? ""} maxLength={240} name="reference" placeholder="Opcional" />
-        </label>
+        </label> : null}
       </div>
+      {earlySalaryPayment ? <label className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+        <input checked={earlyConfirmed} className="mt-1" name="earlyPaymentConfirmed" onChange={(event) => setEarlyConfirmed(event.currentTarget.checked)} required type="checkbox" />
+        Confirmo el pago anticipado del período salarial {row.salaryPeriod}.
+      </label> : null}
       <p className="rounded-lg bg-[color:var(--background)] p-3 text-sm"><strong>Saldo restante:</strong> {money(residual / 100, row.currency ?? "ARS")}</p>
       <div className="sticky bottom-0 -mx-4 -mb-4 grid gap-3 border-t border-slate-200 bg-white px-4 py-4 sm:-mx-6 sm:-mb-6 sm:px-6">
         {state.status === "confirm-negative" ? <label className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><input name="allowNegativeConfirmed" required type="checkbox" />Confirmo que la cuenta puede quedar con saldo negativo.</label> : null}

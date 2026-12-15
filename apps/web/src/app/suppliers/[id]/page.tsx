@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ModulePage } from "@/components/module-page";
@@ -20,8 +21,18 @@ import {
 import { ApiError } from "@/lib/api-response";
 import { requireStaffSession } from "@/lib/auth";
 import { formatCurrency, formatDate } from "@/lib/format";
-import { sessionAllows, sessionCanReadSuppliers } from "@/lib/route-auth";
+import {
+  ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION,
+  ADMIN_TREASURY_WRITE_PERMISSION,
+  sessionAllows,
+  sessionCanReadSuppliers,
+} from "@/lib/route-auth";
 import { getSupplierDetail360 } from "@/lib/supplier-detail";
+import { localDateIso } from "@/lib/timezone";
+import { readTreasuryAccounts } from "@/lib/treasury-read";
+import { EcheqList } from "@/app/administration/obligations/echeq-list";
+import { EcheqPanel } from "@/app/administration/obligations/echeq-panel";
+import { PaymentPanel } from "@/app/administration/obligations/payment-panel";
 import { SupplierEditDialog } from "@/app/suppliers/supplier-edit-dialog";
 
 type SupplierDetailPageProps = {
@@ -70,9 +81,20 @@ export default async function SupplierDetailPage({ params, searchParams }: Suppl
     throw error;
   });
   if (!detail) notFound();
-  const canEdit = await sessionAllows(session, [{ resource: "proveedores", action: "editar" }]);
+  const [canEdit, canWritePayables, canWriteTreasury] = await Promise.all([
+    sessionAllows(session, [{ resource: "proveedores", action: "editar" }]),
+    sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION]),
+    sessionAllows(session, [ADMIN_TREASURY_WRITE_PERMISSION]),
+  ]);
+  const canPay = canWritePayables && canWriteTreasury;
   const query = await searchParams;
-  const { supplier, summary, products, purchases } = detail;
+  const { supplier, summary, products, purchases, openPurchases, directPayments, appliedEcheqs, pendingDebitEcheqs, reversedEcheqs } = detail;
+  const today = localDateIso();
+  const month = today.slice(0, 7);
+  const treasuryAccounts = canPay && openPurchases.length ? await readTreasuryAccounts(session.companyId, today) : [];
+  const accounts = treasuryAccounts.map((account) => ({
+    id: account.account_id, name: account.account, currency: account.currency, accountType: account.account_type, institution: account.institution,
+  }));
 
   return (
     <ModulePage active="database" description="Ficha integral del proveedor." session={session} title={supplier.name}>
@@ -96,6 +118,53 @@ export default async function SupplierDetailPage({ params, searchParams }: Suppl
           <StatCard label="Última compra" value={formatDate(summary.lastPurchaseDate)} />
           <StatCard label="Productos asociados" value={String(summary.activeProductCount)} />
         </div>
+
+        <section aria-label="Cuenta corriente" className="grid min-w-0 gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div><h2 className="text-xl font-black">Cuenta corriente</h2><p className="text-sm text-[color:var(--muted)]">Saldo comercial pendiente <strong>{formatCurrency(summary.outstandingBalance)}</strong></p></div>
+            {canPay && detail.echeqsAvailable && openPurchases.some((purchase) => purchase.balance >= 0.01) ? <EcheqPanel
+              accounts={accounts}
+              requestId={randomUUID()}
+              supplierId={supplier.id}
+              supplierName={supplier.name}
+              today={today}
+            /> : null}
+          </div>
+          <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+            {card("Compras abiertas", openPurchases.length ? <ul className="divide-y divide-[color:var(--border)]">
+              {openPurchases.map((purchase) => <li className="flex flex-wrap items-center justify-between gap-2 py-3" key={purchase.id}>
+                <div className="min-w-0">
+                  <a className="text-sm font-bold text-[color:var(--accent)] hover:underline" href={`/purchases?q=${encodeURIComponent(purchase.id)}`}>{purchase.purchaseNumber}</a>
+                  {purchase.description ? <p className="break-words text-xs text-[color:var(--muted)]">{purchase.description}</p> : null}
+                  {purchase.dueDate ? <p className="text-xs text-[color:var(--muted)]">Vence {formatDate(purchase.dueDate)}</p> : null}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <strong className="text-sm tabular-nums">{formatCurrency(purchase.balance)}</strong>
+                  {canPay && purchase.balance >= 0.01 ? <div><PaymentPanel
+                    accounts={accounts}
+                    buttonLabel="Pagar directamente"
+                    month={month}
+                    requestId={randomUUID()}
+                    row={{ id: purchase.id, source: "compra", beneficiary: supplier.name, balance: purchase.balance, paid: purchase.paid, currency: "ARS", accountId: null, salaryPeriod: null }}
+                    today={today}
+                  /></div> : null}
+                </div>
+              </li>)}
+            </ul> : <p className="py-2 text-sm text-[color:var(--muted)]">No hay compras con saldo pendiente.</p>)}
+            {card("Pagos directos", directPayments.length ? <ul className="divide-y divide-[color:var(--border)]">
+              {directPayments.map((payment) => <li className="flex flex-wrap items-center justify-between gap-2 py-3" key={payment.id}>
+                <div className="min-w-0 text-sm">
+                  <a className="font-bold text-[color:var(--accent)] hover:underline" href={`/purchases?q=${encodeURIComponent(payment.purchaseId)}`}>OC-{payment.purchaseId.slice(0, 8).toUpperCase()}</a>
+                  <p className="break-words text-xs text-[color:var(--muted)]">{formatDate(payment.date)} · {payment.method}{payment.reference ? ` · ${payment.reference}` : ""}</p>
+                </div>
+                <strong className="text-sm tabular-nums">{formatCurrency(payment.amount)}</strong>
+              </li>)}
+            </ul> : <p className="py-2 text-sm text-[color:var(--muted)]">No hay pagos directos registrados.</p>)}
+          </div>
+          <EcheqList instruments={appliedEcheqs} month={month} sectionId="echeqs-aplicados" title="E-cheqs aplicados" today={today} />
+          <EcheqList instruments={pendingDebitEcheqs} month={month} sectionId="echeqs-pendientes" title="Pendientes de débito" today={today} />
+          <EcheqList instruments={reversedEcheqs} month={month} sectionId="echeqs-revertidos" title="E-cheqs revertidos" today={today} />
+        </section>
 
         <div className="grid gap-4 lg:grid-cols-2">
           {card("Identidad y datos fiscales", <>

@@ -98,7 +98,7 @@ export function HomeMonthCalendar({ activities, anchor, today }: {
                               ? "bg-[#fff7ed] text-[#b54708] hover:bg-[#ffead5]"
                               : "bg-[#eef4ff] text-[#1d4ed8] hover:bg-[#dbeafe]",
                         )}
-                        href={`/calendar?activity=${row.id}`}
+                        href={row.href ?? `/calendar?activity=${row.id}`}
                         key={row.id}
                         title={row.title}
                       >
