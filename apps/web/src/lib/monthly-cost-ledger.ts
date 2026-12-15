@@ -3,7 +3,7 @@ import { administrationSchemaSql, type AdministrationSchema } from "./administra
 import { assertAdministrationWrite } from './cost-obligations-core';
 import { queryWithCompanyContext, withCompanyContext } from '@/lib/db';
 import { ApiError } from '@/lib/api-response';
-import { applyMonthlyCostCommand, importMonthlyCostSource, restoreErpCostState, type CostCommand, type MonthlyCostSource } from './monthly-cost-erp-domain';
+import { applyMonthlyCostCommand, canonicalSalaryCostId, importMonthlyCostSource, restoreErpCostState, type CostCommand, type MonthlyCostSource } from './monthly-cost-erp-domain';
 import { monthlyCostSourceSql } from './monthly-cost-source-sql';
 import { readCostMonth } from './monthly-costs';
 import { readMonthlyExpenseObligations } from './cost-obligations';
@@ -130,7 +130,7 @@ export async function monthlyPayrollPayables(companyId:number,month:string,known
   WHERE c.empresa_id=$1 GROUP BY c.id`,[companyId,month],{cache:false});
  const obligations=knownObligations ?? await readMonthlyExpenseObligations(companyId);
  const payments=new Map(paid.rows.map(r=>[`salary:${r.id}`,Number(r.paid)]));
- return readCostMonth(ledger.state,month).rows.filter(r=>r.source==='salary' && r.status==='included' && !obligations.some(o=>o.costId===r.id&&o.month===month)).map(r=>{
+ return readCostMonth(ledger.state,month).rows.filter(r=>r.source==='salary' && r.status==='included' && !obligations.some(o=>canonicalSalaryCostId(ledger.state,o.costId)===r.id&&o.month===month)).map(r=>{
   const total=r.amountCents/100,payment=payments.get(r.id)??0;
   return {id:r.id.slice(7),employee:r.name,total,paid:payment,balance:Math.max(0,Math.round((total-payment)*100)/100)};
  });

@@ -207,6 +207,35 @@ test("legacy salaries stay private after a profile rename, raise and deactivatio
   await t.test("imported duplicates remain hidden under the original concepts", async () => {
     await verifyReaders(["Sueldo Luz", "Salario Luz Ruiz"]);
   });
+  await t.test("a legacy salary obligation suppresses the canonical cash-flow estimate", async () => {
+    const payroll = await api.legacyCostLedger.monthlyPayrollPayables(1, month, supplied);
+    assert.equal(payroll.some(({ id }) => id === "9"), false);
+  });
+  await t.test("a legacy salary obligation does not reopen the canonical salary on the next month", async () => {
+    const nextMonth = await api.readUnifiedObligations(1, "2026-12-01");
+    assert.equal(nextMonth.rows.some(({ costId, salaryPeriod }) => costId === "salary:9" && salaryPeriod === month), false);
+  });
+  await t.test("salary confirmation rejects a canonical salary already instrumented through a legacy alias", async () => {
+    const day = "2026-12-01";
+    const actions = readers(db, new Map([
+      ["next/cache", { revalidatePath() {} }],
+      ["@/lib/timezone", { localDateIso: () => day }],
+      ["@/lib/route-auth", {
+        requireApiSession: async () => ({ companyId: 1, userId: actor }),
+        requireSessionPermission: async () => {},
+      }],
+    ])).app("administration/obligations/actions");
+    const form = new FormData();
+    for (const [key, value] of Object.entries({
+      intent: "pay", workspaceMonth: "2026-12", salaryCostId: "salary:9", period: month,
+      requestId: crypto.randomUUID(), amount: "50,00", paymentAmount: "50,00", date: day,
+      accountId: "1", expectedBaseCents: "5000", earlyPaymentConfirmed: "on",
+    })) form.set(key, value);
+    const result = await actions.confirmSalaryAction({}, form);
+    assert.equal(result.status, "error");
+    assert.match(result.message, /confirmado|instrumentado|obligación/i);
+    assert.equal((await db.query("SELECT COUNT(*)::int AS count FROM admin_cost_obligations WHERE empresa_id=1 AND cost_id='salary:9' AND month=$1", [month])).rows[0].count, 0);
+  });
   await t.test("a pre-ledger database still protects explicitly named salaries", async () => {
     await db.exec("RESET ROLE; ALTER TABLE admin_monthly_cost_ledger RENAME TO unavailable; SET ROLE starlim_app");
     try {

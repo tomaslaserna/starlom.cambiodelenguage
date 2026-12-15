@@ -12,6 +12,7 @@ import {
 } from "./finance";
 import { shiftMonthKey } from "./month-range";
 import { hasContractInstallments, readContractCostItems, readMonthlyCostLedger } from "./monthly-cost-ledger";
+import { salaryCostAliases } from "./monthly-cost-erp-domain";
 import { readCostMonth, type CostMonthRow } from "./monthly-costs";
 import { listScheduledOperatingCosts } from "./profitability";
 import type { Period } from "./period-range";
@@ -336,7 +337,9 @@ async function unifiedObligations(
              ON c.empresa_id=m.empresa_id AND c.profile_id=m.profile_id
           WHERE m.empresa_id=$1 AND m.tipo IN ('pago','retiro') AND m.monto<>0`, [companyId]);
       const excluded = new Set(rows.map(row => row.period + ":" + (row.employee ?? "")));
-      for (const cost of costs) if (!cost.cancelled) excluded.add(cost.month + ":" + cost.costId);
+      for (const cost of costs) if (!cost.cancelled) {
+        for (const costId of salaryCostAliases(ledger.state, cost.costId)) excluded.add(cost.month + ":" + costId);
+      }
       for (let earned = ledger.state.baselineMonth; earned < month; earned = shiftMonthKey(earned, 1)) {
         if (excluded.has(earned + ":")) continue;
         for (const row of readCostMonth(ledger.state, earned).rows) {

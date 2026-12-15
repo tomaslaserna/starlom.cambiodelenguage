@@ -2,7 +2,7 @@ import { auditedCommand } from "./administration-daily-core.ts";
 import { dailyDate } from "./administration-daily-inputs.ts";
 import { createCostObligation, payCostObligation, type CostSql } from "./cost-obligations-core.ts";
 import { monthRange } from "./month-range.ts";
-import type { ErpCostState } from "./monthly-cost-erp-domain.ts";
+import { salaryCostAliases, type ErpCostState } from "./monthly-cost-erp-domain.ts";
 import { readCostMonth } from "./monthly-costs.ts";
 
 export const SALARY_CONFIRMATION_AUDIT_ACTION = "administration.daily.salary-confirmation";
@@ -95,10 +95,11 @@ export async function confirmSalaryObligation(
       if (row.amountCents !== input.expectedBaseCents)
         throw Error("La estimación del sueldo cambió. Actualizá antes de confirmar");
 
+      const aliases = salaryCostAliases(ledger.state, input.salaryCostId);
       const { rows: existing } = await tx.query(
         `SELECT id FROM admin_cost_obligations
-          WHERE empresa_id=$1 AND cost_id=$2 AND month=$3 AND cancelled_at IS NULL`,
-        [companyId, input.salaryCostId, input.period],
+          WHERE empresa_id=$1 AND cost_id=ANY($2::text[]) AND month=$3 AND cancelled_at IS NULL`,
+        [companyId, aliases, input.period],
       );
       if (existing.length) throw Error("El sueldo de este período ya está confirmado. Actualizá las obligaciones");
 
