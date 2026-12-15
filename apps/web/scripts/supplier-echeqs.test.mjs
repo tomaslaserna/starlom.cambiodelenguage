@@ -1,0 +1,234 @@
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { after, before, beforeEach, test } from "node:test";
+import { PGlite } from "@electric-sql/pglite";
+import ts from "typescript";
+import { obligationFixtureSql } from "../src/lib/cost-obligations-fixture.ts";
+import { supplierFixtureSql } from "../src/lib/supplier-payments-fixture.ts";
+import { clearOutgoingEcheq } from "../src/lib/administration-daily-core.ts";
+import { assertObligationUninstrumented } from "../src/lib/cost-obligations-core.ts";
+import { writeSupplierPayment } from "../src/lib/supplier-payments-core.ts";
+import {
+  issueSupplierEcheq, proposeSupplierEcheqAllocations, reverseSupplierEcheq,
+} from "../src/lib/supplier-echeqs.ts";
+
+const db = new PGlite();
+const actor = "11111111-1111-4111-8111-111111111111";
+const supplierId = "33333333-3333-4333-8333-333333333333";
+const older = "44444444-4444-4444-8444-444444444444";
+const newer = "44444444-4444-4444-8444-444444444443";
+const unrelated = crypto.randomUUID();
+const today = "2026-12-15";
+const rows = async (query, values) => (await db.query(query, values)).rows;
+const allocations = [
+  { purchaseId: older, amountCents: 2000, expectedOpenCents: 8000 },
+  { purchaseId: newer, amountCents: 7001, expectedOpenCents: 9000 },
+];
+const issueInput = {
+  supplierId, requestId: crypto.randomUUID(), accountId: "1", chequeNumber: "0004",
+  dueDate: "2026-12-20", currency: "ARS", amountCents: 9001, allocations,
+};
+const issue = (changes = {}) => db.transaction(tx =>
+  issueSupplierEcheq(tx, 1, actor, { ...issueInput, ...changes }, today));
+const reverse = (echeqId, status, requestId = crypto.randomUUID()) => db.transaction(tx =>
+  reverseSupplierEcheq(tx, 1, actor, { requestId, echeqId, status, reason: "Banco avisó por teléfono" }, today));
+const clear = (echeqId, allowNegativeConfirmed = false) => db.transaction(tx =>
+  clearOutgoingEcheq(tx, 1, actor, { echeqId, settlementDate: today, allowNegativeConfirmed }, today));
+const paid = async () => (await rows(`SELECT (paid_amount*100)::int cents FROM purchases
+  WHERE empresa_id=1 AND supplier_id=$1 AND status='recibida' ORDER BY purchase_date`, [supplierId])).map(r => r.cents);
+const movements = () => rows("SELECT direction,amount,source_type,source_id FROM admin_treasury_movements WHERE id<>10");
+
+before(async () => {
+  await db.exec(obligationFixtureSql + supplierFixtureSql);
+  const directory = new URL("../../../supabase/migrations/", import.meta.url);
+  const files = readdirSync(directory);
+  for (const suffix of [
+    "harden_node_runtime_tenant_isolation", "outgoing_echeqs", "monthly_cost_obligations",
+    "unified_supplier_payments", "administration_payment_lifecycle", "administration_daily_workspace",
+    "administration_contracts_supplier_echeqs",
+  ]) {
+    const file = files.find(name => name.endsWith("_" + suffix + ".sql"));
+    assert.ok(file, suffix);
+    await db.exec(readFileSync(new URL(file, directory), "utf8"));
+  }
+  await db.exec(`SELECT set_config('app.current_empresa_id','1',false);
+    INSERT INTO admin_treasury_accounts(id,empresa_id,name,account_type,currency)
+    VALUES(5,1,'Banco USD','bank','USD');
+    INSERT INTO admin_cost_obligations(id,empresa_id,cost_id,month,concept,amount_cents,due_date,source_revision)
+    VALUES('${supplierId}',1,'salary:9','2026-12','Sueldo',500,'2026-12-31',0);
+    INSERT INTO suppliers VALUES ('${unrelated}',1,'Otro proveedor');
+    INSERT INTO purchases(id,empresa_id,supplier_id,total_amount,paid_amount,purchase_date,status)
+    VALUES ('${newer}',1,'${supplierId}',90,0,'2026-11-07','recibida'),
+      ('${unrelated}',1,'${unrelated}',80,0,'2026-11-01','recibida'),
+      (gen_random_uuid(),1,'${supplierId}',80,0,'2026-11-01','cancelada'),
+      (gen_random_uuid(),1,'${supplierId}',80,0,'2026-11-01','pendiente');
+  `);
+});
+after(() => db.close());
+beforeEach(() => db.exec(`
+  RESET ROLE;
+  TRUNCATE audit_log, admin_outgoing_echeqs, payments, current_account_movements,
+    admin_finance_monthly_closures CASCADE;
+  DELETE FROM admin_treasury_movements WHERE id<>10;
+  UPDATE purchases SET total_amount=100,paid_amount=20,status='recibida' WHERE id='${older}';
+  UPDATE purchases SET paid_amount=0,status='recibida' WHERE id='${newer}';
+  SET ROLE starlim_app;
+`));
+
+test("FIFO proposes only open received purchases in ARS, in purchase order, without writing", async () => {
+  const propose = (amount, currency = "ARS") => proposeSupplierEcheqAllocations(db, 1, supplierId, amount, currency);
+  assert.deepEqual(await propose(9001), [
+    { ...allocations[0], amountCents: 8000 }, { ...allocations[1], amountCents: 1001 },
+  ]);
+  assert.deepEqual(await propose(1), [{ ...allocations[0], amountCents: 1 }]);
+  await assert.rejects(propose(17001), /supera/i);
+  await assert.rejects(propose(500, "USD"), /ARS|pesos/i);
+  await assert.rejects(proposeSupplierEcheqAllocations(db, 2, supplierId, 1, "ARS"));
+  assert.deepEqual(await paid(), [2000, 0]);
+});
+
+test("operator-edited allocations settle the ledger once on simultaneous retries, without cash", async () => {
+  const [first, retry] = await Promise.all([issue(), issue()]);
+  assert.deepEqual(first, retry);
+  await assert.rejects(issue({ chequeNumber: "99" }), /reintento/i);
+  assert.deepEqual(await paid(), [4000, 7001]);
+  assert.deepEqual(await rows("SELECT source_type,source_id,currency,amount FROM admin_outgoing_echeqs"),
+    [{ source_type: "supplier", source_id: supplierId, currency: "ARS", amount: "90.01" }]);
+  assert.deepEqual(await rows("SELECT purchase_id,(debit*100)::int cents,credit::int FROM current_account_movements ORDER BY debit"),
+    [{ purchase_id: older, cents: 2000, credit: 0 }, { purchase_id: newer, cents: 7001, credit: 0 }]);
+  assert.deepEqual(await movements(), []);
+  assert.deepEqual(await rows("SELECT id FROM payments WHERE entity_type='pago'"), []);
+  await assertObligationUninstrumented(db, 1, supplierId);
+});
+
+test("invalid selections, stale balances, other suppliers, non-ARS, non-bank and closed months are atomic", async () => {
+  for (const patch of [
+    { amountCents: 9000 }, { amountCents: 9002 }, { currency: "USD" }, { accountId: "2" },
+    { accountId: "3" }, { accountId: "4" }, { accountId: "5" }, { supplierId: unrelated },
+    { allocations: [] }, { allocations: [{ ...allocations[0], amountCents: 9001 }] },
+    { allocations: [allocations[0], { ...allocations[1], purchaseId: older }] },
+    { allocations: [allocations[0], { ...allocations[1], expectedOpenCents: 10000 }] },
+    { allocations: [{ ...allocations[0], purchaseId: unrelated }, allocations[1]] },
+  ]) await assert.rejects(issue(patch), JSON.stringify(patch));
+  await db.exec("INSERT INTO admin_finance_monthly_closures(empresa_id,month,status) VALUES(1,'2026-12-01','closed')");
+  await assert.rejects(issue(), /cerrado/i);
+  assert.deepEqual(await paid(), [2000, 0]);
+  assert.deepEqual(await rows("SELECT id FROM admin_outgoing_echeqs"), []);
+  assert.deepEqual(await rows("SELECT id FROM current_account_movements"), []);
+});
+
+test("two independent issues cannot use the same open balances", async () => {
+  const results = await Promise.allSettled([issue(), issue({ requestId: crypto.randomUUID(), chequeNumber: "5" })]);
+  assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
+  assert.match(results.find(r => r.status === "rejected").reason.message, /saldo/i);
+  assert.deepEqual(await paid(), [4000, 7001]);
+});
+
+test("clearing a supplier sharing an ID with a salary only debits its own bank once", async () => {
+  const { id } = await issue();
+  await assert.rejects(clear(id), /saldo/i);
+  await Promise.all([clear(id, true), clear(id, true)]);
+  await assert.rejects(reverse(id, "returned"), /procesado|debitado/i);
+  assert.deepEqual(await paid(), [4000, 7001]);
+  assert.deepEqual(await movements(), [{ direction: "outflow", amount: "90.01", source_type: "outgoing_echeq_clearing", source_id: id }]);
+  assert.equal((await rows("SELECT id FROM current_account_movements")).length, 2);
+});
+
+for (const status of ["returned", "cancelled"]) {
+  test(status + " restores exact allocations, preserving a later partial payment and immutable history", async () => {
+    const { id } = await issue();
+    if (status === "returned") await db.exec("UPDATE admin_outgoing_echeqs SET status='accepted'");
+    const snapshot = await rows("SELECT * FROM admin_outgoing_echeq_allocations ORDER BY purchase_id");
+    assert.deepEqual(snapshot.map(a => Number(a.amount_cents)), [7001, 2000]);
+    await db.transaction(tx => writeSupplierPayment(tx, 1, actor, {
+      intent: "pay", purchaseId: newer, requestId: crypto.randomUUID(), date: today,
+      amountCents: 499, expectedPaidCents: 7001, accountId: "1", allowNegativeConfirmed: true,
+    }, today));
+    const cash = await movements();
+    const key = crypto.randomUUID();
+    await reverse(id, status, key);
+    await reverse(id, status, key);
+    await assert.rejects(reverse(id, status));
+    await assert.rejects(clear(id, true));
+    assert.deepEqual(await paid(), [2000, 499]);
+    assert.deepEqual(await movements(), cash);
+    assert.deepEqual(await rows("SELECT status FROM admin_outgoing_echeqs"), [{ status }]);
+    assert.deepEqual(await rows("SELECT * FROM admin_outgoing_echeq_allocations ORDER BY purchase_id"), snapshot);
+    assert.deepEqual(await rows("SELECT (credit*100)::int cents FROM current_account_movements WHERE credit>0 ORDER BY credit"),
+      [{ cents: 2000 }, { cents: 7001 }]);
+  });
+}
+
+test("a changed purchase blocks the entire reversal with an actionable error", async () => {
+  const { id } = await issue();
+  await db.query("UPDATE purchases SET paid_amount=19 WHERE id=$1", [older]);
+  await assert.rejects(reverse(id, "cancelled"), /revisá.*compra/i);
+  assert.deepEqual(await paid(), [1900, 7001]);
+  assert.deepEqual(await rows("SELECT status FROM admin_outgoing_echeqs"), [{ status: "issued" }]);
+  assert.deepEqual(await rows("SELECT credit FROM current_account_movements WHERE credit>0"), []);
+});
+
+test("supplier instruments missing allocations cannot clear or reverse", async () => {
+  const [{ id }] = await rows(`INSERT INTO admin_outgoing_echeqs
+    (empresa_id,cheque_number,beneficiary,account_id,due_date,amount,created_by,source_type,source_id,currency)
+    VALUES(1,'8','Proveedor',1,$1,10,$2,'supplier',$3,'ARS') RETURNING id::text`, [today, actor, supplierId]);
+  await assert.rejects(clear(id, true), /imputaciones/i);
+  await assert.rejects(reverse(id, "returned"), /imputaciones/i);
+  assert.deepEqual(await movements(), []);
+});
+
+test("a second instrument against the residual balance survives reversal of the first", async () => {
+  const { id } = await issue();
+  const next = await issue({ requestId: crypto.randomUUID(), chequeNumber: "5", amountCents: 1999,
+    allocations: [{ purchaseId: newer, expectedOpenCents: 1999, amountCents: 1999 }] });
+  await reverse(id, "cancelled");
+  assert.deepEqual(await paid(), [2000, 1999]);
+  await clear(next.id, true);
+  assert.deepEqual(await paid(), [2000, 1999]);
+});
+
+test("finance requires both write permissions for commercial changes and treasury for debit", async () => {
+  const source = readFileSync(new URL("../src/lib/finance.ts", import.meta.url), "utf8");
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const finance = {};
+  const dependencies = {
+    "@/lib/route-auth": {
+      ADMIN_TREASURY_WRITE_PERMISSION: "treasury",
+      ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION: "payables",
+      requireSessionPermission: async (session, keys) => {
+        if (!keys.some(k => session.permissions.includes(k))) throw Error("Sin permiso");
+      },
+      sessionAllows: async () => false,
+    },
+    "@/lib/db": {
+      withCompanyContext: (_, fn) => db.transaction(fn),
+      queryWithCompanyContext: (_, sql, params) => sql.includes("FROM admin_outgoing_echeqs")
+        ? db.query(sql, params) : { rows: [] },
+    },
+    "@/lib/treasury-read": { readTreasuryAccounts: async () => [] },
+    "@/lib/timezone": { localDateIso: () => today },
+    "./administration-daily-core": { clearOutgoingEcheq },
+    "./supplier-echeqs": { issueSupplierEcheq, reverseSupplierEcheq },
+  };
+  Function("require", "exports", compiled)(name => dependencies[name] ?? {}, finance);
+  const session = { companyId: 1, userId: actor, permissions: ["treasury", "payables"] };
+  for (const permissions of [["treasury"], ["payables"]]) {
+    const restricted = { ...session, permissions };
+    await assert.rejects(finance.issueSupplierEcheqForSession(restricted, issueInput), /permiso/);
+    await assert.rejects(finance.reverseSupplierEcheqForSession(restricted, {}), /permiso/);
+  }
+  const { id } = await finance.issueSupplierEcheqForSession(session, issueInput);
+  await db.query(`INSERT INTO admin_outgoing_echeqs
+    (empresa_id,cheque_number,beneficiary,account_id,due_date,amount,currency)
+    VALUES(1,'99','Exterior',5,$1,15,'USD')`, [today]);
+  const balances = await finance.getTreasuryBalances(1);
+  assert.equal(balances.meta.outgoingEchecks, 90.01);
+  assert.equal(balances.outgoingEchecks.find(e => e.id === id).sourceId, supplierId);
+  assert.equal(balances.outgoingEchecks.find(e => e.number === "99").currency, "USD");
+  const debit = { echeqId: id, settlementDate: today, allowNegativeConfirmed: true };
+  await assert.rejects(finance.settleOutgoingEcheq({ ...session, permissions: ["payables"] }, debit), /permiso/);
+  await finance.settleOutgoingEcheq({ ...session, permissions: ["treasury"] }, debit);
+  assert.equal((await movements()).length, 1);
+});

@@ -1,5 +1,8 @@
 import { clearOutgoingEcheq, recordTreasuryMovement } from './administration-daily-core';
 import type { OutgoingClearInput } from './administration-daily-inputs';
+import {
+  issueSupplierEcheq, reverseSupplierEcheq, type IssueSupplierEcheqInput, type ReverseSupplierEcheqInput,
+} from "./supplier-echeqs";
 import { readMonthlyExpenseObligations } from '@/lib/cost-obligations';
 import { readCostMonth } from '@/lib/monthly-costs';
 import { readTreasuryAccounts } from "@/lib/treasury-read";
@@ -18,7 +21,10 @@ import {
   type SalaryPlanInput,
 } from "@/lib/finance-inputs";
 import { parsePagination } from "@/lib/pagination";
-import { ADMIN_SALARIES_WRITE_PERMISSION, sessionAllows } from "@/lib/route-auth";
+import {
+  ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION, ADMIN_SALARIES_WRITE_PERMISSION, ADMIN_TREASURY_WRITE_PERMISSION,
+  requireSessionPermission, sessionAllows,
+} from "@/lib/route-auth";
 import { SALARY_CONFIRMATION_AUDIT_ACTION } from "@/lib/salary-obligations";
 import { periodBounds, type Period } from "@/lib/period-range";
 import { localDateIso } from "@/lib/timezone";
@@ -291,6 +297,9 @@ export async function getTreasuryBalances(companyId: number) {
       beneficiary_cuit: string;
       account_id: string;
       account_name: string;
+      currency: string;
+      source_type: string | null;
+      source_id: string | null;
       due_date: string;
       amount: string;
       status: string;
@@ -299,6 +308,8 @@ export async function getTreasuryBalances(companyId: number) {
       companyId,
       `SELECT cheque.id::text, cheque.cheque_number, cheque.beneficiary,
               cheque.beneficiary_cuit, cheque.account_id::text,
+              COALESCE(to_jsonb(cheque)->>'currency',account.currency) AS currency,
+              to_jsonb(cheque)->>'source_type' AS source_type, to_jsonb(cheque)->>'source_id' AS source_id,
               account.name AS account_name, cheque.due_date::text,
               cheque.amount::text, cheque.status, cheque.notes
          FROM admin_outgoing_echeqs cheque
@@ -342,6 +353,9 @@ export async function getTreasuryBalances(companyId: number) {
     number: row.cheque_number,
     beneficiary: row.beneficiary,
     beneficiaryCuit: row.beneficiary_cuit,
+    currency: row.currency,
+    sourceType: row.source_type,
+    sourceId: row.source_id,
     accountId: row.account_id,
     accountName: row.account_name,
     dueDate: row.due_date,
@@ -349,7 +363,9 @@ export async function getTreasuryBalances(companyId: number) {
     status: row.status,
     notes: row.notes,
   }));
-  const outgoingEcheckBalance = outgoingEchecks.reduce((sum, item) => sum + item.amount, 0);
+  const outgoingEcheckBalance = outgoingEchecks
+    .filter(item => item.currency === "ARS")
+    .reduce((sum, item) => sum + item.amount, 0);
 
   return {
     accounts,
@@ -862,7 +878,25 @@ export async function settleEcheq(session: AuthSession, input: {
   });
 }
 
+async function requireSupplierEcheqWrite(session: AuthSession) {
+  await requireSessionPermission(session, [ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION]);
+  await requireSessionPermission(session, [ADMIN_TREASURY_WRITE_PERMISSION]);
+}
+
+export async function issueSupplierEcheqForSession(session: AuthSession, input: IssueSupplierEcheqInput) {
+  await requireSupplierEcheqWrite(session);
+  return withCompanyContext(session.companyId, tx =>
+    issueSupplierEcheq(tx, session.companyId, session.userId, input));
+}
+
+export async function reverseSupplierEcheqForSession(session: AuthSession, input: ReverseSupplierEcheqInput) {
+  await requireSupplierEcheqWrite(session);
+  return withCompanyContext(session.companyId, tx =>
+    reverseSupplierEcheq(tx, session.companyId, session.userId, input));
+}
+
 export async function settleOutgoingEcheq(session: AuthSession, input: OutgoingClearInput) {
+  await requireSessionPermission(session, [ADMIN_TREASURY_WRITE_PERMISSION]);
   const canWriteSalaries = await sessionAllows(session, [ADMIN_SALARIES_WRITE_PERMISSION]);
   return withCompanyContext(session.companyId, (tx) =>
     clearOutgoingEcheq(tx, session.companyId, session.userId, input, localDateIso(), canWriteSalaries),

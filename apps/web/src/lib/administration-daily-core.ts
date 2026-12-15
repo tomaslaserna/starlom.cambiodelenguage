@@ -401,6 +401,15 @@ export async function clearOutgoingEcheq(
     throw Error("La moneda del E-cheq debe coincidir con la cuenta y la obligación");
   const cents = Number(cheque.amount_cents);
   if (!Number.isSafeInteger(cents)) throw Error("Importe de E-cheq inválido");
+  if (cheque.source_type === "supplier") {
+    const { rows: [allocation] } = await tx.query<{ matched: boolean }>(
+      `SELECT SUM(amount_cents)=$3::numeric AS matched FROM admin_outgoing_echeq_allocations
+        WHERE empresa_id=$1 AND echeq_id=$2 AND currency='ARS'`,
+      [companyId, input.echeqId, cents],
+    );
+    if (accountCurrency !== "ARS" || !allocation.matched)
+      throw Error("Revisá las imputaciones del E-cheq del proveedor antes de debitar");
+  }
   await assertTreasuryFunds(
     tx,
     companyId,
