@@ -33,7 +33,7 @@ const createInput = z.strictObject({
   resultCategory: z.string().trim().min(1).max(150),
   treatment: z.enum(["expense", "debt_amortization", "financial_only"]),
   plannedAccountId: z.string().regex(/^[1-9]\d*$/).nullable().default(null),
-  notes: z.string().trim().max(2000).default(""),
+  notes: z.string().trim().min(1).max(2000),
   status: z.enum(["active", "draft"]).default("active"),
 });
 const reviseInput = z.strictObject({

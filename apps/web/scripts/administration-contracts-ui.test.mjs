@@ -172,6 +172,21 @@ test("creation renders the required contract fields and no automatic adjustment 
   assert.doesNotMatch(markup, /name="[^"]*(?:ipc|index|formula|percent)/i);
 });
 
+test("creation has no preselected first unpaid installment", async () => {
+  const markup = await setup().page({ new: "1" });
+  const control = markup.match(/<input\b[^>]*\bname="nextUnpaidNumber"[^>]*>/)?.[0];
+  assert.ok(control);
+  assert.match(control, /\brequired=""/);
+  assert.equal(control.match(/\bvalue="([^"]*)"/)?.[1] ?? "", "");
+});
+
+test("creation requires the notes field", async () => {
+  const markup = await setup().page({ new: "1" });
+  const control = markup.match(/<textarea\b[^>]*\bname="notes"[^>]*>/)?.[0];
+  assert.ok(control);
+  assert.match(control, /\brequired=""/);
+});
+
 test("the loan panel shows capital and interest, the effective installment, and immutable history", async () => {
   const { page } = setup();
   const markup = await page({ contract: contractId });
@@ -188,22 +203,63 @@ function loanForm() {
   for (const [key, value] of Object.entries({
     requestId, name: loan.name, kind: "loan", counterparty: loan.counterparty, startDate: loan.startDate, firstDueDate: loan.firstDueDate,
     installmentCount: "3", nextUnpaidNumber: "2", dueDay: "20", amount: "1.500,00", principal: "1.200,00", interest: "300,00",
-    currency: "USD", treatment: "debt_amortization", resultCategory: "Intereses",
+    currency: "USD", treatment: "debt_amortization", resultCategory: "Intereses", notes: `  ${loan.notes}  `,
   })) form.set(key, value);
   return form;
 }
 
-test("create submits exact cents and uses the authenticated company and request ID", async () => {
+test("create submits exact cents and trims notes under the authenticated company and request ID", async () => {
   const { events, load, tx } = setup({ commands: { createContract: async (conn, company, user, input) => {
     assert.deepEqual([conn, company, user], [tx, 17, actor]);
     assert.deepEqual([input.requestId, input.amountCents, input.principalCents, input.interestCents, input.nextUnpaidNumber],
       [requestId, 150000, 120000, 30000, 2]);
+    assert.equal(input.notes, loan.notes);
     return { contractId };
   } } });
   const result = await load("actions").createContractAction({}, loanForm());
   assert.equal(result.contractId, contractId);
   assert.ok(events.includes("/administration/contracts"));
   assert.ok(events.includes("/administration/obligations"));
+});
+
+test("a backdated contract requires an explicit valid first unpaid installment", async () => {
+  const submitted = [];
+  const { load } = setup({ commands: { createContract: async (_tx, _company, _actor, input) => {
+    submitted.push(input.nextUnpaidNumber);
+    return { contractId };
+  } } });
+  const { createContractAction } = load("actions");
+  for (const value of [undefined, "", " ", "0", "-1", "1.5"]) {
+    const form = loanForm();
+    if (value === undefined) form.delete("nextUnpaidNumber");
+    else form.set("nextUnpaidNumber", value);
+    const state = await createContractAction({}, form);
+    assert.match(state.error, /próxima cuota impaga/i);
+  }
+  assert.deepEqual(submitted, []);
+  for (const number of ["1", "2"]) {
+    const form = loanForm();
+    form.set("nextUnpaidNumber", number);
+    assert.equal((await createContractAction({}, form)).contractId, contractId);
+  }
+  assert.deepEqual(submitted, [1, 2]);
+});
+
+test("create rejects missing, empty and whitespace-only notes before calling the contract command", async () => {
+  let commands = 0;
+  const { load } = setup({ commands: { createContract: async () => {
+    commands++;
+    return { contractId };
+  } } });
+  const { createContractAction } = load("actions");
+  for (const notes of [undefined, "", " \t\n "]) {
+    const form = loanForm();
+    if (notes === undefined) form.delete("notes");
+    else form.set("notes", notes);
+    const result = await createContractAction({}, form);
+    assert.match(result.error ?? "", /notas/i, `Notes value: ${JSON.stringify(notes)}`);
+  }
+  assert.equal(commands, 0);
 });
 
 test("rejects unauthorized writes before entering a transaction", async () => {

@@ -129,6 +129,8 @@ async function run(
 
 export async function createContractAction(state: ContractActionState, form: FormData) {
   return run(state, form, "Contrato registrado.", async (tx, company, actor, requestId) => {
+    const notes = text(form, "notes");
+    if (!notes) throw new InvalidContractField("Ingresá las notas del contrato.");
     const { contractId } = await createContract(tx, company, actor, {
       requestId,
       name: text(form, "name"),
@@ -144,7 +146,7 @@ export async function createContractAction(state: ContractActionState, form: For
       resultCategory: text(form, "resultCategory"),
       treatment: text(form, "treatment") as CreateContractInput["treatment"],
       plannedAccountId: text(form, "plannedAccountId") || null,
-      notes: text(form, "notes"),
+      notes,
       status: (text(form, "status") || "active") as CreateContractInput["status"],
       ...amounts(form),
     });

@@ -18,6 +18,7 @@ const loan = {
   name: "Préstamo", kind: "loan", treatment: "debt_amortization", resultCategory: "Financieros",
   startDate: "2026-12-01", firstDueDate: "2027-01-31", dueDay: 31, installmentCount: 6,
   nextUnpaidNumber: 1, amountCents: 12000, principalCents: 9000, interestCents: 3000, currency: "ARS",
+  notes: "Préstamo para equipamiento",
 };
 
 before(async () => {
@@ -69,7 +70,7 @@ test("create retries preserve a single company-scoped schedule and validate acco
   await assert.rejects(create({ currency: "USD", plannedAccountId: "1" }));
   await assert.rejects(create({ treatment: "expense" }));
   await assert.rejects(create({ principalCents: 8999 }));
-  await assert.rejects(create({ nextUnpaidNumber: undefined }));
+  for (const number of [undefined, 0, -1, 1.5, 7]) await assert.rejects(create({ nextUnpaidNumber: number }));
   await assert.rejects(create({ startDate: "2027-02-01" }));
   assert.deepEqual(await readContracts(db, 2), []);
   const rows = await readContracts(db, 1);
@@ -79,6 +80,16 @@ test("create retries preserve a single company-scoped schedule and validate acco
     [result.contractId, "Préstamo", "1", "Banco", "active", 6]);
   assert.equal(row.schedule[0].obligationId, null);
   assert.equal(row.schedule[5].dueDate, "2027-06-30");
+});
+
+test("contract creation requires notes after trimming whitespace", async () => {
+  for (const notes of [undefined, "", " \t\n "]) {
+    await assert.rejects(create({ notes }), (error) => error.issues?.some((issue) => issue.path[0] === "notes"),
+      `Notes value: ${JSON.stringify(notes)}`);
+  }
+  assert.deepEqual(await readContracts(db, 1), []);
+  await create({ notes: "  Cuotas acordadas con el banco  " });
+  assert.equal((await read()).notes, "Cuotas acordadas con el banco");
 });
 
 test("concurrent retries include day 30 once, exclude day 31, and never create treasury outflows", async () => {

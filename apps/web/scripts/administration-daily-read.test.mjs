@@ -269,7 +269,7 @@ test("USD contract debt stays separate in both obligation readers and the paymen
     await createContract(tx, 1, actor, {
       name: "Alquiler USD", requestId: crypto.randomUUID(), kind: "rental", treatment: "expense",
       startDate: "2026-11-01", firstDueDate: today, nextUnpaidNumber: 1, dueDay: 24, installmentCount: 2,
-      currency: "USD", amountCents: 7000, resultCategory: "Alquileres",
+      currency: "USD", amountCents: 7000, resultCategory: "Alquileres", notes: "Alquiler en dólares",
     });
     await materializeDueContractInstallments(tx, 1, actor, today);
   });

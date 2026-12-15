@@ -127,8 +127,8 @@ function CreateFields({ id, accounts, kinds, suppliers, today, values }: {
       <Field htmlFor={`${id}-due-day`} label="Día de vencimiento mensual" required>
         <Input defaultValue={values.dueDay} id={`${id}-due-day`} max={31} min={1} name="dueDay" required type="number" />
       </Field>
-      <Field htmlFor={`${id}-next`} label="Próxima cuota impaga" description="En contratos ya iniciados, indicá desde qué cuota hay deuda." required>
-        <Input defaultValue={values.nextUnpaidNumber ?? "1"} id={`${id}-next`} max={1200} min={1} name="nextUnpaidNumber" required type="number" />
+      <Field htmlFor={`${id}-next`} label="Próxima cuota impaga" description="Ingresá 1 si la primera cuota todavía está pendiente." required>
+        <Input defaultValue={values.nextUnpaidNumber} id={`${id}-next`} max={1200} min={1} name="nextUnpaidNumber" required type="number" />
       </Field>
       <Field htmlFor={`${id}-currency`} label="Moneda" required>
         <Input autoCapitalize="characters" id={`${id}-currency`} maxLength={3} name="currency" pattern="[A-Za-z]{3}"
@@ -151,8 +151,12 @@ function CreateFields({ id, accounts, kinds, suppliers, today, values }: {
         </Select>
       </Field> : null}
     </div>
-    <Field htmlFor={`${id}-notes`} label="Notas">
-      <Textarea defaultValue={values.notes} id={`${id}-notes`} maxLength={2000} name="notes" rows={3} />
+    <Field htmlFor={`${id}-notes`} label="Notas" required>
+      <Textarea defaultValue={values.notes} id={`${id}-notes`} maxLength={2000} name="notes" required rows={3}
+        onChange={(event) => {
+          const input = event.currentTarget;
+          input.setCustomValidity(input.value && !input.value.trim() ? "Ingresá las notas del contrato." : "");
+        }} />
     </Field>
   </>;
 }
