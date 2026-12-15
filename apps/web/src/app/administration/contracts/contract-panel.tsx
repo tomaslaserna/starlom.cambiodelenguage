@@ -2,7 +2,10 @@
 
 import Link from "next/link";
 import { useActionState, useId, useState, type ReactNode } from "react";
-import { Button, Field, Input, Select, Textarea } from "@/components/ui";
+import {
+  Button, DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeader, DataTableRow,
+  Field, Input, Select, Textarea,
+} from "@/components/ui";
 import type { ContractInstallmentRow, ContractRow } from "@/lib/administration-contracts";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
 import { cancelContractAction, createContractAction, reviseContractAction, type ContractActionState } from "./actions";
@@ -290,26 +293,33 @@ export function ContractPanel({ closeHref, contract, counterparty, next, planned
 
     <section aria-labelledby="contract-schedule-heading" className="min-w-0">
       <h3 className="mb-2 font-bold" id="contract-schedule-heading">Cronograma</h3>
-      {contract.schedule.length ? <div className="overflow-x-auto rounded-lg border border-[color:var(--border)]" role="region"
-        aria-labelledby="contract-schedule-heading" tabIndex={0}>
-        <table className="w-full text-left text-sm">
-          <thead className="bg-[color:var(--background)]">
-            <tr>{["Cuota", "Vencimiento", "Importe", ...(loan ? ["Capital", "Interés"] : []), ...(paid ? ["Pagado"] : []), "Estado"]
-              .map((label) => <th className="whitespace-nowrap px-3 py-2" key={label} scope="col">{label}</th>)}</tr>
-          </thead>
-          <tbody>{contract.schedule.map((item) => <tr className="border-t border-[color:var(--border)] tabular-nums" key={item.number}>
-            <th className="px-3 py-2 font-semibold" scope="row">{item.number}</th>
-            <td className="whitespace-nowrap px-3 py-2">{formatDate(item.dueDate)}</td>
-            <td className="whitespace-nowrap px-3 py-2">{money(item.amountCents)}</td>
+      {contract.schedule.length ? <DataTable minWidth="100%" tableLabel="Cronograma de cuotas"
+        tableProps={{ className: "whitespace-nowrap", tabIndex: 0 }}>
+        <DataTableHeader>
+          <DataTableRow>
+            <DataTableHead>Cuota</DataTableHead>
+            <DataTableHead>Vencimiento</DataTableHead>
+            <DataTableHead align="right">Importe</DataTableHead>
             {loan ? <>
-              <td className="whitespace-nowrap px-3 py-2">{money(item.principalCents)}</td>
-              <td className="whitespace-nowrap px-3 py-2">{money(item.interestCents)}</td>
+              <DataTableHead align="right">Capital</DataTableHead>
+              <DataTableHead align="right">Interés</DataTableHead>
             </> : null}
-            {paid ? <td className="whitespace-nowrap px-3 py-2">{money(item.paidCents)}</td> : null}
-            <td className="whitespace-nowrap px-3 py-2">{scheduleStatuses[item.status]}</td>
-          </tr>)}</tbody>
-        </table>
-      </div> : <p className="text-sm text-[color:var(--muted)]">Sin cuotas generadas.</p>}
+            {paid ? <DataTableHead align="right">Pagado</DataTableHead> : null}
+            <DataTableHead>Estado</DataTableHead>
+          </DataTableRow>
+        </DataTableHeader>
+        <DataTableBody>{contract.schedule.map((item) => <DataTableRow key={item.number}>
+          <DataTableHead scope="row">{item.number}</DataTableHead>
+          <DataTableCell>{formatDate(item.dueDate)}</DataTableCell>
+          <DataTableCell align="right">{money(item.amountCents)}</DataTableCell>
+          {loan ? <>
+            <DataTableCell align="right">{money(item.principalCents)}</DataTableCell>
+            <DataTableCell align="right">{money(item.interestCents)}</DataTableCell>
+          </> : null}
+          {paid ? <DataTableCell align="right">{money(item.paidCents)}</DataTableCell> : null}
+          <DataTableCell>{scheduleStatuses[item.status]}</DataTableCell>
+        </DataTableRow>)}</DataTableBody>
+      </DataTable> : <p className="text-sm text-[color:var(--muted)]">Sin cuotas generadas.</p>}
     </section>
 
     <section aria-labelledby="contract-history-heading">

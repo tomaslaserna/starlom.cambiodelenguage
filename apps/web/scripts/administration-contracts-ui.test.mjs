@@ -190,6 +190,8 @@ test("creation requires the notes field", async () => {
 test("the loan panel shows capital and interest, the effective installment, and immutable history", async () => {
   const { page } = setup();
   const markup = await page({ contract: contractId });
+  assert.match(markup, /data-data-table[^>]*>[\s\S]*?overflow-x-auto[\s\S]*?<table[^>]*aria-label="Cronograma de cuotas"/);
+  assert.match(markup, /<th[^>]*scope="row"[^>]*>2<\/th>/);
   assert.match(markup, /name="principal"/);
   assert.match(markup, /name="interest"/);
   assert.match(markup, /<select[^>]+name="effectiveInstallmentNumber"[^>]*>.*?<option value="3"/);
