@@ -8,7 +8,7 @@ import {
 import { obligationFixtureSql } from "../src/lib/cost-obligations-fixture.ts";
 import { supplierFixtureSql } from "../src/lib/supplier-payments-fixture.ts";
 import { payCostObligation, reverseCostPayment } from "../src/lib/cost-obligations-core.ts";
-import { instrumentObligationWithEcheq } from "../src/lib/administration-daily-core.ts";
+import { clearOutgoingEcheq, instrumentObligationWithEcheq } from "../src/lib/administration-daily-core.ts";
 
 const db = new PGlite();
 const actor = "11111111-1111-4111-8111-111111111111";
@@ -38,7 +38,11 @@ before(async () => {
     GRANT SELECT ON admin_finance_monthly_closures TO starlim_app;
     SELECT set_config('app.current_empresa_id','1',false);
     INSERT INTO admin_treasury_movements(empresa_id,account_id,movement_date,direction,amount,concept)
-    VALUES(1,1,'2026-11-01','inflow',100000,'Saldo inicial')`);
+    VALUES(1,1,'2026-11-01','inflow',100000,'Saldo inicial');
+    INSERT INTO admin_treasury_accounts(id,empresa_id,name,account_type,currency)
+    VALUES(5,1,'Banco USD','bank','USD');
+    INSERT INTO admin_treasury_movements(empresa_id,account_id,movement_date,direction,amount,concept)
+    VALUES(1,5,'2026-11-01','inflow',1000,'Saldo USD')`);
 });
 after(() => db.close());
 beforeEach(() => db.exec(`TRUNCATE admin_contracts, admin_cost_obligations, audit_log,
@@ -206,6 +210,105 @@ test("cancellation suppresses future installments without cancelling any generat
   assert.deepEqual([row.status, row.cancelReason, row.cancelledBy], ["cancelled", input.reason, actor]);
   assert.deepEqual(row.schedule.map(i => [i.status, i.balanceCents]), [["paid", 0], ["pending", 12000]]);
   await assert.rejects(revise(contractId, { effectiveInstallmentNumber: 3 }));
+});
+
+test("a closed first unpaid period is refused while skipped history can be closed", async () => {
+  await db.exec("INSERT INTO admin_finance_monthly_closures(empresa_id,month,status) VALUES(1,'2027-01-01','closed')");
+  await assert.rejects(create(), /cerrado/i);
+  await create({ nextUnpaidNumber: 2 });
+  assert.equal((await readContracts(db, 1)).length, 1);
+});
+
+test("a closed overdue installment isolates its contract and reports the blocked number without losing current debt", async () => {
+  const overdue = await create();
+  await db.exec("INSERT INTO admin_finance_monthly_closures(empresa_id,month,status) VALUES(1,'2027-01-01','closed')");
+  const current = await create({ nextUnpaidNumber: 2 });
+  const result = await materialize("2027-02-01");
+  assert.equal(result.created, 1);
+  assert.equal(result.blocked.length, 1);
+  const [issue] = result.blocked;
+  assert.deepEqual([issue.contractId, issue.number, issue.period], [overdue.contractId, 1, "2027-01"]);
+  assert.match(issue.message, /cerrado/i);
+  assert.deepEqual((await db.query("SELECT contract_id,installment_number FROM admin_contract_installments")).rows,
+    [{ contract_id: current.contractId, installment_number: 2 }]);
+  assert.equal((await materialize("2027-02-01")).existing, 1);
+});
+
+test("runtime correction trigger refuses mismatched obligation source, month, due date or installment period", async () => {
+  const { contractId } = await create();
+  await materialize();
+  const [{ installmentId }] = (await read()).schedule;
+  for (const [field, value] of [
+    ["cost_id", "expense:rent"], ["cost_id", `contract:${crypto.randomUUID()}:1`],
+    ["cost_id", `contract:${contractId}:2`], ["month", "2027-02"], ["due_date", "2027-01-30"],
+  ]) {
+    const original = (await db.query("SELECT " + field + "::text AS value FROM admin_cost_obligations")).rows[0].value;
+    await db.query("UPDATE admin_cost_obligations SET " + field + "=$1", [value]);
+    await db.exec("SET ROLE starlim_app");
+    try {
+      await assert.rejects(revise(contractId, { correctionInstallmentId: installmentId }), /vínculo|abierta/i);
+      assert.deepEqual((await db.query(`SELECT i.amount_cents::int AS installment,o.amount_cents::int AS obligation
+        FROM admin_contract_installments i JOIN admin_cost_obligations o ON o.id=i.obligation_id`)).rows,
+        [{ installment: 12000, obligation: 12000 }]);
+      assert.equal((await read()).revisions.length, 0);
+    } finally {
+      await db.exec("RESET ROLE");
+      await db.query("UPDATE admin_cost_obligations SET " + field + "=$1", [original]);
+    }
+  }
+  await db.exec("UPDATE admin_contract_installments SET period='2027-02'; UPDATE admin_cost_obligations SET month='2027-02'");
+  await assert.rejects(revise(contractId, { correctionInstallmentId: installmentId }), /vínculo|abierta/i);
+});
+
+test("USD debt rejects ARS payments and E-cheqs, and matching accounts pay and clear exactly once", async () => {
+  await create({ currency: "USD" });
+  await materialize();
+  const [{ obligationId }] = (await read()).schedule;
+  await assert.rejects(pay(obligationId, 2000), /USD|moneda/i);
+  await db.transaction(tx => payCostObligation(tx, 1, actor, {
+    obligationId, requestId: crypto.randomUUID(), accountId: "5", date: today, amountCents: 2000, expectedPaidCents: 0,
+  }, today));
+  const issue = accountId => db.transaction(tx => instrumentObligationWithEcheq(tx, 1, actor, {
+    obligationId, requestId: crypto.randomUUID(), accountId, expectedPaidCents: 2000,
+    chequeNumber: "301", beneficiary: "Banco", dueDate: today,
+  }, today));
+  await assert.rejects(issue("1"), /USD|moneda/i);
+  const { id } = await issue("5");
+  assert.deepEqual((await db.query("SELECT currency,amount::text FROM admin_outgoing_echeqs")).rows,
+    [{ currency: "USD", amount: "100.00" }]);
+  const clear = () => db.transaction(tx => clearOutgoingEcheq(tx, 1, actor, { echeqId: id, settlementDate: today }, today));
+  await clear();
+  await clear();
+  assert.deepEqual((await db.query(`SELECT account_id::int,amount::text FROM admin_treasury_movements
+    WHERE account_id=5 AND direction='outflow' ORDER BY id`)).rows,
+    [{ account_id: 5, amount: "20.00" }, { account_id: 5, amount: "100.00" }]);
+});
+
+test("ARS installments reject a USD bank account for payment and issuance", async () => {
+  await create();
+  await materialize();
+  const [{ obligationId }] = (await read()).schedule;
+  const input = { obligationId, requestId: crypto.randomUUID(), accountId: "5", expectedPaidCents: 0 };
+  await assert.rejects(db.transaction(tx => payCostObligation(tx, 1, actor, {
+    ...input, date: today, amountCents: 12000,
+  }, today)), /cuenta.*pesos/i);
+  await assert.rejects(db.transaction(tx => instrumentObligationWithEcheq(tx, 1, actor, {
+    ...input, chequeNumber: "303", beneficiary: "Banco", dueDate: today,
+  }, today)), /cuenta.*pesos/i);
+  assert.equal((await read()).schedule[0].balanceCents, 12000);
+});
+
+test("settlement rechecks linked USD debt against a mismatched legacy instrument without debiting cash", async () => {
+  await create({ currency: "USD" });
+  await materialize();
+  const [{ obligationId }] = (await read()).schedule;
+  const { rows: [{ id }] } = await db.query(`INSERT INTO admin_outgoing_echeqs
+    (empresa_id,cheque_number,beneficiary,account_id,due_date,amount,source_type,source_id)
+    VALUES(1,'302','Banco',1,'2027-01-01',120,'cost_obligation',$1) RETURNING id::text`, [obligationId]);
+  await assert.rejects(db.transaction(tx => clearOutgoingEcheq(tx, 1, actor,
+    { echeqId: id, settlementDate: today }, today)), /USD|moneda/i);
+  assert.equal((await db.query("SELECT status FROM admin_outgoing_echeqs")).rows[0].status, "issued");
+  assert.deepEqual((await db.query("SELECT id FROM admin_treasury_movements WHERE source_type='outgoing_echeq_clearing' AND source_id=$1", [id])).rows, []);
 });
 
 test("completion requires all managed installments and zero balance, and an audited reversal reopens debt", async () => {

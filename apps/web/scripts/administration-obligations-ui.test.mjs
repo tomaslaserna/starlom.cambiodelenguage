@@ -80,6 +80,17 @@ test("Obligations renders unified buckets, linked instruments, filters and inlin
   assert.doesNotMatch(html, /name="allowNegativeConfirmed"/);
 });
 
+test("the payment panel offers only accounts matching the contract currency", () => {
+  const { PaymentPanel } = loadWebModule(resolve(webRoot, "src/app/administration/obligations/payment-panel"));
+  const html = renderToStaticMarkup(createElement(PaymentPanel, {
+    accounts: [{ id: "1", name: "Pesos", currency: "ARS" }, { id: "2", name: "Dólares", currency: "USD" }],
+    row: { ...obligations.rows[3], costId: "contract:demo:1", status: "pending", balance: 100, currency: "USD" },
+    requestId: crypto.randomUUID(), month: "2026-11", today: "2026-11-24",
+  }));
+  assert.match(html, /Dólares · USD/);
+  assert.doesNotMatch(html, /Pesos · ARS/);
+});
+
 test("typed actions dispatch cost, supplier and E-cheq payments and preserve concurrency inputs", async () => {
   const calls = [];
   const permission = { payables: {}, treasury: {}, salary: {} };

@@ -92,9 +92,10 @@ export async function createContract(tx: CostSql, companyId: number, actor: stri
   if (input.startDate > input.firstDueDate) throw Error("La primera cuota no puede ser anterior al inicio");
   if (input.kind === "loan" && input.treatment !== "debt_amortization")
     throw Error("Un préstamo debe amortizar deuda");
-  buildContractSchedule({ ...input, principalCents, interestCents });
+  const [firstUnpaid] = buildContractSchedule({ ...input, principalCents, interestCents });
 
   return auditedCommand(tx, companyId, actor, "administration.daily.contract-create", "admin_contracts", input, async () => {
+    await assertAdministrationWrite(tx, companyId, firstUnpaid.period);
     if (input.plannedAccountId) {
       const [account] = await lockTreasuryAccounts(tx, companyId, [input.plannedAccountId]);
       if (account.currency !== input.currency) throw Error("La cuenta prevista debe tener la misma moneda");
@@ -267,7 +268,6 @@ export async function readContracts(tx: CostSql, companyId: number): Promise<Con
 async function insertInstallment(
   tx: CostSql, companyId: number, actor: string, contract: Header, item: ContractInstallmentRow,
 ) {
-  await assertAdministrationWrite(tx, companyId, item.period);
   // Both unique keys are enforced. A conflict aborts the entire transaction, never leaving an orphan.
   await tx.query(
     `WITH obligation AS (
@@ -285,17 +285,39 @@ async function insertInstallment(
   );
 }
 
+export type ContractMaterializationResult = {
+  created: number;
+  existing: number;
+  blocked?: { contractId: string; number: number; period: string; message: string }[];
+};
+
 /** throughDate is the operational day. Include overdue debt and the next 30 calendar days. */
 export async function materializeDueContractInstallments(
   tx: CostSql, companyId: number, actor: string, throughDate: string,
-): Promise<{ created: number; existing: number }> {
+): Promise<ContractMaterializationResult> {
   dailyDate.parse(throughDate);
   const cutoff = new Date(throughDate + "T00:00:00Z");
   cutoff.setUTCDate(cutoff.getUTCDate() + 30);
   const lastDay = cutoff.toISOString().slice(0, 10);
   await tx.query("SELECT empresa_id FROM admin_monthly_cost_ledger WHERE empresa_id=$1 FOR UPDATE", [companyId]);
-  const totals = { created: 0, existing: 0 };
+  // The ledger lock above serializes this preflight with monthly closing. Check each
+  // contract before writing any of its installments so one closure cannot abort the batch.
+  const closed = await tx.query<{ period: string }>(
+    "SELECT to_char(month,'YYYY-MM') AS period FROM admin_finance_monthly_closures WHERE empresa_id=$1 AND status='closed'",
+    [companyId],
+  );
+  const closedMonths = new Set(closed.rows.map(row => row.period));
+  const totals: ContractMaterializationResult = { created: 0, existing: 0 };
   for (const { contract, generated } of await loadContracts(tx, companyId, true)) {
+    const blocked = contract.schedule.find(item =>
+      !item.installmentId && item.dueDate <= lastDay && closedMonths.has(item.period));
+    if (blocked) {
+      (totals.blocked ??= []).push({
+        contractId: contract.id, number: blocked.number, period: blocked.period,
+        message: `${contract.name} · Cuota ${blocked.number} del mes ${blocked.period}. El mes está cerrado. Revisá la próxima cuota impaga.`,
+      });
+      continue;
+    }
     for (const item of contract.schedule) {
       const snapshot = generated.get(item.number);
       if (!snapshot) {

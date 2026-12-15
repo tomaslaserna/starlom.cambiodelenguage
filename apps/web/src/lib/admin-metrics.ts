@@ -798,7 +798,7 @@ export async function getAccountsPayable(
       id: o.id, provider: o.concept, concept: `Costo de ${o.month}`, total: o.amountCents / 100,
       paid: o.paidCents / 100, balance: o.balanceCents / 100, date: o.dueDate,
       status: o.cancelled ? "cancelled" : o.instrumented ? "instrumented" : o.balanceCents === 0 ? "paid" : o.paidCents ? "partial" : "pendiente",
-      costId: o.costId, scheduledAmount: 0, scheduledDate: null, source: "costo_mensual",
+      costId: o.costId, currency: o.currency, scheduledAmount: 0, scheduledDate: null, source: "costo_mensual",
     })),
     ...issuedCheques.rows.map((row) => ({
       id: row.id,
@@ -880,7 +880,7 @@ export async function getAccountsPayable(
   const balanceByCurrency = new Map<string, number>([["ARS", 0]]);
   for (const item of data) {
     if (item.source === "sueldo") continue;
-    const currency = item.source === "echeq" ? item.currency : "ARS";
+    const currency = item.source === "echeq" || item.source === "costo_mensual" ? item.currency : "ARS";
     if (!currency) continue;
     balanceByCurrency.set(currency, (balanceByCurrency.get(currency) ?? 0) + Math.round(item.balance * 100));
   }

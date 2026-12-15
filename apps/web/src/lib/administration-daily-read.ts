@@ -328,7 +328,7 @@ async function unifiedObligations(
       const balance = r.amountUnknown ? null : cents(r.balance) / 100;
       const bucket = r.source === "sueldo" ? "estimate" as const : dueBucket(r.date, balance === null || balance > 0, today, limit);
       const status = balance !== null && balance > 0 && r.paid > 0 ? "partial" : r.status;
-      const currency = r.source === "echeq" ? (r.currency ?? null) : "ARS";
+      const currency = r.source === "echeq" || r.source === "costo_mensual" ? (r.currency ?? null) : "ARS";
       const key = r.source + ":" + id;
       return {
         key,

@@ -12,6 +12,7 @@ import {
 } from "../src/lib/administration-daily-core.ts";
 import { cancelCostObligation, payCostObligation, readCostObligations } from "../src/lib/cost-obligations-core.ts";
 import { confirmSalaryObligation } from "../src/lib/salary-obligations.ts";
+import { createContract, materializeDueContractInstallments } from "../src/lib/administration-contracts.ts";
 import { readSupplierPayments } from "../src/lib/supplier-payments-core.ts";
 
 const require = createRequire(import.meta.url);
@@ -231,6 +232,56 @@ async function fixture(db) {
   );
   return cheque.id;
 }
+
+test("USD contract debt stays separate in both obligation readers and the payment action enforces matching accounts", async t => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await fixture(db);
+  await db.exec("RESET ROLE");
+  for (const suffix of ["administration_contracts_supplier_echeqs", "contract_installment_corrections"]) {
+    const file = readdirSync(migrations).find(name => name.endsWith("_" + suffix + ".sql"));
+    await db.exec(readFileSync(new URL(file, migrations), "utf8"));
+  }
+  await db.exec("SET ROLE starlim_app");
+  const api = readers(db, new Map([
+    ["next/cache", { revalidatePath() {} }],
+    ["@/lib/route-auth", {
+      requireApiSession: async () => ({ companyId: 1, userId: actor }), requireSessionPermission: async () => {},
+    }],
+    ["@/lib/timezone", { localDateIso: () => today }],
+  ]));
+  const before = await api.readUnifiedObligations(1, today);
+  await db.transaction(async tx => {
+    await createContract(tx, 1, actor, {
+      name: "Alquiler USD", requestId: crypto.randomUUID(), kind: "rental", treatment: "expense",
+      startDate: "2026-11-01", firstDueDate: today, nextUnpaidNumber: 1, dueDay: 24, installmentCount: 2,
+      currency: "USD", amountCents: 7000, resultCategory: "Alquileres",
+    });
+    await materializeDueContractInstallments(tx, 1, actor, today);
+  });
+  const after = await api.readUnifiedObligations(1, today);
+  const debt = after.rows.find(row => row.beneficiary.includes("Alquiler USD"));
+  assert.equal(debt.currency, "USD");
+  assert.equal(after.total, before.total);
+  assert.equal(after.byCurrency.find(entry => entry.currency === "USD").balance, 140);
+  const payable = await api.metrics.getAccountsPayable(1, today, await readCostObligations(db, 1));
+  assert.equal(payable.meta.total, before.total);
+  assert.equal(payable.meta.byCurrency.find(entry => entry.currency === "USD").balance, 140);
+  const { payObligationAction } = api.app("administration/obligations/actions");
+  const form = new FormData();
+  for (const [key, value] of Object.entries({
+    kind: "cost", month, date: today, obligationId: debt.id, requestId: crypto.randomUUID(),
+    accountId: "1", amount: "20,00", expectedPaidCents: "0",
+  })) form.set(key, value);
+  const rejected = await payObligationAction({ status: "idle" }, form);
+  assert.equal(rejected.status, "error");
+  assert.match(rejected.message, /USD|moneda/i);
+  form.set("accountId", "4");
+  assert.equal((await payObligationAction({ status: "idle" }, form)).status, "success");
+  const paid = await api.readUnifiedObligations(1, today);
+  assert.equal(paid.total, before.total);
+  assert.equal(paid.byCurrency.find(entry => entry.currency === "USD").balance, 120);
+});
 
 test("legacy salaries stay private after a profile rename, raise and deactivation", async (t) => {
   const db = new PGlite();

@@ -44,7 +44,7 @@ export function PaymentPanel({ accounts, month, requestId, row, today }: {
   const residual = Math.max(0, Math.round((row.balance ?? 0) * 100) - amountCents);
   const eligibleAccounts = isEcheq
     ? accounts.filter((account) => account.id === row.accountId)
-    : accounts.filter((account) => account.currency === "ARS");
+    : accounts.filter((account) => account.currency === row.currency);
   const earlySalaryPayment = (kind === "cost" || kind === "echeq") && row.salaryPeriod && date && date < lastDayOfMonth(row.salaryPeriod);
   const selectedAccount = saved?.accountId ?? (isEcheq ? row.accountId ?? "" : eligibleAccounts[0]?.id ?? "");
 

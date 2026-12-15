@@ -38,6 +38,7 @@ export type PayObligation = {
 export type CostObligation = {
   id: string;
   costId: string;
+  currency: string | null;
   month: string;
   concept: string;
   amountCents: number;
@@ -192,6 +193,21 @@ export function assertSalaryPaymentDate(period: string, date: string, earlyPayme
     throw Error("Confirmá el pago anticipado del período salarial");
 }
 
+// The contract migration also adds the currency column on outgoing E-cheqs.
+// Older installations still support ARS costs. Never infer ARS for an orphan contract.
+export async function costCurrencySql(tx: CostSql) {
+  const { rows } = await tx.query<{ contracts: boolean }>(
+    "SELECT to_regclass('public.admin_contract_installments') IS NOT NULL AS contracts",
+  );
+  const contracts = rows[0].contracts;
+  const fallback = "CASE WHEN o.cost_id NOT LIKE 'contract:%' THEN 'ARS' END";
+  const currency = contracts
+    ? `COALESCE((SELECT i.currency FROM admin_contract_installments i
+          WHERE i.empresa_id=o.empresa_id AND i.obligation_id=o.id), ${fallback})`
+    : fallback;
+  return { contracts, currency };
+}
+
 export async function payCostObligation(
   tx: CostSql,
   companyId: number,
@@ -256,6 +272,7 @@ export async function payCostObligation(
     return { movementId: prior.movement_id, replayed: true };
   }
 
+  const { currency } = await costCurrencySql(tx);
   const o = (
     await tx.query<{
       id: string;
@@ -263,8 +280,10 @@ export async function payCostObligation(
       concept: string;
       month: string;
       cost_id: string;
+      currency: string | null;
     }>(
-      "SELECT id,amount_cents::text,concept,month,cost_id FROM admin_cost_obligations WHERE empresa_id=$1 AND id=$2 AND cancelled_at IS NULL FOR UPDATE",
+      `SELECT id,amount_cents::text,concept,month,cost_id,${currency} AS currency
+       FROM admin_cost_obligations o WHERE empresa_id=$1 AND id=$2 AND cancelled_at IS NULL FOR UPDATE`,
       [companyId, input.obligationId],
     )
   ).rows[0];
@@ -296,8 +315,9 @@ export async function payCostObligation(
     throw Error("El mes de pago está cerrado");
 
   const [account] = await lockTreasuryAccounts(tx, companyId, [input.accountId]);
-  if (account.currency !== "ARS")
-    throw Error("Seleccioná una cuenta activa en pesos de esta empresa");
+  if (!o.currency) throw Error("Revisá la moneda de la cuota vinculada");
+  if (account.currency !== o.currency)
+    throw Error(`Seleccioná una cuenta activa en ${o.currency === "ARS" ? "pesos" : o.currency} de esta empresa`);
 
   const paid = (
     await tx.query<{ paid: string }>(
@@ -404,12 +424,14 @@ export async function readCostObligations(
   hasInstrumentLinks = true,
   includeSalaries = true,
 ): Promise<CostObligation[]> {
+  const { currency } = await costCurrencySql(tx);
   const hasLedger = !includeSalaries && (await tx.query<{ available: boolean }>(
     "SELECT to_regclass('public.admin_monthly_cost_ledger') IS NOT NULL AS available",
   )).rows[0].available;
   const r = await tx.query<{
     id: string;
     cost_id: string;
+    currency: string | null;
     month: string;
     concept: string;
     amount_cents: string;
@@ -418,7 +440,7 @@ export async function readCostObligations(
     cancelled: boolean;
     instrumented: boolean;
   }>(
-    `SELECT o.id, o.cost_id, o.month, o.concept, o.amount_cents::text, o.due_date::text,
+    `SELECT o.id, o.cost_id, ${currency} AS currency, o.month, o.concept, o.amount_cents::text, o.due_date::text,
             (o.cancelled_at IS NOT NULL) AS cancelled,
             ${hasInstrumentLinks ? instrumentForObligation : "false"} AS instrumented,
             COALESCE(SUM(p.amount_cents) FILTER (WHERE r.payment_id IS NULL),0)::text AS paid_cents
@@ -433,6 +455,7 @@ export async function readCostObligations(
   return r.rows.map((o) => ({
     id: o.id,
     costId: o.cost_id,
+    currency: o.currency,
     month: o.month,
     concept: o.concept,
     amountCents: Number(o.amount_cents),

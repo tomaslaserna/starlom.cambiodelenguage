@@ -18,6 +18,8 @@ BEGIN
     JOIN public.admin_cost_obligations o ON o.empresa_id=i.empresa_id AND o.id=i.obligation_id
     WHERE i.empresa_id=NEW.empresa_id AND i.contract_id=NEW.contract_id
       AND i.id=NEW.correction_installment_id AND i.installment_number=NEW.effective_installment_number
+      AND o.cost_id='contract:'||i.contract_id::text||':'||i.installment_number::text
+      AND o.month=i.period AND o.due_date=i.due_date AND i.period=to_char(i.due_date,'YYYY-MM')
       AND c.status='active' AND o.cancelled_at IS NULL AND o.amount_cents=i.amount_cents
     FOR UPDATE OF c, i, o;
   IF NOT FOUND OR item.status NOT IN ('pending','partially_paid') OR btrim(NEW.reason)='' THEN

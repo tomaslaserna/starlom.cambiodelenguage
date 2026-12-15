@@ -39,6 +39,8 @@ const SAFE_ERRORS = [
   /^Los períodos anteriores son sólo de consulta$/,
   /^El E-cheq ya fue procesado o no existe$/,
   /^La cuenta del E-cheq no pertenece/,
+  /^La moneda del E-cheq debe coincidir con la cuenta y la obligación$/,
+  /^Revisá la moneda de la cuota vinculada$/,
   /^Seleccioná una cuenta/,
   /^Obligación no encontrada$/,
   /^El importe de la obligación no está confirmado$/,

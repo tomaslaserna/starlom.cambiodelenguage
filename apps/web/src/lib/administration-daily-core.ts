@@ -19,6 +19,7 @@ import {
   assertAdministrationWrite,
   assertObligationUninstrumented,
   assertSalaryPaymentDate,
+  costCurrencySql,
   createCostObligation,
   type CostSql,
 } from "./cost-obligations-core.ts";
@@ -354,8 +355,12 @@ export async function clearOutgoingEcheq(
   await tx.query("SELECT empresa_id FROM admin_monthly_cost_ledger WHERE empresa_id=$1 FOR UPDATE", [
     companyId,
   ]);
+  const { currency } = await costCurrencySql(tx);
   const { rows } = await tx.query<{
     account_id: string;
+    currency: string | null;
+    obligation_currency: string | null;
+    source_type: string | null;
     amount_cents: string;
     status: string;
     cleared_on: string | null;
@@ -365,10 +370,12 @@ export async function clearOutgoingEcheq(
   }>(
     `SELECT cheque.account_id::text,(cheque.amount*100)::bigint::text AS amount_cents,cheque.status,
             cheque.cleared_on::text,cheque.cheque_number,cheque.beneficiary,
-            CASE WHEN linked.cost_id LIKE 'salary:%' THEN linked.month END AS salary_period
+            cheque.source_type, to_jsonb(cheque)->>'currency' AS currency,
+            ${currency} AS obligation_currency,
+            CASE WHEN o.cost_id LIKE 'salary:%' THEN o.month END AS salary_period
        FROM admin_outgoing_echeqs cheque
-       LEFT JOIN admin_cost_obligations linked ON linked.empresa_id=cheque.empresa_id
-         AND cheque.source_type='cost_obligation' AND linked.id=cheque.source_id
+       LEFT JOIN admin_cost_obligations o ON o.empresa_id=cheque.empresa_id
+         AND cheque.source_type='cost_obligation' AND o.id=cheque.source_id
       WHERE cheque.empresa_id=$1 AND cheque.id=$2 FOR UPDATE OF cheque`,
     [companyId, input.echeqId],
   );
@@ -383,11 +390,15 @@ export async function clearOutgoingEcheq(
     throw Error("El E-cheq ya fue procesado o no existe");
   await assertAdministrationWrite(tx, companyId, input.settlementDate.slice(0, 7));
   // Settlement uses the account on the issued instrument, even after deactivation.
-  const account = await tx.query(
-    "SELECT id FROM admin_treasury_accounts WHERE empresa_id=$1 AND id=$2 FOR UPDATE",
+  const account = await tx.query<{ currency: string }>(
+    "SELECT currency FROM admin_treasury_accounts WHERE empresa_id=$1 AND id=$2 FOR UPDATE",
     [companyId, cheque.account_id],
   );
   if (!account.rows.length) throw Error("La cuenta del E-cheq no pertenece a esta empresa");
+  const accountCurrency = account.rows[0].currency;
+  if ((cheque.currency && cheque.currency !== accountCurrency) ||
+      (cheque.source_type === "cost_obligation" && cheque.obligation_currency !== accountCurrency))
+    throw Error("La moneda del E-cheq debe coincidir con la cuenta y la obligación");
   const cents = Number(cheque.amount_cents);
   if (!Number.isSafeInteger(cents)) throw Error("Importe de E-cheq inválido");
   await assertTreasuryFunds(
@@ -550,8 +561,9 @@ export async function instrumentObligationWithEcheq(
     input,
     async () => {
       await assertAdministrationWrite(tx, companyId, today.slice(0, 7));
-      const { rows } = await tx.query<{ amount_cents: string }>(
-        `SELECT amount_cents::text FROM admin_cost_obligations
+      const { contracts, currency } = await costCurrencySql(tx);
+      const { rows } = await tx.query<{ amount_cents: string; currency: string | null }>(
+        `SELECT amount_cents::text, ${currency} AS currency FROM admin_cost_obligations o
       WHERE empresa_id=$1 AND id=$2 AND cancelled_at IS NULL FOR UPDATE`,
         [companyId, input.obligationId],
       );
@@ -566,12 +578,13 @@ export async function instrumentObligationWithEcheq(
       const balance = Number(rows[0].amount_cents) - paidCents;
       if (input.expectedPaidCents !== paidCents || balance <= 0) throw Error("El saldo pendiente cambió");
       const [account] = await lockTreasuryAccounts(tx, companyId, [input.accountId]);
-      if (account.currency !== "ARS" || account.account_type !== "bank")
-        throw Error("Elegí una cuenta bancaria en pesos");
+      if (!rows[0].currency) throw Error("Revisá la moneda de la cuota vinculada");
+      if (account.currency !== rows[0].currency || account.account_type !== "bank")
+        throw Error(`Elegí una cuenta bancaria en ${rows[0].currency === "ARS" ? "pesos" : rows[0].currency}`);
       const cheque = await tx.query<{ id: string }>(
         `INSERT INTO admin_outgoing_echeqs
-      (empresa_id,cheque_number,beneficiary,account_id,due_date,amount,created_by,source_type,source_id)
-      VALUES($1,$2,$3,$4,$5,$6::numeric/100,$7,'cost_obligation',$8) RETURNING id::text`,
+      (empresa_id,cheque_number,beneficiary,account_id,due_date,amount,created_by,source_type,source_id${contracts ? ",currency" : ""})
+      VALUES($1,$2,$3,$4,$5,$6::numeric/100,$7,'cost_obligation',$8${contracts ? ",$9" : ""}) RETURNING id::text`,
         [
           companyId,
           input.chequeNumber,
@@ -581,6 +594,7 @@ export async function instrumentObligationWithEcheq(
           balance,
           actor,
           input.obligationId,
+          ...(contracts ? [account.currency] : []),
         ],
       );
       return cheque.rows[0];
