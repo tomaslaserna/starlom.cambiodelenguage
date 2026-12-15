@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { after, before, test } from "node:test";
@@ -14,6 +15,7 @@ const salary = "44444444-4444-4444-8444-444444444444";
 const session = { companyId: 1, userId: actor, role: "operador" };
 const now = new Date("2026-12-01T12:01:00Z");
 let signals, contractId, afterRead, modules;
+let signingSecret = "test-only-session-signing-secret";
 const calendar = (filters = {}, userId = actor) =>
   signals.listAdministrationCalendarSignals({ ...session, userId }, filters);
 const push = (date = now) => signals.listAdministrationPushSignals(new Date(date));
@@ -60,7 +62,10 @@ before(async () => {
     }
     return rows;
   };
-  modules = readers(db, new Map([["next/link", { default: "a" }], ["@/lib/db", {
+  modules = readers(db, new Map([
+    ["next/link", { default: "a" }],
+    ["@/lib/env", { envValue: name => name === "STARLIM_SESSION_SECRET" ? signingSecret : undefined }],
+    ["@/lib/db", {
     getDbPool: () => db,
     queryWithCompanyContext: (companyId, sql, params) => context(companyId, tx => tx.query(sql, params)),
     withCompanyContext: context,
@@ -230,4 +235,77 @@ test("salary E-cheqs from payroll, legacy labels and archived aliases are opaque
   assert.deepEqual(await events("2027-06-01"), []);
   assert.deepEqual(await events("2027-06-06"), []);
   assert.deepEqual(await agenda(), []);
+});
+
+test("overlapping writers cannot correlate a known salary obligation with a sequential cheque ID", async t => {
+  const original = signingSecret;
+  t.after(async () => {
+    signingSecret = original;
+    await db.exec(`RESET ROLE;
+      DELETE FROM profile_permissions WHERE profile_id='${treasury}' AND permission_key='admin.cuentas_por_pagar.editar';
+      UPDATE admin_outgoing_echeqs SET status='returned' WHERE id BETWEEN 555910 AND 555912;
+      SET ROLE starlim_app`);
+  });
+  await db.exec(`RESET ROLE;
+    INSERT INTO profile_permissions VALUES ('${treasury}',1,'admin.cuentas_por_pagar.editar');
+    INSERT INTO admin_cost_obligations(id,empresa_id,cost_id,month,concept,amount_cents,due_date,source_revision)
+      VALUES('11111111-9999-4999-8999-999999999888',1,'salary:9','2027-07','Luz Ruiz',81000,'2027-08-01',0);
+    SET ROLE starlim_app;`);
+  const range = { from: "2027-08-01T03:00:00Z", to: "2027-08-02T02:59:59Z" };
+  const [prior] = await calendar(range, treasury);
+  const known = prior.entityId;
+  assert.equal(known, "11111111-9999-4999-8999-999999999888");
+  await db.exec(`RESET ROLE;
+    INSERT INTO admin_outgoing_echeqs(id,empresa_id,cheque_number,beneficiary,account_id,due_date,amount,source_type,source_id)
+      VALUES (555910,1,'111110','Proveedor A',1,'2027-08-01',10,NULL,NULL),
+             (555911,1,'111111','Luz Ruiz',1,'2027-08-01',810,'cost_obligation','${known}'),
+             (555912,1,'111112','Proveedor B',1,'2027-08-01',20,NULL,NULL);
+    SET ROLE starlim_app;`);
+  const read = async () => {
+    const items = await calendar(range, treasury);
+    const events = (await push("2027-08-01T12:01:00Z")).filter(event => event.userId === treasury);
+    assert.equal(items.length, 3);
+    assert.deepEqual(items.map(row => row.id), events.map(row => row.eventKey));
+    const activity = items.find(row => row.href === "/administration/treasury#echeqs");
+    const event = events.find(row => row.eventKey === activity.id);
+    assert.doesNotMatch(JSON.stringify([activity, event]), /555911|11111111-9999|Luz Ruiz|test-only-session/);
+    return { items, activity, event };
+  };
+  const first = await read();
+  for (const id of [555910, 555911, 555912]) {
+    const publicHash = createHash("sha256").update(known + ":" + id).digest("hex");
+    assert.equal(JSON.stringify([first.activity, first.event]).includes(publicHash), false, "public inputs matched the hidden cheque");
+  }
+  assert.deepEqual(first.items.map(row => row.entityId), first.items.map(row => row.entityId).sort());
+  assert.deepEqual(await read(), first);
+  signingSecret = "test-only-session-rotated-secret";
+  const rotated = await read();
+  assert.notEqual(rotated.activity.entityId, first.activity.entityId);
+  assert.notEqual(rotated.event.eventKey, first.event.eventKey);
+  assert.deepEqual(rotated.items.filter(item => item !== rotated.activity), first.items.filter(item => item !== first.activity));
+});
+
+test("legacy E-cheq schema without source links preserves manual activities and skips unclassifiable signals", async t => {
+  await db.exec(`RESET ROLE;
+    ALTER TABLE admin_outgoing_echeqs RENAME TO current_echeqs;
+    ALTER TABLE admin_contract_installments RENAME TO current_installments;
+    CREATE TABLE admin_outgoing_echeqs AS
+      SELECT id,empresa_id,cheque_number,beneficiary,account_id,due_date,amount,status FROM current_echeqs;
+    ALTER TABLE profiles ADD email text;
+    CREATE TABLE calendar_activities AS SELECT gen_random_uuid() AS id, 1 AS empresa_id,
+      'Revisar inventario' AS title, 'reminder' AS kind, 'planned' AS workflow_status, 'normal' AS priority,
+      '${treasury}'::uuid AS owner_profile_id, '${treasury}'::uuid AS creator_profile_id, NULL::uuid AS assignee_profile_id,
+      now() AS created_at, now()+interval '1 hour' AS due_at, NULL::timestamptz AS remind_at, NULL::timestamptz AS starts_at;
+    GRANT SELECT ON admin_outgoing_echeqs, calendar_activities TO starlim_app;
+    SET ROLE starlim_app`);
+  t.after(() => db.exec(`RESET ROLE;
+    ALTER TABLE admin_outgoing_echeqs RENAME TO legacy_echeqs;
+    ALTER TABLE current_echeqs RENAME TO admin_outgoing_echeqs;
+    ALTER TABLE current_installments RENAME TO admin_contract_installments;
+    SET ROLE starlim_app`));
+  const { listCalendarActivities } = modules.app("../lib/calendar-activities");
+  const visible = await listCalendarActivities({ ...session, userId: treasury });
+  assert.deepEqual(visible.map(row => row.title), ["Revisar inventario"]);
+  assert.deepEqual(await calendar({ from: "2026-11-25", to: "2026-12-02" }, treasury), []);
+  assert.ok((await push()).every(event => event.userId !== treasury));
 });

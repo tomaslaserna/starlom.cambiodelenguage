@@ -1,9 +1,11 @@
+import { createHmac } from "node:crypto";
 import type { PoolClient } from "pg";
 import { readContracts } from "@/lib/administration-contracts";
 import { isStaffRole, normalizeRole, type AuthSession } from "@/lib/auth";
 import type { CalendarActivity, CalendarActivityFilters } from "@/lib/calendar-activities";
 import { readCostObligations } from "@/lib/cost-obligations-core";
 import { getDbPool, withCompanyContext } from "@/lib/db";
+import { envValue } from "@/lib/env";
 import { salaryCostSql } from "@/lib/operating-cost-source";
 import type { PushEvent } from "@/lib/push-notification-events";
 import {
@@ -57,10 +59,19 @@ async function writers(tx: PoolClient, companyId: number, userId: string | null)
 
 async function openSources(tx: PoolClient, companyId: number, permissions: Map<string, Set<string>>) {
   const sources: Source[] = [];
-  if (permissions.has(payables)) {
-    const { rows: [schema] } = await tx.query<{ contracts: boolean }>(
-      "SELECT to_regclass('public.admin_contract_installments') IS NOT NULL AS contracts",
-    );
+  if (!permissions.size) return sources;
+  // Check availability within this snapshot before referencing optional source columns.
+  const { rows: [schema] } = await tx.query<{
+    contracts: boolean; obligations: boolean; links: boolean; ledger: boolean; legacy: boolean;
+  }>(`SELECT to_regclass('public.admin_contract_installments') IS NOT NULL
+               AND bool_or(column_name='obligation_source_id') AS contracts,
+             to_regclass('public.admin_cost_obligations') IS NOT NULL AS obligations,
+             count(*) FILTER (WHERE column_name IN ('source_type','source_id')) = 2 AS links,
+             to_regclass('public.admin_monthly_cost_ledger') IS NOT NULL AS ledger,
+             to_regclass('public.costos_operativos') IS NOT NULL AS legacy
+        FROM information_schema.columns
+       WHERE table_schema='public' AND table_name='admin_outgoing_echeqs'`);
+  if (permissions.has(payables) && schema.obligations) {
     if (schema.contracts) {
       for (const contract of await readContracts(tx, companyId)) {
         // Cancelling the schedule leaves existing installment debt payable.
@@ -80,38 +91,41 @@ async function openSources(tx: PoolClient, companyId: number, permissions: Map<s
       }
     }
     // Obligations writers need not have access to payroll details.
-    for (const row of await readCostObligations(tx, companyId)) {
+    for (const row of await readCostObligations(tx, companyId, schema.links)) {
       if (row.costId.startsWith("salary:") && row.balanceCents > 0) {
         sources.push({ type: "salary", id: row.id, date: row.dueDate, title: "Sueldo confirmado pendiente",
           href: `/administration/obligations#obligation-${row.id}` });
       }
     }
   }
-  if (permissions.has(treasury)) {
-    const { rows: [schema] } = await tx.query<{ ledger: boolean; legacy: boolean }>(
-      `SELECT to_regclass('public.admin_monthly_cost_ledger') IS NOT NULL AS ledger,
-              to_regclass('public.costos_operativos') IS NOT NULL AS legacy`);
+  if (permissions.has(treasury) && schema.obligations && schema.links) {
     const salarySource = salaryCostSql("source.cost_id", schema.ledger, schema.legacy);
-    // Treasury writers may lack salary access. Include the random obligation UUID
-    // in the digest so sequential cheque IDs cannot be enumerated from the key.
     const { rows } = await tx.query<{ id: string; date: string; number: string | null }>(
-      `WITH instruments AS (
-         SELECT e.id, e.due_date, e.cheque_number,
-                CASE WHEN ${salarySource} THEN source.id END AS payroll_id
-           FROM admin_outgoing_echeqs e
-           LEFT JOIN admin_cost_obligations source ON source.empresa_id=e.empresa_id
-             AND e.source_type='cost_obligation' AND source.id=e.source_id
-          WHERE e.empresa_id=$1 AND e.status IN ('issued','accepted')
-       )
-       SELECT CASE WHEN payroll_id IS NULL THEN id::text
-                   ELSE encode(sha256(convert_to(payroll_id::text || ':' || id::text,'UTF8')), 'hex') END AS id,
-              due_date::text AS date, CASE WHEN payroll_id IS NULL THEN cheque_number END AS number
-         FROM instruments ORDER BY due_date, instruments.id`, [companyId]);
+      `SELECT e.id::text, e.due_date::text AS date,
+              CASE WHEN ${salarySource} THEN NULL ELSE e.cheque_number END AS number
+         FROM admin_outgoing_echeqs e
+         LEFT JOIN admin_cost_obligations source ON source.empresa_id=e.empresa_id
+           AND e.source_type='cost_obligation' AND source.id=e.source_id
+        WHERE e.empresa_id=$1 AND e.status IN ('issued','accepted')`, [companyId]);
+    const instruments: Source[] = [];
+    const secret = envValue("STARLIM_SESSION_SECRET");
     for (const row of rows) {
-      sources.push({ type: "echeq", id: row.id, date: row.date,
-        title: row.number === null ? "E-cheq pendiente" : "E-cheq " + row.number,
-        href: row.number === null ? "/administration/treasury#echeqs" : `/administration/treasury?echeq=${row.id}#echeq-${row.id}` });
+      if (row.number === null) {
+        // The obligation UUID may already be known from a previous reminder.
+        // Never fall back to public inputs alone for protected instrument keys.
+        if (!secret) continue;
+        const id = createHmac("sha256", secret)
+          .update(`administration:payroll-echeq:v1:${companyId}:${row.id}`).digest("base64url");
+        instruments.push({ type: "echeq", id, date: row.date,
+          title: "E-cheq pendiente", href: "/administration/treasury#echeqs" });
+      } else {
+        instruments.push({ type: "echeq", id: row.id, date: row.date,
+          title: "E-cheq " + row.number, href: `/administration/treasury?echeq=${row.id}#echeq-${row.id}` });
+      }
     }
+    // Raw issuance order would place protected cheques between their visible neighbours.
+    instruments.sort((a, b) => a.date.localeCompare(b.date) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    sources.push(...instruments);
   }
   return sources;
 }
