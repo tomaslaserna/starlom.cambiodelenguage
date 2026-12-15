@@ -3,6 +3,7 @@ export const administrationPaths = {
   results: "/administration/results",
   treasury: "/administration/treasury",
   obligations: "/administration/obligations",
+  contracts: "/administration/contracts",
 } as const;
 
 export type AdministrationView = keyof typeof administrationPaths;

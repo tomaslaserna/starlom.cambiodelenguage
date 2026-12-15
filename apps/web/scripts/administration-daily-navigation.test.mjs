@@ -41,10 +41,11 @@ const destinations = [
   { href: "/administration/results", label: "Resultados", permission: "admin.metricas.ver" },
   { href: "/administration/treasury", label: "Tesorería", permission: "admin.tesoreria.ver" },
   { href: "/administration/obligations", label: "Obligaciones", permission: "admin.cuentas_por_pagar.ver" },
+  { href: "/administration/contracts", label: "Contratos", permission: "admin.cuentas_por_pagar.ver" },
 ];
 const allPermissions = destinations.map(({ permission }) => permission);
 
-function renderSidebar(pathname, query, permissions = allPermissions) {
+function renderSidebar(pathname, query, permissions = allPermissions, indicators = {}) {
   const substitutes = new Map([
     ["next/navigation", { usePathname: () => pathname, useSearchParams: () => new URLSearchParams(query) }],
     ["@/components/ui", { AppIcon: () => null, cn: (...classes) => classes.join(" ") }],
@@ -58,7 +59,7 @@ function renderSidebar(pathname, query, permissions = allPermissions) {
   return renderToStaticMarkup(createElement(ShellNavigation, {
     active: pathname.startsWith("/administration") ? "administration" : "home",
     sections,
-    indicators: emptyNavigationIndicators(),
+    indicators: { ...emptyNavigationIndicators(), ...indicators },
   }));
 }
 
@@ -67,10 +68,19 @@ function anchors(markup) {
     .map(([, attrs, label]) => ({ href: attrs.match(/\bhref="([^"]+)"/)?.[1], label }));
 }
 
-test("renders the four Administration destinations as actual anchors carrying the selected month", () => {
+test("renders the five Administration destinations as actual anchors carrying the selected month", () => {
   const markup = renderSidebar("/administration/results", "month=2026-11&notice=guardado");
   assert.deepEqual(anchors(markup), destinations.map(({ href, label }) => ({ href: `${href}?month=2026-11`, label })));
   assert.match(markup, /<a aria-current="page"[^>]*href="\/administration\/results\?month=2026-11"/);
+});
+
+test("marks Contracts as current and shows its actionable count on the link", () => {
+  const markup = renderSidebar("/administration/contracts", "month=2026-11&contract=selected", ["admin.cuentas_por_pagar.ver"], { contracts: 2 });
+  assert.match(markup, /<a aria-current="page"[^>]*href="\/administration\/contracts\?month=2026-11"[^>]*>.*?Contratos.*?>2<\/span>.*?<\/a>/);
+  assert.deepEqual(anchors(markup), [
+    { href: "/administration/obligations?month=2026-11", label: "Obligaciones" },
+    { href: "/administration/contracts?month=2026-11", label: "Contratos" },
+  ]);
 });
 
 test("does not carry invalid or unrelated month selections into Administration links", () => {
