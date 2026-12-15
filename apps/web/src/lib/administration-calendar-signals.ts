@@ -43,6 +43,7 @@ async function writers(tx: PoolClient, companyId: number, userId: string | null)
       ARRAY(SELECT rp.role::text FROM role_permissions rp JOIN app_permissions ap ON ap.key=rp.permission_key
              WHERE rp.permission_key=permission AND ap.sensitive=false) AS roles
     FROM profiles p JOIN usuario_empresa ue ON ue.id_usuario=p.id
+    JOIN empresas e ON e.id=ue.empresa_id AND e.activa
     CROSS JOIN unnest($3::text[]) AS permissions(permission)
     WHERE ue.empresa_id=$1 AND ue.activo AND p.active AND ($2::uuid IS NULL OR p.id=$2)
     ORDER BY p.id`, [companyId, userId, [payables, treasury]]);
@@ -57,7 +58,7 @@ async function writers(tx: PoolClient, companyId: number, userId: string | null)
   return grants;
 }
 
-async function openSources(tx: PoolClient, companyId: number, permissions: Map<string, Set<string>>) {
+async function openSources(tx: PoolClient, companyId: number, permissions: Map<string, Set<string>>, sourceType?: string) {
   const sources: Source[] = [];
   if (!permissions.size) return sources;
   // Check availability within this snapshot before referencing optional source columns.
@@ -71,8 +72,8 @@ async function openSources(tx: PoolClient, companyId: number, permissions: Map<s
              to_regclass('public.costos_operativos') IS NOT NULL AS legacy
         FROM information_schema.columns
        WHERE table_schema='public' AND table_name='admin_outgoing_echeqs'`);
-  if (permissions.has(payables) && schema.obligations) {
-    if (schema.contracts) {
+  if (permissions.has(payables) && schema.obligations && sourceType !== "echeq") {
+    if (schema.contracts && sourceType !== "salary") {
       for (const contract of await readContracts(tx, companyId)) {
         // Cancelling the schedule leaves existing installment debt payable.
         if (contract.status === "draft") continue;
@@ -91,14 +92,16 @@ async function openSources(tx: PoolClient, companyId: number, permissions: Map<s
       }
     }
     // Obligations writers need not have access to payroll details.
-    for (const row of await readCostObligations(tx, companyId, schema.links)) {
-      if (row.costId.startsWith("salary:") && row.balanceCents > 0) {
-        sources.push({ type: "salary", id: row.id, date: row.dueDate, title: "Sueldo confirmado pendiente",
-          href: `/administration/obligations#obligation-${row.id}` });
+    if (!sourceType || sourceType === "salary") {
+      for (const row of await readCostObligations(tx, companyId, schema.links)) {
+        if (row.costId.startsWith("salary:") && row.balanceCents > 0) {
+          sources.push({ type: "salary", id: row.id, date: row.dueDate, title: "Sueldo confirmado pendiente",
+            href: `/administration/obligations#obligation-${row.id}` });
+        }
       }
     }
   }
-  if (permissions.has(treasury) && schema.obligations && schema.links) {
+  if (permissions.has(treasury) && schema.obligations && schema.links && (!sourceType || sourceType === "echeq")) {
     const salarySource = salaryCostSql("source.cost_id", schema.ledger, schema.legacy);
     const { rows } = await tx.query<{ id: string; date: string; number: string | null }>(
       `SELECT e.id::text, e.due_date::text AS date,
@@ -133,16 +136,18 @@ async function openSources(tx: PoolClient, companyId: number, permissions: Map<s
 const dayMs = 86_400_000;
 const leadDays = { contract: 30, installment: 7, salary: 0, echeq: 3 };
 
-function readSignals(companyId: number, today: string, userId: string | null) {
+function readSignals(companyId: number, today: string, userId: string | null, deliveryKey?: string) {
   return withCompanyContext(companyId, async tx => {
     const permissions = await writers(tx, companyId, userId);
     const signals: Signal[] = [];
-    for (const source of await openSources(tx, companyId, permissions)) {
+    const push = userId === null || deliveryKey !== undefined;
+    for (const source of await openSources(tx, companyId, permissions, deliveryKey?.split(":")[2])) {
       const recipients = permissions.get(source.type === "echeq" ? treasury : payables);
       if (!recipients) continue;
       const emit = (day: string, milestone: string, body: string) => {
-        if (userId === null && day !== today) return;
+        if (push && day !== today) return;
         const eventKey = `administration:${companyId}:${source.type}:${source.id}:${milestone}:${day}`;
+        if (deliveryKey && deliveryKey !== eventKey) return;
         signals.push({ ...source, day, eventKey, body, recipients });
       };
       // Treat date-only values as civil days, independent of the server timezone.
@@ -154,12 +159,19 @@ function readSignals(companyId: number, today: string, userId: string | null) {
       if (source.type === "contract") continue;
       emit(source.date, "due", source.date < today ? "Vencimiento pendiente." : "Vencimiento del día.");
       const overdue = (Date.parse(today) - Date.parse(source.date)) / dayMs;
-      if (userId === null && overdue > 0 && overdue % 5 === 0) {
+      if (push && overdue > 0 && overdue % 5 === 0) {
         emit(today, "overdue", `Venció hace ${overdue} días y sigue pendiente.`);
       }
     }
     return signals;
   }, true);
+}
+
+// A previous network delivery can take long enough for this source or its recipient to change.
+export async function isAdministrationPushCurrent(event: PushEvent, now: Date) {
+  const signals = await readSignals(event.companyId, localDateIso(now), event.userId, event.eventKey);
+  return signals.some(signal => signal.recipients.has(event.userId) && signal.eventKey === event.eventKey
+    && signal.title === event.title && signal.body === event.body && signal.href === event.href);
 }
 
 export async function listAdministrationCalendarSignals(

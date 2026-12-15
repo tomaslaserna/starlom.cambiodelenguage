@@ -1,7 +1,7 @@
 import * as webPush from "web-push";
 import { withCompanyContext } from "@/lib/db";
 import { envValue } from "@/lib/env";
-import { listDuePushEvents, type PushEvent } from "@/lib/push-notification-events";
+import { isAdministrationPushCurrent, listDuePushEvents, type PushEvent } from "@/lib/push-notification-events";
 
 type SubscriptionRow = { id: string; endpoint: string; p256dh: string; auth: string };
 type DispatchSummary = { events: number; subscriptions: number; sent: number; expired: number; failed: number; skipped: number };
@@ -79,6 +79,11 @@ export async function dispatchDuePushNotifications(now: Date = new Date()): Prom
       const deliveryId = await reserveDelivery(event, subscription.id);
       if (!deliveryId) { summary.skipped += 1; continue; }
       try {
+        if (event.eventKey.startsWith("administration:") && !await isAdministrationPushCurrent(event, now)) {
+          await releaseDelivery(event, deliveryId);
+          summary.skipped += 1;
+          continue;
+        }
         await webPush.sendNotification(
           { endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } },
           JSON.stringify({ eventKey: event.eventKey, title: event.title, body: event.body, href: event.href, category: event.category }),

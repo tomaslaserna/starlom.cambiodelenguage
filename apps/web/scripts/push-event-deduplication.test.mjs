@@ -22,7 +22,7 @@ test("parallel Administration retries reserve one delivery per subscription and 
     "web-push": { setVapidDetails() {}, sendNotification: async (sub, body) => payloads.push([sub.endpoint, JSON.parse(body).eventKey]) },
     "@/lib/db": { withCompanyContext: (_, run) => db.transaction(run) },
     "@/lib/env": { envValue: () => "test" },
-    "@/lib/push-notification-events": { listDuePushEvents: async () => [event] },
+    "@/lib/push-notification-events": { listDuePushEvents: async () => [event], isAdministrationPushCurrent: async () => true },
   };
   const source = readFileSync(new URL("../src/lib/push-notification-dispatcher.ts", import.meta.url), "utf8");
   const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;

@@ -4,6 +4,8 @@ import { getCustomerFollowUp } from "@/lib/customer-follow-up";
 import { getDbPool, queryWithCompanyContext } from "@/lib/db";
 import { BUSINESS_TIME_ZONE, localDateIso } from "@/lib/timezone";
 
+export { isAdministrationPushCurrent } from "@/lib/administration-calendar-signals";
+
 export type PushEventCategory = "collections" | "sales" | "calendar";
 
 export type PushEvent = {

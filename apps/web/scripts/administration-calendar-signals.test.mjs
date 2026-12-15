@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { after, before, test } from "node:test";
@@ -136,12 +137,26 @@ test("agenda, month grid and Inicio open derived activities directly without lif
 
 test("a disabled membership or a missing identity cannot see company signals", async t => {
   t.mock.timers.enable({ apis: ["Date"], now });
+  const queued = (await push()).find(event => event.userId === treasury);
   await db.exec(`RESET ROLE; UPDATE usuario_empresa SET activo=false WHERE id_usuario='${treasury}'; SET ROLE starlim_app`);
   t.after(() => db.exec(`RESET ROLE; UPDATE usuario_empresa SET activo=true WHERE id_usuario='${treasury}'; SET ROLE starlim_app`));
   const range = { from: "2026-11-01", to: "2027-02-01" };
   assert.deepEqual(await calendar(range, treasury), []);
   assert.ok((await push()).every(event => event.userId !== treasury));
+  assert.equal(await signals.isAdministrationPushCurrent(queued, now), false);
   assert.deepEqual(await signals.listAdministrationCalendarSignals({ companyId: 1 }, range), []);
+});
+
+test("pre-send checks preserve current installment, payroll and cheque payloads only on their cadence", async () => {
+  for (const clock of [now, new Date("2026-12-06T12:01:00Z")]) {
+    const events = await push(clock);
+    assert.equal(events.length, 3);
+    for (const event of events) {
+      assert.equal(await signals.isAdministrationPushCurrent(event, clock), true);
+      assert.equal(await signals.isAdministrationPushCurrent({ ...event, title: "Contenido anterior" }, clock), false);
+      assert.equal(await signals.isAdministrationPushCurrent(event, new Date("2026-12-07T12:01:00Z")), false);
+    }
+  }
 });
 
 test("closing an instrument after discovery suppresses its event before returning push candidates", async t => {
@@ -151,6 +166,38 @@ test("closing an instrument after discovery suppresses its event before returnin
   assert.equal(events.length, 2);
   assert.ok(events.every(event => event.userId === actor));
   assert.deepEqual(await calendar({ from: "2026-11-01", to: "2027-02-01" }, treasury), []);
+});
+
+test("a cheque resolved during the first delivery skips the next device and releases its reservation", async t => {
+  await db.exec("RESET ROLE");
+  await db.exec(readFileSync(new URL("../../../supabase/migrations/20261202180138_mobile_push_subscriptions.sql", import.meta.url), "utf8"));
+  await db.exec(`ALTER TABLE push_subscriptions ADD sales_enabled boolean DEFAULT false;
+    SET ROLE starlim_app;
+    INSERT INTO push_subscriptions(empresa_id,user_id,endpoint,p256dh,auth,calendar_enabled,created_at)
+      SELECT 1,'${treasury}','https://push.example/'||n,repeat('a',20),repeat('b',8),n<>3,
+             now()+n*interval '1 second' FROM generate_series(1,3) n;`);
+  t.after(() => db.exec(`UPDATE admin_outgoing_echeqs SET status='accepted' WHERE id=91;
+    RESET ROLE; DROP TABLE push_notification_deliveries, push_subscriptions; SET ROLE starlim_app`));
+  const delivered = [];
+  const dispatcher = readers(db, new Map([
+    ["@/lib/push-notification-events", { ...signals, listDuePushEvents: push }],
+    ["@/lib/env", { envValue: () => "test" }],
+    ["@/lib/db", { withCompanyContext: (_, run) => db.transaction(run) }],
+    ["web-push", { setVapidDetails() {}, async sendNotification(sub, body) {
+      delivered.push([sub.endpoint, JSON.parse(body)]);
+      await db.exec("UPDATE admin_outgoing_echeqs SET status='returned' WHERE id=91");
+    } }],
+  ])).app("../lib/push-notification-dispatcher");
+  const run = () => dispatcher.dispatchDuePushNotifications(now);
+  assert.deepEqual(await run(), { events: 3, subscriptions: 2, sent: 1, skipped: 1, failed: 0, expired: 0 });
+  const eventKey = "administration:1:echeq:91:due:2026-12-01";
+  assert.deepEqual(delivered, [["https://push.example/1", {
+    eventKey, title: "E-cheq 777", body: "Vencimiento del día.", category: "calendar",
+    href: "/administration/treasury?echeq=91#echeq-91",
+  }]]);
+  assert.deepEqual((await db.query("SELECT event_key, user_id, delivered_at IS NOT NULL AS sent FROM push_notification_deliveries")).rows,
+    [{ event_key: eventKey, user_id: treasury, sent: true }]);
+  assert.equal((await run()).sent, 0);
 });
 
 test("partial salary payment keeps signals open until final settlement", async () => {
@@ -272,6 +319,8 @@ test("overlapping writers cannot correlate a known salary obligation with a sequ
     return { items, activity, event };
   };
   const first = await read();
+  const clock = new Date("2027-08-01T12:01:00Z");
+  assert.equal(await signals.isAdministrationPushCurrent(first.event, clock), true);
   for (const id of [555910, 555911, 555912]) {
     const publicHash = createHash("sha256").update(known + ":" + id).digest("hex");
     assert.equal(JSON.stringify([first.activity, first.event]).includes(publicHash), false, "public inputs matched the hidden cheque");
@@ -279,6 +328,7 @@ test("overlapping writers cannot correlate a known salary obligation with a sequ
   assert.deepEqual(first.items.map(row => row.entityId), first.items.map(row => row.entityId).sort());
   assert.deepEqual(await read(), first);
   signingSecret = "test-only-session-rotated-secret";
+  assert.equal(await signals.isAdministrationPushCurrent(first.event, clock), false);
   const rotated = await read();
   assert.notEqual(rotated.activity.entityId, first.activity.entityId);
   assert.notEqual(rotated.event.eventKey, first.event.eventKey);
