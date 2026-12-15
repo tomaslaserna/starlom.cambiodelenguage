@@ -136,7 +136,12 @@ test("service worker admits only exact internal Administration targets with vali
   const contract = "/administration/contracts?contract=" + activityId;
   const salary = "/administration/obligations#obligation-" + assigneeId;
   const cheque = "/administration/treasury?echeq=91#echeq-91";
-  for (const href of [contract, salary, cheque]) assert.equal(safe(href), href);
+  const generic = "/administration/treasury#echeqs";
+  for (const href of [contract, salary, cheque, generic]) assert.equal(safe(href), href);
+  for (const href of ["//other.example" + generic, "https://other.example" + generic,
+    generic + "-91", generic + "?echeq=91", "/administration/treasury?echeq=91#echeqs"]) {
+    assert.equal(safe(href), "/", href);
+  }
   for (const href of ["https://other.example" + contract, "//other.example" + salary, cheque + "1",
     contract + "&extra=1", "/administration/contracts?contract=oops", "/administration/obligations#obligation-x",
     "/administration/treasury?echeq=-1#echeq--1", "/administration/treasury?echeq=91&echeq=92#echeq-91"]) {

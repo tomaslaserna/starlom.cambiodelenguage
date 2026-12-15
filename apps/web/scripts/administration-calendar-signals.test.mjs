@@ -4,8 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { after, before, test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { actor, contractFixture, readers } from "./administration-daily-fixture.mjs";
-import { createContract, materializeDueContractInstallments } from "../src/lib/administration-contracts.ts";
-import { payCostObligation } from "../src/lib/cost-obligations-core.ts";
+import { cancelContract, createContract, materializeDueContractInstallments } from "../src/lib/administration-contracts.ts";
+import { cancelCostObligation, payCostObligation } from "../src/lib/cost-obligations-core.ts";
 
 const db = new PGlite();
 const treasury = "22222222-2222-4222-8222-222222222222";
@@ -148,7 +148,7 @@ test("closing an instrument after discovery suppresses its event before returnin
   assert.deepEqual(await calendar({ from: "2026-11-01", to: "2027-02-01" }, treasury), []);
 });
 
-test("partial payment keeps signals open and final settlement or cancellation removes them", async () => {
+test("partial salary payment keeps signals open until final settlement", async () => {
   const payables = async date => (await push(date)).filter(event => event.userId === actor);
   const pay = (amountCents, expectedPaidCents) => db.transaction(tx => payCostObligation(tx, 1, actor, {
     requestId: crypto.randomUUID(), obligationId: salary, accountId: "1", date: "2026-12-01",
@@ -158,8 +158,76 @@ test("partial payment keeps signals open and final settlement or cancellation re
   assert.equal((await payables()).length, 2);
   await pay(97543, 1000);
   assert.equal((await payables()).length, 1);
-  await db.exec(`UPDATE admin_contracts SET status='cancelled',cancelled_at=now(),cancelled_by='${actor}',cancel_reason='Cierre'`);
-  assert.deepEqual(await payables(), []);
-  assert.deepEqual(await payables("2026-12-06T12:00:00Z"), []);
-  assert.deepEqual(await calendar({ from: "2026-11-01", to: "2027-02-01" }), []);
+  assert.ok((await payables()).every(event => !event.eventKey.includes(salary)));
+});
+
+test("cancelled contracts retain materialized due and overdue debt until each obligation closes", async () => {
+  const { contractId: id } = await db.transaction(tx => createContract(tx, 1, actor, {
+    requestId: crypto.randomUUID(), name: "Depósito", kind: "rental", treatment: "expense", resultCategory: "Alquiler",
+    startDate: "2027-02-01", firstDueDate: "2027-03-01", dueDay: 1, installmentCount: 3,
+    nextUnpaidNumber: 1, amountCents: 40000, currency: "ARS", notes: "Galpón",
+  }));
+  await db.transaction(tx => materializeDueContractInstallments(tx, 1, actor, "2027-03-02"));
+  const { rows } = await db.query(`SELECT obligation_id FROM admin_contract_installments
+    WHERE empresa_id=1 AND contract_id=$1 ORDER BY installment_number`, [id]);
+  assert.equal(rows.length, 2);
+  await db.transaction(tx => cancelContract(tx, 1, actor, { requestId: crypto.randomUUID(), contractId: id, reason: "Mudanza" }));
+  const keys = async day => (await push(day + "T12:00:00Z")).map(row => row.eventKey).filter(key => key.includes(id));
+  const agenda = async () => (await calendar({ from: "2027-03-01", to: "2027-05-02" }))
+    .filter(row => row.href.endsWith(id)).map(row => row.id);
+  const prefix = "administration:1:installment:" + id;
+  assert.deepEqual(await keys("2027-03-01"), [prefix + ":1:due:2027-03-01"]);
+  assert.deepEqual(await keys("2027-03-06"), [prefix + ":1:overdue:2027-03-06"]);
+  assert.deepEqual(await keys("2027-03-07"), []);
+  assert.deepEqual(await keys("2027-04-01"), [prefix + ":2:due:2027-04-01"]);
+  assert.deepEqual(await keys("2027-05-01"), [prefix + ":2:overdue:2027-05-01"]);
+  assert.deepEqual(await agenda(), [prefix + ":1:due:2027-03-01", prefix + ":2:before-7:2027-03-25", prefix + ":2:due:2027-04-01"]);
+
+  await db.transaction(tx => payCostObligation(tx, 1, actor, {
+    requestId: crypto.randomUUID(), obligationId: rows[0].obligation_id, date: "2027-03-01",
+    amountCents: 40000, expectedPaidCents: 0, accountId: "1", allowNegativeConfirmed: true,
+  }, "2027-03-01"));
+  assert.deepEqual(await keys("2027-03-06"), []);
+  assert.deepEqual(await keys("2027-04-06"), [prefix + ":2:overdue:2027-04-06"]);
+  await db.transaction(tx => cancelCostObligation(tx, 1, actor, {
+    obligationId: rows[1].obligation_id, reason: "Anulación de cuota",
+  }, "2027-04-01"));
+  assert.deepEqual(await keys("2027-04-06"), []);
+  assert.deepEqual(await agenda(), []);
+});
+
+test("salary E-cheqs from payroll, legacy labels and archived aliases are opaque and disappear on resolution", async () => {
+  await db.exec(`RESET ROLE;
+    INSERT INTO costos_operativos VALUES (951,1,'Salario Luz Ruiz','2027-06-01',950.32,'servicio',true,'2027-05-01',1);
+    UPDATE admin_monthly_cost_ledger SET state=jsonb_set(state,'{excluded}','[{"costId":"expense:952"}]')
+      WHERE empresa_id=1;
+    INSERT INTO admin_cost_obligations(id,empresa_id,cost_id,month,concept,amount_cents,due_date,source_revision)
+      SELECT ('99999999-9999-4999-8999-999999999' || n)::uuid,1,cost,'2027-05','Luz Ruiz',95032,'2027-06-01',0
+      FROM (VALUES (950,'salary:9'), (951,'expense:951'), (952,'expense:952')) sources(n,cost);
+    INSERT INTO admin_outgoing_echeqs(id,empresa_id,cheque_number,beneficiary,account_id,due_date,amount,source_type,source_id)
+      SELECT 888000+n,1,(777000+n)::text,'Luz Ruiz',1,'2027-06-01',950.32,'cost_obligation',
+        ('99999999-9999-4999-8999-999999999' || n)::uuid
+      FROM generate_series(950,952) n;
+    SET ROLE starlim_app;`);
+  const agenda = () => calendar({ from: "2027-05-28", to: "2027-06-02" }, treasury);
+  const events = async day => (await push(day + "T12:00:00Z")).filter(row => row.userId === treasury);
+  const due = await events("2027-06-01");
+  const activities = await agenda();
+  const advance = await events("2027-05-29");
+  const overdue = await events("2027-06-06");
+  assert.equal(activities.length, 6);
+  for (const items of [due, advance, overdue]) {
+    assert.equal(items.length, 3);
+    assert.equal(new Set(items.map(row => row.eventKey)).size, 3);
+  }
+  const payload = [...activities, ...due, ...advance, ...overdue];
+  assert.doesNotMatch(JSON.stringify(payload), /77795[012]|88895[012]|99999999-9999|Luz Ruiz|950\.?32|expense:95|salary:9/);
+  assert.ok(payload.every(item => item.href === "/administration/treasury#echeqs"));
+  assert.equal(new Set(payload.map(row => row.title)).size, 1);
+  assert.deepEqual(await events("2027-06-01"), due);
+  assert.deepEqual(activities.map(row => row.id).sort(), [...advance, ...due].map(row => row.eventKey).sort());
+  afterRead = () => db.exec(`UPDATE admin_outgoing_echeqs SET status='returned' WHERE id BETWEEN 888950 AND 888952`);
+  assert.deepEqual(await events("2027-06-01"), []);
+  assert.deepEqual(await events("2027-06-06"), []);
+  assert.deepEqual(await agenda(), []);
 });

@@ -47,7 +47,7 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
-const PUSH_DESTINATIONS = new Set(["/payments/accounts", "/calendar", "/sales-engine", "/crm/presupuestos"]);
+const PUSH_DESTINATIONS = new Set(["/administration/treasury#echeqs", "/payments/accounts", "/calendar", "/sales-engine", "/crm/presupuestos"]);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function safePushHref(rawHref) {

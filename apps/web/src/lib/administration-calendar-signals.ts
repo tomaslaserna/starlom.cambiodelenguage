@@ -4,6 +4,7 @@ import { isStaffRole, normalizeRole, type AuthSession } from "@/lib/auth";
 import type { CalendarActivity, CalendarActivityFilters } from "@/lib/calendar-activities";
 import { readCostObligations } from "@/lib/cost-obligations-core";
 import { getDbPool, withCompanyContext } from "@/lib/db";
+import { salaryCostSql } from "@/lib/operating-cost-source";
 import type { PushEvent } from "@/lib/push-notification-events";
 import {
   ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION, ADMIN_TREASURY_WRITE_PERMISSION, isFullAccessRole,
@@ -13,6 +14,7 @@ import { localDateIso } from "@/lib/timezone";
 export type AdministrationHref =
   | `/administration/contracts?contract=${string}`
   | `/administration/obligations#obligation-${string}`
+  | "/administration/treasury#echeqs"
   | `/administration/treasury?echeq=${string}#echeq-${string}`;
 
 const key = (permission: { resource: string; action: string }) => permission.resource + "." + permission.action;
@@ -61,7 +63,8 @@ async function openSources(tx: PoolClient, companyId: number, permissions: Map<s
     );
     if (schema.contracts) {
       for (const contract of await readContracts(tx, companyId)) {
-        if (contract.status === "cancelled" || contract.status === "draft") continue;
+        // Cancelling the schedule leaves existing installment debt payable.
+        if (contract.status === "draft") continue;
         const href = `/administration/contracts?contract=${contract.id}` as const;
         const last = contract.schedule.at(-1);
         for (const item of contract.schedule) {
@@ -85,12 +88,29 @@ async function openSources(tx: PoolClient, companyId: number, permissions: Map<s
     }
   }
   if (permissions.has(treasury)) {
-    const { rows } = await tx.query<{ id: string; date: string; number: string }>(
-      `SELECT id::text, due_date::text AS date, cheque_number AS number FROM admin_outgoing_echeqs
-       WHERE empresa_id=$1 AND status IN ('issued','accepted') ORDER BY due_date,id`, [companyId]);
+    const { rows: [schema] } = await tx.query<{ ledger: boolean; legacy: boolean }>(
+      `SELECT to_regclass('public.admin_monthly_cost_ledger') IS NOT NULL AS ledger,
+              to_regclass('public.costos_operativos') IS NOT NULL AS legacy`);
+    const salarySource = salaryCostSql("source.cost_id", schema.ledger, schema.legacy);
+    // Treasury writers may lack salary access. Include the random obligation UUID
+    // in the digest so sequential cheque IDs cannot be enumerated from the key.
+    const { rows } = await tx.query<{ id: string; date: string; number: string | null }>(
+      `WITH instruments AS (
+         SELECT e.id, e.due_date, e.cheque_number,
+                CASE WHEN ${salarySource} THEN source.id END AS payroll_id
+           FROM admin_outgoing_echeqs e
+           LEFT JOIN admin_cost_obligations source ON source.empresa_id=e.empresa_id
+             AND e.source_type='cost_obligation' AND source.id=e.source_id
+          WHERE e.empresa_id=$1 AND e.status IN ('issued','accepted')
+       )
+       SELECT CASE WHEN payroll_id IS NULL THEN id::text
+                   ELSE encode(sha256(convert_to(payroll_id::text || ':' || id::text,'UTF8')), 'hex') END AS id,
+              due_date::text AS date, CASE WHEN payroll_id IS NULL THEN cheque_number END AS number
+         FROM instruments ORDER BY due_date, instruments.id`, [companyId]);
     for (const row of rows) {
-      sources.push({ type: "echeq", id: row.id, date: row.date, title: "E-cheq " + row.number,
-        href: `/administration/treasury?echeq=${row.id}#echeq-${row.id}` });
+      sources.push({ type: "echeq", id: row.id, date: row.date,
+        title: row.number === null ? "E-cheq pendiente" : "E-cheq " + row.number,
+        href: row.number === null ? "/administration/treasury#echeqs" : `/administration/treasury?echeq=${row.id}#echeq-${row.id}` });
     }
   }
   return sources;
