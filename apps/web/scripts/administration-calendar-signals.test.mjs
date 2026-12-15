@@ -1,0 +1,165 @@
+import assert from "node:assert/strict";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { after, before, test } from "node:test";
+import { PGlite } from "@electric-sql/pglite";
+import { actor, contractFixture, readers } from "./administration-daily-fixture.mjs";
+import { createContract, materializeDueContractInstallments } from "../src/lib/administration-contracts.ts";
+import { payCostObligation } from "../src/lib/cost-obligations-core.ts";
+
+const db = new PGlite();
+const treasury = "22222222-2222-4222-8222-222222222222";
+const operator = "33333333-3333-4333-8333-333333333333";
+const salary = "44444444-4444-4444-8444-444444444444";
+const session = { companyId: 1, userId: actor, role: "operador" };
+const now = new Date("2026-12-01T12:01:00Z");
+let signals, contractId, afterRead, modules;
+const calendar = (filters = {}, userId = actor) =>
+  signals.listAdministrationCalendarSignals({ ...session, userId }, filters);
+const push = (date = now) => signals.listAdministrationPushSignals(new Date(date));
+
+before(async () => {
+  await contractFixture(db);
+  await db.exec(`RESET ROLE;
+    UPDATE admin_outgoing_echeqs SET status='cancelled';
+    ALTER TABLE empresas ADD activa boolean DEFAULT true;
+    UPDATE empresas SET activa=false WHERE id=2;
+    ALTER TABLE profiles ADD role text DEFAULT 'operador', ADD active boolean DEFAULT true;
+    INSERT INTO profiles(id,active) VALUES('${treasury}',true),('${operator}',true),('${salary}',false);
+    CREATE TABLE usuario_empresa(id_usuario uuid, empresa_id bigint, role text, activo boolean);
+    INSERT INTO usuario_empresa SELECT id,1,role,true FROM profiles;
+    INSERT INTO usuario_empresa VALUES('${operator}',2,'administrador',true);
+    CREATE TABLE app_permissions(key text, sensitive boolean);
+    INSERT INTO app_permissions VALUES ('admin.cuentas_por_pagar.editar',true),('admin.tesoreria.editar',true);
+    CREATE TABLE role_permissions(role text, permission_key text);
+    INSERT INTO role_permissions VALUES ('operador','admin.tesoreria.editar');
+    CREATE TABLE profile_permissions(profile_id uuid, empresa_id bigint, permission_key text);
+    INSERT INTO profile_permissions VALUES ('${actor}',1,'admin.cuentas_por_pagar.editar'),
+      ('${treasury}',1,'admin.tesoreria.editar'), ('${operator}',2,'admin.cuentas_por_pagar.editar'),
+      ('${salary}',1,'admin.tesoreria.editar');
+    GRANT SELECT ON ALL TABLES IN SCHEMA public TO starlim_app;
+    INSERT INTO admin_cost_obligations(id,empresa_id,cost_id,month,concept,amount_cents,due_date,source_revision,salary_note)
+      VALUES('${salary}',1,'salary:9','2026-11','Sueldo Luz Ruiz',98543,'2026-12-01',1,'Premio especial');
+    INSERT INTO admin_outgoing_echeqs(id,empresa_id,cheque_number,beneficiary,account_id,due_date,amount,status)
+      VALUES(91,1,'777','Luz Ruiz',1,'2026-12-01',200,'accepted'),
+            (92,1,'778','Otro',1,'2026-12-01',200,'returned'),
+            (93,2,'777','Otro',2,'2026-12-01',200,'issued');
+    SET ROLE starlim_app;`);
+  ({ contractId } = await db.transaction(tx => createContract(tx, 1, actor, {
+    requestId: crypto.randomUUID(), name: "Alquiler", kind: "rental", treatment: "expense", resultCategory: "Alquiler",
+    startDate: "2026-11-01", firstDueDate: "2026-12-01", dueDay: 1, installmentCount: 2,
+    nextUnpaidNumber: 1, amountCents: 40000, currency: "ARS", notes: "Local",
+  })));
+  const context = async (companyId, read) => {
+    assert.equal(companyId, 1);
+    const rows = await db.transaction(read);
+    if (afterRead) {
+      const hook = afterRead;
+      afterRead = null;
+      await hook();
+    }
+    return rows;
+  };
+  modules = readers(db, new Map([["next/link", { default: "a" }], ["@/lib/db", {
+    getDbPool: () => db,
+    queryWithCompanyContext: (companyId, sql, params) => context(companyId, tx => tx.query(sql, params)),
+    withCompanyContext: context,
+  }]]));
+  signals = modules.app("../lib/administration-calendar-signals");
+});
+after(() => db.close());
+
+test("milestones follow Buenos Aires dates, target separate active writers and link to the source", async () => {
+  const before = await push("2026-11-25T02:59:59Z");
+  assert.deepEqual(before.map(row => row.eventKey), [`administration:1:installment:${contractId}:1:before-7:2026-11-24`]);
+  assert.deepEqual(await push("2026-11-25T03:00:00Z"), []);
+  assert.deepEqual((await push("2026-11-28T12:00:00Z")).map(row => row.eventKey), ["administration:1:echeq:91:before-3:2026-11-28"]);
+  assert.deepEqual((await push("2026-12-02T12:00:00Z")).map(row => row.eventKey), [`administration:1:contract:${contractId}:before-30:2026-12-02`]);
+  const due = await push();
+  assert.deepEqual(due.map(row => [row.eventKey, row.userId, row.href]).sort(), [
+    ["administration:1:echeq:91:due:2026-12-01", treasury, "/administration/treasury?echeq=91#echeq-91"],
+    [`administration:1:installment:${contractId}:1:due:2026-12-01`, actor, "/administration/contracts?contract=" + contractId],
+    [`administration:1:salary:${salary}:due:2026-12-01`, actor, "/administration/obligations#obligation-" + salary],
+  ]);
+  assert.doesNotMatch(JSON.stringify(due), /Luz Ruiz|Premio especial|98543/);
+  assert.deepEqual(await push(), due);
+  const count = async () => (await db.query("SELECT * FROM admin_contract_installments")).rows.length;
+  assert.equal(await count(), 0);
+  await db.transaction(tx => materializeDueContractInstallments(tx, 1, actor, "2026-11-24"));
+  assert.equal(await count(), 1);
+  assert.deepEqual(await push(), due);
+});
+
+test("open items repeat only at positive five-day multiples and use a fresh cadence date", async () => {
+  for (const day of ["05", "07", "10"]) assert.deepEqual(await push("2026-12-" + day + "T12:00:00Z"), []);
+  for (const day of ["06", "11"]) {
+    const events = await push("2026-12-" + day + "T12:00:00Z");
+    assert.equal(events.length, 3);
+    for (const row of events) assert.ok(row.eventKey.endsWith(":overdue:2026-12-" + day));
+  }
+});
+
+test("calendar shows one system activity per milestone, honors filters and keeps salary data private", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const range = { from: "2026-11-24T03:00:00Z", to: "2026-12-03T02:59:59Z" };
+  const rows = await calendar(range);
+  assert.equal(rows.length, 4);
+  assert.equal(new Set(rows.map(row => row.id)).size, 4);
+  assert.ok(rows.every(row => row.kind === "system" && row.href.startsWith("/administration/")));
+  assert.doesNotMatch(JSON.stringify(rows), /Luz Ruiz|Premio especial|98543/);
+  assert.equal((await calendar({ view: "today" })).length, 2);
+  assert.equal((await calendar({ ...range, search: "alquiler" })).length, 3);
+  assert.equal((await calendar(range, treasury)).length, 2);
+  assert.deepEqual(await calendar(range, operator), []);
+  for (const filter of [{ view: "history" }, { view: "team" }, { activityId: salary }, { assigneeProfileId: treasury }])
+    assert.deepEqual(await calendar(filter), []);
+});
+
+test("agenda, month grid and Inicio open derived activities directly without lifecycle controls", async () => {
+  const { CalendarWorkspace } = modules.app("calendar/calendar-workspace");
+  const { HomeMonthCalendar } = modules.app("home-month-calendar");
+  const activities = await calendar({ from: "2026-12-01T03:00:00Z", to: "2026-12-02T02:59:59Z" });
+  const props = { activities, anchor: "2026-12-01", today: "2026-12-01", assignees: [],
+    currentUserId: actor, canViewTeam: true, view: "upcoming", refreshQuery: "" };
+  for (const [component, mode] of [[CalendarWorkspace, "agenda"], [CalendarWorkspace, "month"], [HomeMonthCalendar, "month"]]) {
+    const html = renderToStaticMarkup(createElement(component, { ...props, mode }));
+    assert.ok(html.includes('href="/administration/contracts?contract=' + contractId + '"'));
+    assert.ok(html.includes('href="/administration/obligations#obligation-' + salary + '"'));
+    assert.doesNotMatch(html, /data-calendar-command|activity=administration/);
+  }
+});
+
+test("a disabled membership or a missing identity cannot see company signals", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now });
+  await db.exec(`RESET ROLE; UPDATE usuario_empresa SET activo=false WHERE id_usuario='${treasury}'; SET ROLE starlim_app`);
+  t.after(() => db.exec(`RESET ROLE; UPDATE usuario_empresa SET activo=true WHERE id_usuario='${treasury}'; SET ROLE starlim_app`));
+  const range = { from: "2026-11-01", to: "2027-02-01" };
+  assert.deepEqual(await calendar(range, treasury), []);
+  assert.ok((await push()).every(event => event.userId !== treasury));
+  assert.deepEqual(await signals.listAdministrationCalendarSignals({ companyId: 1 }, range), []);
+});
+
+test("closing an instrument after discovery suppresses its event before returning push candidates", async t => {
+  t.after(() => db.exec("UPDATE admin_outgoing_echeqs SET status='accepted' WHERE id=91"));
+  afterRead = () => db.exec("UPDATE admin_outgoing_echeqs SET status='cancelled' WHERE id=91");
+  const events = await push();
+  assert.equal(events.length, 2);
+  assert.ok(events.every(event => event.userId === actor));
+  assert.deepEqual(await calendar({ from: "2026-11-01", to: "2027-02-01" }, treasury), []);
+});
+
+test("partial payment keeps signals open and final settlement or cancellation removes them", async () => {
+  const payables = async date => (await push(date)).filter(event => event.userId === actor);
+  const pay = (amountCents, expectedPaidCents) => db.transaction(tx => payCostObligation(tx, 1, actor, {
+    requestId: crypto.randomUUID(), obligationId: salary, accountId: "1", date: "2026-12-01",
+    amountCents, expectedPaidCents, allowNegativeConfirmed: true,
+  }, "2026-12-01"));
+  await pay(1000, 0);
+  assert.equal((await payables()).length, 2);
+  await pay(97543, 1000);
+  assert.equal((await payables()).length, 1);
+  await db.exec(`UPDATE admin_contracts SET status='cancelled',cancelled_at=now(),cancelled_by='${actor}',cancel_reason='Cierre'`);
+  assert.deepEqual(await payables(), []);
+  assert.deepEqual(await payables("2026-12-06T12:00:00Z"), []);
+  assert.deepEqual(await calendar({ from: "2026-11-01", to: "2027-02-01" }), []);
+});

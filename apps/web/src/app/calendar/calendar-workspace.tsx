@@ -91,7 +91,7 @@ function ActivityCard({ activity, activityHref, actionsEnabled, assignees, canRe
   const kind = kindLabel(activity);
   const priority = priorityLabel(activity);
   const time = effectiveTime(activity);
-  const canAct = actionsEnabled && !["completed", "cancelled"].includes(activity.workflowStatus);
+  const canAct = actionsEnabled && !activity.href && !["completed", "cancelled"].includes(activity.workflowStatus);
   const canManage = canReassign || activity.creatorProfileId === currentUserId;
   const canReassignActivity = canManage;
   const [reassigning, setReassigning] = useState(false);
@@ -160,7 +160,7 @@ function ActivityCard({ activity, activityHref, actionsEnabled, assignees, canRe
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap gap-2"><StatusBadge tone={kind.tone}>{kind.label}</StatusBadge><StatusBadge tone={priority.tone}>{priority.label}</StatusBadge>{activity.assigneeName ? <StatusBadge>{activity.assigneeName}</StatusBadge> : null}</div>
-          <h3 className="mt-3 font-black text-[#0f172a]"><Link className="hover:text-[#0b6cff]" href={activityHref}>{activity.title}</Link></h3>
+          <h3 className="mt-3 font-black text-[#0f172a]"><Link className="hover:text-[#0b6cff]" href={activity.href ?? activityHref}>{activity.title}</Link></h3>
           {activity.description ? <p className="mt-1 text-sm font-medium text-[#64748b]">{activity.description}</p> : null}
           {activity.entityType ? <p className="mt-1 text-xs font-bold text-[#64748b]">Relacionado con {activity.entityType}</p> : null}
         </div>
@@ -197,7 +197,7 @@ function Agenda({ activities, activityHref, actionsEnabled, assignees, canReassi
 function CalendarGrid({ activities, activityHref, anchor, mode }: { activities: CalendarActivity[]; activityHref: (id: string) => string; anchor: string; mode: Exclude<CalendarMode, "agenda"> }) {
   const dates = calendarPeriod(mode, anchor).dates;
   return <div className={cn("grid overflow-hidden rounded-xl border border-[#d9e2ef] bg-[#d9e2ef] gap-px", mode === "week" ? "grid-cols-1 sm:grid-cols-7" : "grid-cols-2 sm:grid-cols-7")}>
-    {dates.map((date) => { const rows = activities.filter((activity) => effectiveTime(activity) && localDate(effectiveTime(activity)!) === date); return <div className="min-h-28 bg-white p-3 text-left" key={date}><button className="w-full text-left hover:text-[#0b6cff]" onClick={() => openQuickCapture(date)} type="button"><strong className="text-sm">{date.slice(8, 10)}</strong><span className="mt-2 block text-xs font-bold text-[#64748b]">{rows.length ? `${rows.length} actividad${rows.length === 1 ? "" : "es"}` : "+ Agendar"}</span></button>{rows.slice(0, 3).map((row) => <Link className="mt-1 block truncate rounded bg-[#eef4ff] px-1.5 py-1 text-xs font-bold text-[#1d4ed8] hover:bg-[#dbeafe]" href={activityHref(row.id)} key={row.id}>{row.title}</Link>)}</div>; })}
+    {dates.map((date) => { const rows = activities.filter((activity) => effectiveTime(activity) && localDate(effectiveTime(activity)!) === date); return <div className="min-h-28 bg-white p-3 text-left" key={date}><button className="w-full text-left hover:text-[#0b6cff]" onClick={() => openQuickCapture(date)} type="button"><strong className="text-sm">{date.slice(8, 10)}</strong><span className="mt-2 block text-xs font-bold text-[#64748b]">{rows.length ? `${rows.length} actividad${rows.length === 1 ? "" : "es"}` : "+ Agendar"}</span></button>{rows.slice(0, 3).map((row) => <Link className="mt-1 block truncate rounded bg-[#eef4ff] px-1.5 py-1 text-xs font-bold text-[#1d4ed8] hover:bg-[#dbeafe]" href={row.href ?? activityHref(row.id)} key={row.id}>{row.title}</Link>)}</div>; })}
   </div>;
 }
 

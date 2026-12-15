@@ -11,6 +11,7 @@ function loadEvents({ sales = [], recipients = [], reminders = [], customerFollo
   const compiled = ts.transpileModule(source, { compilerOptions: { esModuleInterop: true, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const compiledModule = { exports: {} };
   const aliases = {
+    "@/lib/administration-calendar-signals": { listAdministrationPushSignals: async () => [] },
     "@/lib/collections": { listSalesToCollect: async () => sales },
     "@/lib/customer-follow-up": { getCustomerFollowUp: async () => customerFollowUp },
     "@/lib/db": {
