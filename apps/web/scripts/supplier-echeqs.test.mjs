@@ -37,9 +37,11 @@ const clear = (echeqId, allowNegativeConfirmed = false) => db.transaction(tx =>
 const paid = async () => (await rows(`SELECT (paid_amount*100)::int cents FROM purchases
   WHERE empresa_id=1 AND supplier_id=$1 AND status='recibida' ORDER BY purchase_date`, [supplierId])).map(r => r.cents);
 const movements = () => rows("SELECT direction,amount,source_type,source_id FROM admin_treasury_movements WHERE id<>10");
+const ledger = () => rows("SELECT * FROM current_account_movements ORDER BY id");
 
 before(async () => {
   await db.exec(obligationFixtureSql + supplierFixtureSql);
+  await db.exec("ALTER TABLE purchases ALTER COLUMN paid_amount TYPE numeric, ALTER COLUMN total_amount TYPE numeric");
   const directory = new URL("../../../supabase/migrations/", import.meta.url);
   const files = readdirSync(directory);
   for (const suffix of [
@@ -71,7 +73,7 @@ beforeEach(() => db.exec(`
     admin_finance_monthly_closures CASCADE;
   DELETE FROM admin_treasury_movements WHERE id<>10;
   UPDATE purchases SET total_amount=100,paid_amount=20,status='recibida' WHERE id='${older}';
-  UPDATE purchases SET paid_amount=0,status='recibida' WHERE id='${newer}';
+  UPDATE purchases SET total_amount=90,paid_amount=0,status='recibida' WHERE id='${newer}';
   SET ROLE starlim_app;
 `));
 
@@ -94,7 +96,8 @@ test("operator-edited allocations settle the ledger once on simultaneous retries
   assert.deepEqual(await paid(), [4000, 7001]);
   assert.deepEqual(await rows("SELECT source_type,source_id,currency,amount FROM admin_outgoing_echeqs"),
     [{ source_type: "supplier", source_id: supplierId, currency: "ARS", amount: "90.01" }]);
-  assert.deepEqual(await rows("SELECT purchase_id,(debit*100)::int cents,credit::int FROM current_account_movements ORDER BY debit"),
+  assert.deepEqual(await rows(`SELECT purchase_id,(debit*100)::int cents,credit::int FROM current_account_movements
+    WHERE description LIKE 'Imputación E-cheq %' ORDER BY debit`),
     [{ purchase_id: older, cents: 2000, credit: 0 }, { purchase_id: newer, cents: 7001, credit: 0 }]);
   assert.deepEqual(await movements(), []);
   assert.deepEqual(await rows("SELECT id FROM payments WHERE entity_type='pago'"), []);
@@ -126,12 +129,13 @@ test("two independent issues cannot use the same open balances", async () => {
 
 test("clearing a supplier sharing an ID with a salary only debits its own bank once", async () => {
   const { id } = await issue();
+  const beforeDebit = await ledger();
   await assert.rejects(clear(id), /saldo/i);
   await Promise.all([clear(id, true), clear(id, true)]);
   await assert.rejects(reverse(id, "returned"), /procesado|debitado/i);
   assert.deepEqual(await paid(), [4000, 7001]);
   assert.deepEqual(await movements(), [{ direction: "outflow", amount: "90.01", source_type: "outgoing_echeq_clearing", source_id: id }]);
-  assert.equal((await rows("SELECT id FROM current_account_movements")).length, 2);
+  assert.deepEqual(await ledger(), beforeDebit);
 });
 
 for (const status of ["returned", "cancelled"]) {
@@ -154,18 +158,22 @@ for (const status of ["returned", "cancelled"]) {
     assert.deepEqual(await movements(), cash);
     assert.deepEqual(await rows("SELECT status FROM admin_outgoing_echeqs"), [{ status }]);
     assert.deepEqual(await rows("SELECT * FROM admin_outgoing_echeq_allocations ORDER BY purchase_id"), snapshot);
-    assert.deepEqual(await rows("SELECT (credit*100)::int cents FROM current_account_movements WHERE credit>0 ORDER BY credit"),
+    assert.deepEqual(await rows(`SELECT (credit*100)::int cents FROM current_account_movements
+      WHERE description LIKE 'Reversión E-cheq %' ORDER BY credit`),
       [{ cents: 2000 }, { cents: 7001 }]);
+    await checkLedger(older, "80");
+    await checkLedger(newer, "85.01");
   });
 }
 
 test("a changed purchase blocks the entire reversal with an actionable error", async () => {
   const { id } = await issue();
+  const originalLedger = await ledger();
   await db.query("UPDATE purchases SET paid_amount=19 WHERE id=$1", [older]);
   await assert.rejects(reverse(id, "cancelled"), /revisá.*compra/i);
   assert.deepEqual(await paid(), [1900, 7001]);
   assert.deepEqual(await rows("SELECT status FROM admin_outgoing_echeqs"), [{ status: "issued" }]);
-  assert.deepEqual(await rows("SELECT credit FROM current_account_movements WHERE credit>0"), []);
+  assert.deepEqual(await ledger(), originalLedger);
 });
 
 test("supplier instruments missing allocations cannot clear or reverse", async () => {
@@ -187,13 +195,18 @@ test("a second instrument against the residual balance survives reversal of the 
   assert.deepEqual(await paid(), [2000, 1999]);
 });
 
-test("finance requires both write permissions for commercial changes and treasury for debit", async () => {
-  const source = readFileSync(new URL("../src/lib/finance.ts", import.meta.url), "utf8");
+function loadCommands(file, dependencies) {
+  const source = readFileSync(new URL(`../src/lib/${file}.ts`, import.meta.url), "utf8");
   const compiled = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  const finance = {};
-  const dependencies = {
+  const commands = {};
+  Function("require", "exports", compiled)(name => dependencies[name] ?? {}, commands);
+  return commands;
+}
+
+test("finance requires both write permissions for commercial changes and treasury for debit", async () => {
+  const finance = loadCommands("finance", {
     "@/lib/route-auth": {
       ADMIN_TREASURY_WRITE_PERMISSION: "treasury",
       ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION: "payables",
@@ -211,8 +224,7 @@ test("finance requires both write permissions for commercial changes and treasur
     "@/lib/timezone": { localDateIso: () => today },
     "./administration-daily-core": { clearOutgoingEcheq },
     "./supplier-echeqs": { issueSupplierEcheq, reverseSupplierEcheq },
-  };
-  Function("require", "exports", compiled)(name => dependencies[name] ?? {}, finance);
+  });
   const session = { companyId: 1, userId: actor, permissions: ["treasury", "payables"] };
   for (const permissions of [["treasury"], ["payables"]]) {
     const restricted = { ...session, permissions };
@@ -231,4 +243,89 @@ test("finance requires both write permissions for commercial changes and treasur
   await assert.rejects(finance.settleOutgoingEcheq({ ...session, permissions: ["payables"] }, debit), /permiso/);
   await finance.settleOutgoingEcheq({ ...session, permissions: ["treasury"] }, debit);
   assert.equal((await movements()).length, 1);
+});
+
+test("fractional FIFO floors each balance, skips sub-cent remainders and never proposes an advance", async () => {
+  await db.query("UPDATE purchases SET total_amount=10,paid_amount=0.004 WHERE id=$1", [older]);
+  assert.deepEqual(await proposeSupplierEcheqAllocations(db, 1, supplierId, 1000, "ARS"), [
+    { purchaseId: older, expectedOpenCents: 999, amountCents: 999 },
+    { purchaseId: newer, expectedOpenCents: 9000, amountCents: 1 },
+  ]);
+  await db.query("UPDATE purchases SET total_amount=0.009 WHERE id=$1", [newer]);
+  await assert.rejects(proposeSupplierEcheqAllocations(db, 1, supplierId, 1000, "ARS"), /supera/i);
+});
+
+test("fractional debt blocks upward rounding under lock and a valid reversal preserves exact prior paid", async () => {
+  await db.query("UPDATE purchases SET total_amount=10,paid_amount=0.004 WHERE id=$1", [older]);
+  const input = (amountCents, expectedOpenCents) => ({
+    amountCents, allocations: [{ purchaseId: older, expectedOpenCents, amountCents }],
+  });
+  await assert.rejects(issue(input(1000, 1000)), /saldo/i);
+  await assert.rejects(issue(input(1000, 999)), /saldo/i);
+  const { id } = await issue(input(999, 999));
+  assert.deepEqual(await rows("SELECT paid_amount=9.994 AS exact FROM purchases WHERE id=$1", [older]), [{ exact: true }]);
+  await reverse(id, "returned");
+  assert.deepEqual(await rows("SELECT paid_amount=0.004 AS exact FROM purchases WHERE id=$1", [older]), [{ exact: true }]);
+});
+
+test("fractional historical overpayment caused by cent rounding does not prevent exact reversal", async () => {
+  await db.query("UPDATE purchases SET total_amount=10,paid_amount=10.004 WHERE id=$1", [older]);
+  const [{ id }] = await rows(`INSERT INTO admin_outgoing_echeqs
+    (empresa_id,cheque_number,beneficiary,account_id,due_date,amount,created_by,source_type,source_id,currency)
+    VALUES(1,'9','Proveedor',1,$1,10,$2,'supplier',$3,'ARS') RETURNING id::text`, [today, actor, supplierId]);
+  await db.query(`INSERT INTO admin_outgoing_echeq_allocations
+    (empresa_id,echeq_id,purchase_id,supplier_id,currency,amount_cents,created_by)
+    VALUES(1,$1,$2,$3,'ARS',1000,$4)`, [id, older, supplierId, actor]);
+  await db.query(`INSERT INTO current_account_movements(purchase_id,debit,credit,description,entity_type,empresa_id)
+    VALUES($1,10,0,'Imputación E-cheq 9','proveedor',1)`, [older]);
+  await reverse(id, "cancelled");
+  await checkLedger(older, "9.996");
+});
+
+test("fractional rounding allowance does not hide a larger purchase discrepancy", async () => {
+  const { id } = await issue();
+  await db.query("UPDATE purchases SET total_amount=39.99 WHERE id=$1", [older]);
+  await assert.rejects(reverse(id, "returned"), /revisá.*compra/i);
+  assert.deepEqual(await paid(), [4000, 7001]);
+});
+
+async function checkLedger(purchaseId, expected) {
+  const result = await rows(`
+    SELECT p.total_amount-COALESCE(p.paid_amount,0)=$2::numeric AS purchase_matches,
+           COALESCE(sum(m.credit-m.debit),0)=$2::numeric AS ledger_matches
+    FROM purchases p LEFT JOIN current_account_movements m
+      ON m.empresa_id=p.empresa_id AND m.purchase_id=p.id AND m.entity_type='proveedor'
+    WHERE p.empresa_id=1 AND p.id=$1 GROUP BY p.id`, [purchaseId, expected]);
+  assert.deepEqual(result, [{ purchase_matches: true, ledger_matches: true }]);
+}
+
+test("opening credit keeps paid and unpaid purchases reconciled through retry, reversal and direct payment", async () => {
+  const { id } = await issue();
+  await issue();
+  await checkLedger(older, "60");
+  await checkLedger(newer, "19.99");
+  await reverse(id, "returned");
+  await checkLedger(older, "80");
+  await checkLedger(newer, "90");
+  const { executeSupplierPayment } = loadCommands("purchases", {
+    "@/lib/db": { withCompanyContext: (_, fn) => db.transaction(fn) },
+  });
+  await executeSupplierPayment({ companyId: 1, userId: actor }, newer, { amount: 30, date: today, notes: "" });
+  await checkLedger(newer, "60");
+  assert.deepEqual(await rows(`SELECT credit::int AS amount FROM current_account_movements
+    WHERE description LIKE 'Compra registrada%' ORDER BY amount`), [{ amount: 90 }, { amount: 100 }]);
+});
+
+test("opening credit is reused, reversal credits and prior recorded debits are accounted for separately", async () => {
+  await db.exec(`INSERT INTO current_account_movements(purchase_id,debit,credit,description,entity_type,empresa_id)
+    VALUES ('${older}',20,0,'Pago previo','proveedor',1),
+      ('${older}',12,0,'Imputación E-cheq 7','proveedor',1),
+      ('${older}',0,12,'Reversión E-cheq 7','proveedor',1),
+      ('${newer}',0,90,'Compra registrada - Compra ${newer}','proveedor',1)`);
+  const { id } = await issue();
+  await checkLedger(older, "60");
+  await checkLedger(newer, "19.99");
+  await reverse(id, "cancelled");
+  await checkLedger(older, "80");
+  await checkLedger(newer, "90");
 });

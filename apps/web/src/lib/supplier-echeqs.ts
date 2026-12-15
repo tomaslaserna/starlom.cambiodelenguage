@@ -2,13 +2,15 @@ import { z } from "zod";
 import { auditedCommand } from "./administration-daily-core.ts";
 import { dailyDate, instrumentInput } from "./administration-daily-inputs.ts";
 import { assertAdministrationWrite, type CostSql } from "./cost-obligations-core.ts";
-import { openSupplierPurchaseSql, supplierBalanceSql } from "./supplier-payments-core.ts";
+import { supplierBalanceSql } from "./supplier-payments-core.ts";
 import { localDateIso } from "./timezone.ts";
 import { lockTreasuryAccounts } from "./treasury-funds.ts";
 
 const uuid = z.uuid().toLowerCase();
 const cents = z.number().int().positive();
 const pesos = z.literal("ARS", "Las compras a proveedores se imputan en ARS");
+// A numeric-to-bigint cast rounds. Historical balances can include fractions of a cent.
+const availableCentsSql = `floor((${supplierBalanceSql})*100)::text`;
 const allocation = z.strictObject({ purchaseId: uuid, amountCents: cents, expectedOpenCents: cents });
 const issuance = instrumentInput.pick({ requestId: true, accountId: true, chequeNumber: true, dueDate: true }).extend({
   supplierId: uuid,
@@ -32,9 +34,9 @@ export async function proposeSupplierEcheqAllocations(
   pesos.parse(currency);
   let remaining = cents.parse(amountCents);
   const { rows } = await tx.query<{ id: string; open_cents: string }>(
-    `SELECT p.id, ((${supplierBalanceSql})*100)::bigint::text AS open_cents
+    `SELECT p.id, ${availableCentsSql} AS open_cents
        FROM purchases p
-      WHERE p.empresa_id=$1 AND p.supplier_id=$2 AND p.status='recibida' AND ${openSupplierPurchaseSql}
+      WHERE p.empresa_id=$1 AND p.supplier_id=$2 AND p.status='recibida' AND (${supplierBalanceSql}) >= 0.01
       ORDER BY p.purchase_date NULLS LAST, p.id`,
     [companyId, uuid.parse(supplierId)],
   );
@@ -59,11 +61,39 @@ async function lockSupplier(tx: CostSql, companyId: number, supplierId: string) 
   return rows[0];
 }
 
+// Purchases are locked. Some older purchases lack an opening credit, even
+// when a prior payment or a returned instrument already has ledger entries.
+async function ensureOpeningCredits(tx: CostSql, companyId: number, id: string, today: string) {
+  await tx.query(
+    `WITH missing AS (
+       SELECT p.id,p.total_amount,COALESCE(p.purchase_date,$3::date) AS purchase_date,e.beneficiary,
+              COALESCE(p.paid_amount,0)-COALESCE(SUM(m.debit-m.credit),0) AS unposted_paid
+       FROM admin_outgoing_echeq_allocations a
+       JOIN admin_outgoing_echeqs e ON e.empresa_id=a.empresa_id AND e.id=a.echeq_id
+       JOIN purchases p ON p.empresa_id=a.empresa_id AND p.supplier_id=a.supplier_id AND p.id=a.purchase_id
+       LEFT JOIN current_account_movements m
+         ON m.empresa_id=p.empresa_id AND m.purchase_id=p.id AND m.entity_type='proveedor'
+       WHERE a.empresa_id=$1 AND a.echeq_id=$2
+       GROUP BY p.id,e.beneficiary
+       HAVING COUNT(*) FILTER (WHERE m.credit>0 AND COALESCE(m.description,'') NOT LIKE 'Reversión E-cheq %')=0
+     )
+     INSERT INTO current_account_movements
+       (purchase_id,movement_date,debit,credit,description,entity_type,entity_name,empresa_id)
+     SELECT id,purchase_date,0,total_amount,'Compra registrada - Compra '||id,'proveedor',beneficiary,$1
+       FROM missing
+     UNION ALL
+     SELECT id,$3,unposted_paid,0,'Saldo abonado anterior - Compra '||id,'proveedor',beneficiary,$1
+       FROM missing WHERE unposted_paid>0`,
+    [companyId, id, today],
+  );
+}
+
 // The immutable allocations identify both ledger entries. A direct "pago" in
 // payments would also appear in the cash register before the bank debit.
 async function postAllocations(
   tx: CostSql, companyId: number, id: string, today: string, reverse: boolean,
 ) {
+  await ensureOpeningCredits(tx, companyId, id, today);
   await tx.query(
     `WITH posted AS (
        UPDATE purchases p
@@ -99,19 +129,22 @@ export async function issueSupplierEcheq(
     "admin_outgoing_echeqs", input, async () => {
       await assertAdministrationWrite(tx, companyId, today.slice(0, 7));
       const supplier = await lockSupplier(tx, companyId, supplierId);
-      const { rows } = await tx.query<{ id: string; open_cents: string }>(
-        `SELECT p.id, ((${supplierBalanceSql})*100)::bigint::text AS open_cents
+      const amounts = allocations.map(a => a.amountCents);
+      const { rows } = await tx.query<{ id: string; open_cents: string; covered: boolean }>(
+        `SELECT p.id, ${availableCentsSql} AS open_cents,
+                selected.amount_cents::numeric/100 <= (${supplierBalanceSql}) AS covered
            FROM purchases p
-          WHERE p.empresa_id=$1 AND p.supplier_id=$2 AND p.id=ANY($3::uuid[])
-            AND p.status='recibida' AND ${openSupplierPurchaseSql}
-          ORDER BY p.id FOR UPDATE`,
-        [companyId, supplierId, ids],
+           JOIN unnest($3::uuid[], $4::bigint[]) AS selected(purchase_id,amount_cents) ON selected.purchase_id=p.id
+          WHERE p.empresa_id=$1 AND p.supplier_id=$2 AND p.status='recibida'
+          ORDER BY p.id FOR UPDATE OF p`,
+        [companyId, supplierId, ids, amounts],
       );
-      const balances = new Map(rows.map(p => [p.id, Number(p.open_cents)]));
+      const balances = new Map(rows.map(p => [p.id, p]));
       for (const a of allocations) {
-        if (balances.get(a.purchaseId) !== a.expectedOpenCents)
+        const purchase = balances.get(a.purchaseId);
+        if (!purchase || Number(purchase.open_cents) !== a.expectedOpenCents)
           throw Error("El saldo de una compra cambió. Actualizá las imputaciones");
-        if (a.amountCents > a.expectedOpenCents) throw Error("La imputación supera el saldo de la compra");
+        if (!purchase.covered) throw Error("La imputación supera el saldo de la compra");
       }
       const [account] = await lockTreasuryAccounts(tx, companyId, [input.accountId]);
       if (account.currency !== input.currency || account.account_type !== "bank")
@@ -131,7 +164,7 @@ export async function issueSupplierEcheq(
           (empresa_id,echeq_id,purchase_id,supplier_id,currency,amount_cents,created_by)
          SELECT $1,$2,purchase_id,$3,'ARS',amount_cents,$4
            FROM unnest($5::uuid[], $6::bigint[]) AS items(purchase_id,amount_cents)`,
-        [companyId, id, supplierId, actor, ids, allocations.map(a => a.amountCents)],
+        [companyId, id, supplierId, actor, ids, amounts],
       );
       await postAllocations(tx, companyId, id, today, false);
       return { id };
@@ -155,9 +188,10 @@ export async function reverseSupplierEcheq(
       );
       if (!cheque) throw Error("El E-cheq del proveedor ya fue procesado o no existe");
       await lockSupplier(tx, companyId, cheque.source_id);
+      // Only reversal can tolerate the half-cent maximum from the historical bigint cast.
       const { rows } = await tx.query<{ amount_cents: string; reversible: boolean }>(
         `SELECT a.amount_cents::text,
-           p.status='recibida' AND p.paid_amount<=p.total_amount AND p.paid_amount*100 >= (
+           p.status='recibida' AND p.paid_amount<=p.total_amount+0.005 AND p.paid_amount*100 >= (
              SELECT SUM(other.amount_cents) FROM admin_outgoing_echeq_allocations other
              JOIN admin_outgoing_echeqs e ON e.empresa_id=other.empresa_id AND e.id=other.echeq_id
              WHERE other.empresa_id=p.empresa_id AND other.supplier_id=p.supplier_id
