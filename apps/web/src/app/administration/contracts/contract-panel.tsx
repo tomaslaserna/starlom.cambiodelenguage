@@ -8,6 +8,7 @@ import {
 } from "@/components/ui";
 import type { ContractInstallmentRow, ContractRow } from "@/lib/administration-contracts";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
+import { PaymentPanel } from "../obligations/payment-panel";
 import { activateContractAction, cancelContractAction, createContractAction, reviseContractAction, type ContractActionState } from "./actions";
 
 type Fields = NonNullable<ContractActionState["fields"]>;
@@ -259,11 +260,15 @@ function ContractEdits({ contract, requestIds, today }: { contract: ContractRow;
   </div>;
 }
 
-export function ContractPanel({ closeHref, contract, counterparty, next, plannedAccount, requestIds, status, today, totals, type }: {
+export function ContractPanel({ accounts, canPay, closeHref, contract, counterparty, month, next, paymentRequestIds, plannedAccount, requestIds, status, today, totals, type }: {
+  accounts: { id: string; name: string; currency: string }[];
+  canPay: boolean;
   closeHref: string;
   contract: ContractRow;
   counterparty: string;
+  month: string;
   next?: ContractInstallmentRow;
+  paymentRequestIds: Record<string, string>;
   plannedAccount?: string;
   requestIds: RequestIds | null;
   status: string;
@@ -274,6 +279,11 @@ export function ContractPanel({ closeHref, contract, counterparty, next, planned
   const money = (cents: number) => formatCurrency(cents / 100, contract.currency);
   const paid = contract.schedule.some((item) => item.paidCents > 0);
   const loan = contract.kind === "loan";
+  const payable = (item: ContractInstallmentRow) => canPay
+    && Boolean(item.obligationId && paymentRequestIds[item.obligationId])
+    && item.balanceCents !== null && item.balanceCents > 0
+    && (item.status === "pending" || item.status === "partially_paid");
+  const hasPayableInstallments = contract.schedule.some(payable);
   const prior = contract.nextUnpaidNumber - 1;
   const facts = [
     ["Inicio", formatDate(contract.startDate)],
@@ -312,6 +322,7 @@ export function ContractPanel({ closeHref, contract, counterparty, next, planned
             </> : null}
             {paid ? <DataTableHead align="right">Pagado</DataTableHead> : null}
             <DataTableHead>Estado</DataTableHead>
+            {hasPayableInstallments ? <DataTableHead>Acción</DataTableHead> : null}
           </DataTableRow>
         </DataTableHeader>
         <DataTableBody>{contract.schedule.map((item) => <DataTableRow key={item.number}>
@@ -324,6 +335,23 @@ export function ContractPanel({ closeHref, contract, counterparty, next, planned
           </> : null}
           {paid ? <DataTableCell align="right">{money(item.paidCents)}</DataTableCell> : null}
           <DataTableCell>{scheduleStatuses[item.status]}</DataTableCell>
+          {hasPayableInstallments ? <DataTableCell>{payable(item) ? <PaymentPanel
+            accounts={accounts}
+            buttonLabel="Pagar cuota"
+            month={month}
+            requestId={paymentRequestIds[item.obligationId!]}
+            row={{
+              id: item.obligationId!,
+              source: "contrato",
+              beneficiary: `${contract.name} · Cuota ${item.number}`,
+              balance: item.balanceCents! / 100,
+              paid: item.paidCents / 100,
+              accountId: contract.plannedAccountId,
+              currency: item.currency,
+              salaryPeriod: null,
+            }}
+            today={today}
+          /> : null}</DataTableCell> : null}
         </DataTableRow>)}</DataTableBody>
       </DataTable> : <p className="text-sm text-[color:var(--muted)]">Sin cuotas generadas.</p>}
     </section>

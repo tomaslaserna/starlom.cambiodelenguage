@@ -65,12 +65,16 @@ const draft = { ...rental, id: "draft", name: "Servicio en preparación", kind: 
   counterparty: "", schedule: [{ ...rental.schedule[0], contractId: "draft", installmentId: null, obligationId: null,
     status: "scheduled", balanceCents: null }] };
 
-function setup({ canRead = true, canWrite = true, materialize, contracts = [loan, rental, draft], commands = {} } = {}) {
+function setup({ canRead = true, canWrite = true, canWriteTreasury = true, materialize, contracts = [loan, rental, draft], commands = {} } = {}) {
   const events = [];
   const session = { userId: actor, companyId: 17 };
   const tx = {};
   const allowed = (required) => required.every(({ resource, action }) =>
-    resource === "admin.cuentas_por_pagar" && (action === "ver" ? canRead : canWrite));
+    resource === "admin.cuentas_por_pagar"
+      ? (action === "ver" ? canRead : canWrite)
+      : resource === "admin.tesoreria"
+        ? (action === "ver" || canWriteTreasury)
+        : false);
   const substitutions = new Map([
     ["@/lib/monthly-cost-ledger", { hasContractInstallments: async () => true }],
     ["@/lib/auth", { requireStaffSession: async () => session }],
@@ -97,6 +101,7 @@ function setup({ canRead = true, canWrite = true, materialize, contracts = [loan
       ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION: permission("ver"),
       ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION: permission("editar"),
       ADMIN_TREASURY_READ_PERMISSION: { resource: "admin.tesoreria", action: "ver" },
+      ADMIN_TREASURY_WRITE_PERMISSION: { resource: "admin.tesoreria", action: "editar" },
       SUPPLIERS_READ_PERMISSION: { resource: "proveedores", action: "ver" },
       sessionAllows: async (_session, required) => allowed(required),
       requireApiSession: async (required) => {
@@ -106,7 +111,11 @@ function setup({ canRead = true, canWrite = true, materialize, contracts = [loan
       },
     }],
     ["@/lib/purchases", { listPurchaseFormSuppliers: async () => [] }],
-    ["@/lib/treasury-read", { readTreasuryAccounts: async () => [] }],
+    ["@/lib/treasury-read", { readTreasuryAccounts: async () => [
+      { account_id: "usd-account", account: "Santander USD", currency: "USD" },
+      { account_id: "ars-account", account: "Santander ARS", currency: "ARS" },
+    ] }],
+    ["../obligations/actions", { payObligationAction: async () => ({ status: "success", message: "Pago registrado" }) }],
     ["@/lib/timezone", { localDateIso: () => today }],
     ["next/cache", { revalidatePath: (path) => events.push(path) }],
     ["next/navigation", { redirect: (path) => { throw new Error(`redirect ${path}`); } }],
@@ -214,6 +223,16 @@ test("the loan panel shows capital and interest, the effective installment, and 
   assert.match(markup, /name="correctionInstallmentId"/);
   assert.match(markup, /Tasa fija pactada/);
   assert.match(markup, /Cambio acordado con el banco/);
+});
+
+test("a payable contract installment can be paid from a treasury account without exposing future installments", async () => {
+  const markup = await setup().page({ contract: contractId, month: "2026-12" });
+  assert.equal((markup.match(/Pagar cuota/g) ?? []).length, 1);
+  assert.match(markup, /<th[^>]*scope="row"[^>]*>2<\/th>[\s\S]*?Pagar cuota/);
+  assert.doesNotMatch(markup, /<th[^>]*scope="row"[^>]*>3<\/th>[\s\S]*?Pagar cuota/);
+
+  const withoutTreasuryWrite = await setup({ canWriteTreasury: false }).page({ contract: contractId, month: "2026-12" });
+  assert.doesNotMatch(withoutTreasuryWrite, /Pagar cuota/);
 });
 
 function loanForm() {

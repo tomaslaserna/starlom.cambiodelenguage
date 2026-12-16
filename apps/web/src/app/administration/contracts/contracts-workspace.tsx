@@ -17,12 +17,14 @@ type Option = { id: string; name: string };
 type Props = {
   accounts: (Option & { currency: string })[];
   blocked: NonNullable<ContractMaterializationResult["blocked"]>;
+  canPay: boolean;
   canWrite: boolean;
   contracts: ContractRow[];
   creating: boolean;
   filters: Filters;
   month: string;
   refreshFailed: boolean;
+  paymentRequestIds: Record<string, string>;
   requestIds: { create: string; activate: string; revise: string; correct: string; cancel: string } | null;
   selected?: ContractRow;
   suppliers: Option[];
@@ -56,7 +58,7 @@ function totalsForPanel(contract: ContractRow) {
 }
 
 export function ContractsWorkspace({
-  accounts, blocked, canWrite, contracts, creating, filters, month, refreshFailed, requestIds, selected, suppliers, today,
+  accounts, blocked, canPay, canWrite, contracts, creating, filters, month, paymentRequestIds, refreshFailed, requestIds, selected, suppliers, today,
 }: Props) {
   const blockedById = new Map(blocked.map((item) => [item.contractId, item]));
   const summaries = contracts.map((contract) => ({
@@ -209,11 +211,15 @@ export function ContractsWorkspace({
       {creating && requestIds ? <ContractCreateForm accounts={accounts} closeHref={href()} contractHref={href()}
         kinds={kinds} requestId={requestIds.create} suppliers={suppliers} today={today} />
         : selected ? <ContractPanel
+          accounts={accounts}
+          canPay={canPay}
           closeHref={href()}
           contract={selected}
           counterparty={counterpartyName(selected)}
           key={selected.id}
           next={remainingInstallments(selected)[0]}
+          month={month}
+          paymentRequestIds={paymentRequestIds}
           plannedAccount={accounts.find((account) => account.id === selected.plannedAccountId)?.name}
           requestIds={requestIds}
           status={statuses[selected.status]}

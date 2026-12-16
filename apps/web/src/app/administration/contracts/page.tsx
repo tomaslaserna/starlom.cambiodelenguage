@@ -14,6 +14,7 @@ import {
   ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION,
   ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION,
   ADMIN_TREASURY_READ_PERMISSION,
+  ADMIN_TREASURY_WRITE_PERMISSION,
   SUPPLIERS_READ_PERMISSION,
   sessionAllows,
 } from "@/lib/route-auth";
@@ -37,7 +38,12 @@ export default async function AdministrationContractsPage({ searchParams }: { se
     return <p role="status">Contratos estará disponible cuando termine la actualización de Administración.</p>;
   const today = localDateIso();
   const month = validAdministrationMonth(params.month) ?? today.slice(0, 7);
-  const canWrite = await sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION]);
+  const [canWrite, canReadTreasury, canWriteTreasury] = await Promise.all([
+    sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION]),
+    sessionAllows(session, [ADMIN_TREASURY_READ_PERMISSION]),
+    sessionAllows(session, [ADMIN_TREASURY_WRITE_PERMISSION]),
+  ]);
+  const canPay = canWrite && canWriteTreasury && month === today.slice(0, 7);
   const creating = canWrite && params.new === "1";
   let contracts: ContractRow[];
   let blocked: ContractMaterializationResult["blocked"];
@@ -62,7 +68,7 @@ export default async function AdministrationContractsPage({ searchParams }: { se
   const selected = contracts.find((contract) => contract.id === single(params.contract));
   const [suppliers, treasuryAccounts] = await Promise.all([
     creating && await sessionAllows(session, [SUPPLIERS_READ_PERMISSION]) ? listPurchaseFormSuppliers(companyId) : [],
-    (creating || selected?.plannedAccountId) && await sessionAllows(session, [ADMIN_TREASURY_READ_PERMISSION])
+    (((creating || selected?.plannedAccountId) && canReadTreasury) || (Boolean(selected) && canPay))
       ? readTreasuryAccounts(companyId, today, true) : [],
   ]);
   const accounts = treasuryAccounts.map(({ account_id, account, currency }) => ({ id: account_id, name: account, currency }));
@@ -70,6 +76,7 @@ export default async function AdministrationContractsPage({ searchParams }: { se
   return <ContractsWorkspace
     accounts={accounts}
     blocked={blocked ?? []}
+    canPay={canPay}
     canWrite={canWrite}
     contracts={contracts}
     creating={creating}
@@ -81,6 +88,9 @@ export default async function AdministrationContractsPage({ searchParams }: { se
     }}
     month={month}
     refreshFailed={refreshFailed}
+    paymentRequestIds={canPay && selected ? Object.fromEntries(selected.schedule
+      .filter((item) => item.obligationId && item.balanceCents !== null && item.balanceCents > 0)
+      .map((item) => [item.obligationId!, randomUUID()])) : {}}
     requestIds={canWrite ? { create: randomUUID(), activate: randomUUID(), revise: randomUUID(), correct: randomUUID(), cancel: randomUUID() } : null}
     selected={selected}
     suppliers={suppliers.map(({ id, name }) => ({ id, name }))}
