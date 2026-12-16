@@ -145,6 +145,11 @@ test("Results renders the six-step managerial waterfall and the complete inline 
     cursor = next;
   }
   assert.match(html, /\+ Gasto ocasional/);
+  assert.match(html, /data-panel-size="large"/);
+  assert.match(html, /<select[^>]*id="occasional-concept"/);
+  assert.match(html, /Comida/);
+  assert.match(html, /Ferretería/);
+  assert.doesNotMatch(html, /<input[^>]*id="occasional-concept"/);
   assert.match(html, /Detalle.*obligatorio/s);
   assert.match(html, /IVA recuperable/);
   assert.match(html, /Alícuota de IVA/);
@@ -165,6 +170,24 @@ test("Results renders the six-step managerial waterfall and the complete inline 
   assert.equal((html.match(/>Alquiler</g) ?? []).length, 1, "el gasto recurrente no se duplica");
   assert.doesNotMatch(html, /Condiciones de cierre/);
   assert.doesNotMatch(html, /href="\/(?:cash|balance|rentabilidad|treasury\/accounts-payable)/);
+});
+
+test("the occasional-expense panel closes after every successful submission, but stays open after errors", () => {
+  const { occasionalExpensePanelTransition } = loadWebModule(resolve(webRoot, "src/app/administration/results/occasional-expense-panel"));
+
+  assert.equal(typeof occasionalExpensePanelTransition, "function");
+  assert.deepEqual(
+    occasionalExpensePanelTransition({ open: true, wasPending: true, pending: false, status: "success" }),
+    { open: false, reset: true, wasPending: false },
+  );
+  assert.deepEqual(
+    occasionalExpensePanelTransition({ open: true, wasPending: true, pending: false, status: "error" }),
+    { open: true, reset: false, wasPending: false },
+  );
+  assert.deepEqual(
+    occasionalExpensePanelTransition({ open: true, wasPending: false, pending: false, status: "success" }),
+    { open: true, reset: false, wasPending: false },
+  );
 });
 
 test("Results keeps an inactive recurring cost visible so it can be reactivated", () => {

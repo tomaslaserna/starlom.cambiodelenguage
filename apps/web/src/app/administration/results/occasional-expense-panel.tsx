@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { Button, Field, Input, MoneyInput, Select, Textarea } from "@/components/ui";
 import { AdministrationActionPanel } from "../administration-action-panel";
 import {
@@ -13,6 +13,34 @@ type TreasuryAccountOption = {
   name: string;
   currency: string;
 };
+
+export const OCCASIONAL_EXPENSE_CATEGORIES = [
+  "Comida",
+  "Ferretería",
+  "Combustible",
+  "Movilidad y fletes",
+  "Mantenimiento y reparaciones",
+  "Librería e insumos de oficina",
+  "Servicios",
+  "Impuestos y tasas",
+  "Otros",
+] as const;
+
+export function occasionalExpensePanelTransition({
+  open,
+  pending,
+  status,
+  wasPending,
+}: {
+  open: boolean;
+  pending: boolean;
+  status: "idle" | "error" | "success";
+  wasPending: boolean;
+}) {
+  if (pending) return { open, reset: false, wasPending: true };
+  if (wasPending && status === "success") return { open: false, reset: true, wasPending: false };
+  return { open, reset: false, wasPending: false };
+}
 
 export function OccasionalExpensePanel({
   accounts,
@@ -40,10 +68,27 @@ export function OccasionalExpensePanel({
   const initialMode = canPayNow ? "paid" : "pending";
   const [mode, setMode] = useState<"paid" | "pending">(initialMode);
   const [open, setOpen] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const wasPending = useRef(false);
   const [state, formAction, pending] = useActionState(
     createOccasionalExpenseAction,
     initialOccasionalExpenseState,
   );
+
+  useEffect(() => {
+    const transition = occasionalExpensePanelTransition({
+      open,
+      pending,
+      status: state.status,
+      wasPending: wasPending.current,
+    });
+    wasPending.current = transition.wasPending;
+    if (transition.reset) {
+      formRef.current?.reset();
+      setMode(initialMode);
+    }
+    if (transition.open !== open) setOpen(transition.open);
+  }, [initialMode, open, pending, state.status]);
 
   return (
     <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--panel)] shadow-sm">
@@ -63,17 +108,21 @@ export function OccasionalExpensePanel({
         description="Registrá el costo y elegí si se paga ahora o queda como obligación."
         onClose={() => setOpen(false)}
         open={open}
+        size="large"
         title="Registrar gasto ocasional"
       >
-        <form action={formAction} className="grid gap-4">
+        <form action={formAction} className="grid gap-4 pb-2" ref={formRef}>
           <input name="month" type="hidden" value={month} />
           <input name="requestId" type="hidden" value={requestId} />
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <Field htmlFor="occasional-date" label="Fecha" required>
               <Input defaultValue={defaultDate} id="occasional-date" min={monthStart} max={maximumDate} name="date" required type="date" />
             </Field>
-            <Field className="xl:col-span-2" htmlFor="occasional-concept" label="Concepto" required>
-              <Input autoComplete="off" id="occasional-concept" maxLength={150} name="concept" placeholder="Ej.: Comida, Ferretería" required />
+            <Field className="xl:col-span-2" htmlFor="occasional-concept" label="Concepto / categoría" required>
+              <Select defaultValue="" id="occasional-concept" name="concept" required>
+                <option disabled value="">Seleccionar categoría</option>
+                {OCCASIONAL_EXPENSE_CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}
+              </Select>
             </Field>
             <Field htmlFor="occasional-amount" label="Importe final" required>
               <MoneyInput id="occasional-amount" min="0.01" name="amount" required />
@@ -145,7 +194,7 @@ export function OccasionalExpensePanel({
               {state.message}
             </p>
           ) : null}
-          <div className="sticky bottom-0 -mx-4 -mb-4 flex justify-end gap-2 border-t border-slate-200 bg-white px-4 py-4 sm:-mx-6 sm:-mb-6 sm:px-6">
+          <div className="sticky bottom-0 -mx-4 mt-2 flex justify-end gap-2 border-t border-slate-200 bg-white px-4 py-4 sm:-mx-6 sm:px-6">
             <Button disabled={pending} onClick={() => setOpen(false)} type="button" variant="secondary">Cancelar</Button>
             <Button disabled={pending} type="submit">{pending ? "Registrando…" : "Registrar gasto"}</Button>
           </div>

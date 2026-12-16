@@ -7,12 +7,14 @@ export function AdministrationActionPanel({
   description,
   onClose,
   open,
+  size = "default",
   title,
 }: {
   children: ReactNode;
   description?: string;
   onClose: () => void;
   open: boolean;
+  size?: "default" | "large";
   title: string;
 }) {
   const id = useId();
@@ -42,7 +44,8 @@ export function AdministrationActionPanel({
         aria-describedby={description ? `${id}-description` : undefined}
         aria-labelledby={`${id}-title`}
         aria-modal="true"
-        className="relative z-10 flex max-h-[100dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white text-slate-950 shadow-2xl outline-none sm:max-h-[94dvh] sm:max-w-3xl sm:rounded-2xl"
+        className={`relative z-10 flex max-h-[100dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white text-slate-950 shadow-2xl outline-none sm:rounded-2xl ${size === "large" ? "sm:h-[min(860px,calc(100dvh-16px))] sm:max-h-[calc(100dvh-16px)] sm:max-w-5xl" : "sm:max-h-[94dvh] sm:max-w-3xl"}`}
+        data-panel-size={size}
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.preventDefault();
