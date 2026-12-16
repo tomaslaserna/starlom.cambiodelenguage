@@ -15,6 +15,7 @@ import {
 import { localDateIso } from "@/lib/timezone";
 import { administrationPaths, validAdministrationMonth, type AdministrationSearchParams } from "./administration-routes";
 import { OverviewWorkspace } from "./overview-workspace";
+import { listMonthlyAdministrationReports } from "@/lib/administration-report";
 
 const legacyViews = {
   control: administrationPaths.overview,
@@ -47,16 +48,23 @@ export default async function AdministrationPage({ searchParams }: { searchParam
     sessionAllows(session, [ADMIN_SALARIES_READ_PERMISSION]),
     sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION]),
   ]);
+  const canDownloadReport = canReadResults && canReadTreasury && canReadObligations && canReadSalaries;
   const today = localDateIso();
-  const data = await readAdministrationOverview(session.companyId, month, today, {
-    includeSalaries: canReadSalaries,
-    materializeAs: canWritePayables && month === today.slice(0, 7) ? session.userId : undefined,
-  });
+  const [data,reports] = await Promise.all([
+    readAdministrationOverview(session.companyId, month, today, {
+      includeSalaries: canReadSalaries,
+      materializeAs: canWritePayables && month === today.slice(0, 7) ? session.userId : undefined,
+    }),
+    canDownloadReport?listMonthlyAdministrationReports(session.companyId):Promise.resolve([]),
+  ]);
 
   return (
     <OverviewWorkspace
       data={data}
       month={month}
+      reports={reports}
+      today={today}
+      canDownloadReport={canDownloadReport}
       visibility={{ results: canReadResults, treasury: canReadTreasury, obligations: canReadObligations }}
     />
   );

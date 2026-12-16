@@ -2,6 +2,7 @@ import { Card, CardContent, CardHeader, CardTitle, StatusBadge } from "@/compone
 import type { AdministrationOverview } from "@/lib/administration-daily-read";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { administrationPaths } from "./administration-routes";
+import { AdministrationReportPanel } from "./administration-report-panel";
 
 export type AdministrationOverviewVisibility = {
   results: boolean;
@@ -72,10 +73,16 @@ export function OverviewWorkspace({
   data,
   month,
   visibility,
+  canDownloadReport=false,
+  reports=[],
+  today,
 }: {
   data: AdministrationOverview;
   month: string;
   visibility: AdministrationOverviewVisibility;
+  canDownloadReport?: boolean;
+  reports?: {id:string;period:string;version:number;generatedAt:string;generatedBy:string}[];
+  today?: string;
 }) {
   const patrimonyPermission = visibility.treasury && visibility.obligations;
   const metrics: PrimaryMetric[] = [
@@ -151,12 +158,15 @@ export function OverviewWorkspace({
           <h2 className="mt-3 text-2xl font-black tracking-[-0.03em] text-[color:var(--foreground)]">Posición económica y financiera</h2>
           <p className="mt-1 text-sm text-[color:var(--muted)]">Posición observable al {formatDate(data.asOf)}. Es una lectura operativa, no un balance contable certificado.</p>
         </div>
+        <div className="flex flex-wrap items-end gap-2">
+        {canDownloadReport&&today?<AdministrationReportPanel reports={reports} today={today}/>:null}
         <form action={administrationPaths.overview} className="flex items-end gap-2">
           <label className="grid gap-1 text-sm font-bold" htmlFor="overview-month">Período
             <input className="h-10 rounded-lg border border-[color:var(--border)] bg-[color:var(--panel)] px-3" defaultValue={month} id="overview-month" name="month" type="month" />
           </label>
           <button className="h-10 rounded-lg bg-[color:var(--accent)] px-4 text-sm font-bold text-white" type="submit">Ver</button>
         </form>
+        </div>
       </div>
 
       <section aria-labelledby="overview-primary-heading">

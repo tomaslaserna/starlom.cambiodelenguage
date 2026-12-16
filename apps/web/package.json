@@ -7,6 +7,7 @@
     "build": "next build",
     "test:segment-guide": "node --test scripts/segment-guide.test.mjs",
     "start": "next start",
+    "pretest": "npm run test:administration-report",
     "lint": "eslint",
     "env:check": "node scripts/check-env.mjs",
     "security:scan": "node scripts/security-scan.mjs",
@@ -32,7 +33,8 @@
     "test:messaging-removal": "node --test scripts/messaging-removal.test.mjs",
     "test:polling-efficiency": "node --test scripts/polling-efficiency.test.mjs scripts/mercadopago-portal-wiring.test.mjs",
     "test:monthly-costs": "node --test scripts/monthly-cost*.test.mjs",
-    "test:administration-commitments": "node --test scripts/administration-contracts-migration.test.mjs scripts/supplier-echeqs-migration.test.mjs scripts/salary-obligations.test.mjs scripts/contract-schedule.test.mjs scripts/administration-contracts.test.mjs scripts/contract-accounting-integration.test.mjs scripts/supplier-echeqs.test.mjs scripts/supplier-echeqs-ui.test.mjs scripts/administration-contracts-ui.test.mjs"
+    "test:administration-commitments": "node --test scripts/administration-contracts-migration.test.mjs scripts/supplier-echeqs-migration.test.mjs scripts/salary-obligations.test.mjs scripts/contract-schedule.test.mjs scripts/administration-contracts.test.mjs scripts/contract-accounting-integration.test.mjs scripts/supplier-echeqs.test.mjs scripts/supplier-echeqs-ui.test.mjs scripts/administration-contracts-ui.test.mjs",
+    "test:administration-report": "node --test scripts/administration-report-domain.test.mjs scripts/administration-report-ui.test.mjs scripts/administration-report-pdf.test.mjs"
   },
   "dependencies": {
     "@ai-sdk/react": "^4.0.82",
