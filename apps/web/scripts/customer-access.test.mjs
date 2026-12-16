@@ -48,9 +48,10 @@ test('Fran operator role is restricted to assigned accounts without changing his
   assert.equal(access.quoteIsAccessible({clientId:'',sellerId:'fran'},[],fran.userId),true);
   assert.equal(access.quoteIsAccessible({clientId:'',sellerId:'mati'},[],fran.userId),false);
 });
-test('public quote visibility and origin seller never override assigned client',async()=>{
+test('quote creator keeps access even when the client belongs to another portfolio',async()=>{
   const {quoteIsAccessible}=load();
-  assert.equal(quoteIsAccessible({clientId:'other',sellerId:'mati',visibleToAll:true},['own'],'mati'),false);
+  assert.equal(quoteIsAccessible({clientId:'other',sellerId:'mati',visibleToAll:true},['own'],'mati'),true);
+  assert.equal(quoteIsAccessible({clientId:'other',sellerId:'fran',visibleToAll:true},['own'],'mati'),false);
   assert.equal(quoteIsAccessible({clientId:'own',sellerId:'lucas'},['own'],'mati'),true);
   assert.equal(quoteIsAccessible({clientId:'',sellerId:'mati'},[],'mati'),true);
   assert.equal(quoteIsAccessible({clientId:'',sellerId:'fran',visibleToAll:true},[],'mati'),false);
@@ -76,10 +77,10 @@ test('SQL excludes origin-only matches and other companies',async()=>{
 test('direct quote access denies an unrelated public quote and permits an assigned customer',async()=>{
   const own=load(async(sql)=>({rows: sql.includes('FROM quotes') ? [{clientId:'own',sellerId:'lucas'}] : [{id:'own'}]}));
   await own.assertQuoteAccess(session,'P-1');
-  const other=load(async(sql)=>({rows: sql.includes('FROM quotes') ? [{clientId:'other',sellerId:'mati'}] : [{id:'own'}]}));
+  const other=load(async(sql)=>({rows: sql.includes('FROM quotes') ? [{clientId:'other',sellerId:'fran'}] : [{id:'own'}]}));
   await assert.rejects(other.assertQuoteAccess(session,'P-2'),e=>e.status===403);
 });
-test('sales engine SQL returns assigned-client quotes regardless of author and excludes public foreign quotes',async()=>{
+test('sales engine SQL returns assigned-client and self-authored quotes while excluding public foreign quotes',async()=>{
   const {PGlite}=await import('@electric-sql/pglite');
   const db=new PGlite();
   const own='11111111-1111-4111-8111-111111111111';
@@ -94,7 +95,8 @@ test('sales engine SQL returns assigned-client quotes regardless of author and e
       INSERT INTO clients VALUES ('${own}',1,'Matias Ferrer','Own',''),('${other}',1,'Fran','Other','');
       INSERT INTO profiles VALUES ('${author}','francisco','Francisco');
       INSERT INTO quotes VALUES ('${own}',1,'${own}','${author}','P-OWN','Own',100,NOW(),15,'pendiente',NULL,FALSE),
-        ('${other}',1,'${other}','${author}','P-OTHER','Other',200,NOW(),15,'pendiente',NULL,TRUE);`);
+        ('${other}',1,'${other}','${author}','P-OTHER','Other',200,NOW(),15,'pendiente',NULL,TRUE),
+        ('55555555-5555-4555-8555-555555555555',1,'${other}','${user}','P-AUTHORED','Other',300,NOW(),15,'pendiente',NULL,FALSE);`);
     const query=(sql,params)=>db.query(sql,params);
     const compiled=ts.transpileModule(readFileSync(new URL('../src/lib/crm.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
     const compiledModule={exports:{}};
@@ -105,10 +107,10 @@ test('sales engine SQL returns assigned-client quotes regardless of author and e
     };
     Function('require','module','exports',compiled)(s=>aliases[s]??{},compiledModule,compiledModule.exports);
     const result=await compiledModule.exports.getVendorQuotes({...session,userId:user});
-    assert.deepEqual(result.buckets.vigentes.map(q=>q.quoteNumber),['P-OWN']);
+    assert.deepEqual(result.buckets.vigentes.map(q=>q.quoteNumber).sort(),['P-AUTHORED','P-OWN']);
     all=true;
     const principal=await compiledModule.exports.getVendorQuotes({...session,userId:user,username:'lucaslaserna',displayName:'Lucas La Serna'});
-    assert.deepEqual(principal.buckets.vigentes.map(q=>q.quoteNumber).sort(),['P-OTHER','P-OWN']);
+    assert.deepEqual(principal.buckets.vigentes.map(q=>q.quoteNumber).sort(),['P-AUTHORED','P-OTHER','P-OWN']);
   } finally {all=false;await db.close();}
 });
 

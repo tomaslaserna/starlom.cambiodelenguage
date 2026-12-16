@@ -283,7 +283,7 @@ export async function getVendorQuotes(session: AuthSession): Promise<VendorQuote
         FROM quotes q
         LEFT JOIN clients c ON c.id = q.client_id AND c.empresa_id = q.empresa_id
         WHERE q.empresa_id = $1
-          AND ($2::uuid[] IS NULL OR q.client_id = ANY($2::uuid[]) OR (q.client_id IS NULL AND q.seller_id = $3::uuid))
+          AND ($2::uuid[] IS NULL OR q.client_id = ANY($2::uuid[]) OR q.seller_id = $3::uuid)
         ORDER BY q.created_at DESC, q.id DESC
       `,
       [session.companyId, accessIds, session.userId],

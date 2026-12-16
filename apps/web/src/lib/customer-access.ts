@@ -40,7 +40,7 @@ export async function assertCustomerAccess(session: AuthSession, customerId: str
 
 export function quoteIsAccessible(quote: { clientId: string | null; sellerId: string | null }, ids: string[] | null, userId: string) {
   if (ids === null) return true;
-  return quote.clientId ? ids.includes(quote.clientId) : quote.sellerId === userId;
+  return quote.sellerId === userId || Boolean(quote.clientId && ids.includes(quote.clientId));
 }
 
 export async function assertQuoteAccess(session: AuthSession, id: string) {
