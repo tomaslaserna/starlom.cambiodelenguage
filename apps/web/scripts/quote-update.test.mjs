@@ -206,3 +206,15 @@ test("updateQuote rechaza (409) un presupuesto no pendiente", async () => {
   quotesDb.withCompanyContext = async (cb) => cb(client);
   await assert.rejects(() => quotes.updateQuote(session, "q1", baseInput), (e) => e.status === 409);
 });
+
+
+test("el servidor conserva 29 renglones ocasionales con nombres y precios sin buscar ni crear productos", async () => {
+  const client = draftClient();
+  const session = { companyId: 1, userId: "u1", username: "user" };
+  const products = Array.from({length:29},(_,i)=>({id:"",name:`Externo ${i+1}`,quantity:1,unitPrice:100+i,discount:0}));
+  const draft = await quotes.buildQuoteDraft(client,session,{...baseInput,customerId:"",customer:{name:"Prospecto",businessName:"",taxId:"",vatCondition:"",phone:"",address:""},products});
+  assert.equal(draft.detail.length,29);
+  assert.ok(draft.detail.every((line,i)=>line.productId==="" && line.description===products[i].name && line.unitPrice===products[i].unitPrice));
+  assert.equal(draft.netAmount,3306);assert.equal(draft.vatAmount,694.26);assert.equal(draft.total,4000.26);
+  assert.ok(client.writes.every(({sql})=>!/(INSERT|UPDATE|DELETE)|WITH requested AS/i.test(sql)));
+});

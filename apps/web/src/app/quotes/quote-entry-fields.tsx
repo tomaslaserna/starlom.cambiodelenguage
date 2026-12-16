@@ -26,6 +26,7 @@ import { vatAmountsFromNet } from "@/lib/vat-calculation";
 
 type QuoteLineDraft = {
   productId: string;
+  description?: string;
   quantity: string;
   discount: string;
   unitPrice?: string;
@@ -52,7 +53,7 @@ type QuoteEntryFieldsProps = {
     validityDays: string;
     priceListOverride: string;
     assignedSellerId?: string;
-    lines: { productId: string; quantity: string; discount: string; unitPrice?: string }[];
+    lines: QuoteLineDraft[];
   };
   mode?: "create" | "edit";
   quoteId?: string;
@@ -145,13 +146,23 @@ export function QuoteEntryFields({
 
   const calculatedLines = lines
     .map((line) => {
-      const product = productMap.get(line.productId);
+      const product: OrderFormProduct | undefined = productMap.get(line.productId)
+        ?? (!line.productId && line.description?.trim() ? {
+          id: "",
+          code: "",
+          name: line.description,
+          active: true,
+          available: 0,
+          presentationUnits: 0,
+          cost: 0,
+          prices: {},
+        } : undefined);
       if (!product || !hasConfiguredDocument) return null;
       const quantity = Math.max(0, Math.trunc(numericInput(line.quantity, 0)));
       const discount = Math.min(100, Math.max(0, numericInput(line.discount, 0)));
       const frozenUnitPrice = numericInput(line.unitPrice ?? "", 0);
       const officeProduct = /^OFI-/i.test(product.code);
-      const regularPrice = isEdit && frozenUnitPrice > 0 && !officeProduct
+      const regularPrice = !product.id || (isEdit && frozenUnitPrice > 0 && !officeProduct)
         ? frozenUnitPrice
         : priceForList(product.prices, activePriceList);
       const officePricing = officeProduct
@@ -183,6 +194,7 @@ export function QuoteEntryFields({
   const canAddLine = Boolean(customerReady && draftProduct && draftQuantity > 0 && Number.isFinite(draftUnitPrice) && draftUnitPrice > 0);
   const payload = calculatedLines.map((line) => ({
     productId: line.product.id,
+    name: line.product.name,
     quantity: line.quantity,
     discount: line.discount,
     unitPrice: line.unitPrice,
@@ -470,7 +482,9 @@ export function QuoteEntryFields({
                     <DataTableCell>
                       <div className="max-w-[360px] truncate font-semibold">{line.product.name}</div>
                       <div className="text-xs text-[color:var(--muted)]">
-                        {line.product.code || "-"} - Disp. {formatNumber(line.product.available)}
+                        {line.product.id
+                          ? `${line.product.code || "-"} - Disp. ${formatNumber(line.product.available)}`
+                          : "Articulo ocasional - sin control de stock"}
                       </div>
                     </DataTableCell>
                     <DataTableCell align="right">

@@ -52,9 +52,9 @@ export default async function EditQuotePage({ params }: EditQuotePageProps) {
     priceListOverride: quote.priceListName ?? "",
     assignedSellerId: quote.visibleToAll ? "" : (quote.sellerId ?? ""),
     lines: (Array.isArray(quote.products) ? quote.products : [])
-      .filter((product) => Boolean(product?.id))
       .map((product) => ({
-        productId: String(product.id),
+        productId: product.id ? String(product.id) : "",
+        description: product.name ?? "",
         quantity: String(product.quantity ?? 1),
         discount: String(product.discount ?? 0),
         unitPrice: String(product.unitPrice ?? 0),
