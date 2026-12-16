@@ -71,8 +71,8 @@ function vatFromGrossSql(amountExpression: string, receiptTypeExpression: string
   END`;
 }
 
-export async function getFiscalVatSummary(companyId: number): Promise<FiscalVatSummary> {
-  const period = currentMonth();
+export async function getFiscalVatSummary(companyId: number, selectedPeriod = currentMonth()): Promise<FiscalVatSummary> {
+  const period = /^\d{4}-(0[1-9]|1[0-2])$/.test(selectedPeriod) ? selectedPeriod : currentMonth();
   const range = monthRange(period);
   const salesVat = vatFromGrossSql(
     "COALESCE(s.total_amount, 0)",
@@ -195,4 +195,33 @@ export async function getFiscalVatSummary(companyId: number): Promise<FiscalVatS
     fiscalSalesTotal: Number(row?.fiscal_sales_total ?? 0),
     purchaseWithVatTotal: Number(row?.purchase_with_vat_total ?? 0),
   };
+}
+
+export async function readFiscalVatSummaryIfAvailable(companyId: number, selectedPeriod = currentMonth()): Promise<FiscalVatSummary | null> {
+  const readiness = await queryWithCompanyContext<{ ready: boolean }>(companyId, `
+    SELECT
+      to_regclass('public.sales') IS NOT NULL
+      AND to_regclass('public.sales_internal_documents') IS NOT NULL
+      AND to_regclass('public.purchases') IS NOT NULL
+      AND to_regclass('starlim_arca.reissues') IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM (VALUES
+          ('public','sales','fiscal_vat_rate'),
+          ('public','sales','fiscal_issue_date'),
+          ('public','sales','fiscal_authorized_at'),
+          ('public','sales_internal_documents','fiscal_vat_rate'),
+          ('public','sales_internal_documents','fiscal_issue_date'),
+          ('public','sales_internal_documents','fiscal_authorized_at'),
+          ('public','purchases','tax_mode'),
+          ('public','purchases','vat_rate')
+        ) AS required(table_schema, table_name, column_name)
+        WHERE NOT EXISTS (
+          SELECT 1 FROM information_schema.columns actual
+          WHERE actual.table_schema=required.table_schema
+            AND actual.table_name=required.table_name
+            AND actual.column_name=required.column_name
+        )
+      ) AS ready
+  `);
+  return readiness.rows[0]?.ready ? getFiscalVatSummary(companyId, selectedPeriod) : null;
 }

@@ -53,6 +53,14 @@ const data = {
   pendingReconciliations: 2,
   sourceLabel: "Cuentas de tesorería",
   href: "/administration/treasury?month=2026-11",
+  taxPosition: {
+    assumptions: { sircrebRate: 2, bankCreditRate: 0.6, bankDebitRate: 0.6 },
+    vat: { accrued: 141000, pendingReserve: 141000, creditBalance: 0 },
+    sircreb: { base: 1000000, estimated: 20000, actual: 19522.55, pendingReserve: 477.45 },
+    bankTax: { creditBase: 1000000, debitBase: 200000, estimated: 7200, actual: 6041.1, pendingReserve: 1158.9 },
+    actualDeductions: 25563.65,
+    totalPendingReserve: 142636.35,
+  },
 };
 
 test("Treasury keeps currencies separate and exposes all daily actions inline", () => {
@@ -82,6 +90,13 @@ test("Treasury keeps currencies separate and exposes all daily actions inline", 
   assert.doesNotMatch(html, /name="allowNegativeConfirmed"/);
   assert.doesNotMatch(html, /Confirmo.*saldo negativo/s);
   assert.match(html, /Conciliación/);
+  assert.match(html, /Posición fiscal de caja/);
+  assert.match(html, /IVA devengado/);
+  assert.match(html, /SIRCREB/);
+  assert.match(html, /Impuesto bancario/);
+  assert.match(html, /Reserva pendiente/);
+  assert.match(html, /Retenido\/debitado/);
+  assert.match(html, /estimación operativa/i);
   assert.match(html, /<details/);
   assert.match(html, /name="month" value="2026-11"/);
   assert.match(html, /Filtrar por fecha/);

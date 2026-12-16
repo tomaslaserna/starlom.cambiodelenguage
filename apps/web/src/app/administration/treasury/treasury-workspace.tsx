@@ -7,6 +7,7 @@ import { EcheqList } from "../obligations/echeq-list";
 import { AccountPanel } from "./account-panel";
 import { MovementPanel } from "./movement-panel";
 import { TransferPanel } from "./transfer-panel";
+import { TaxPositionCard } from "./tax-position-card";
 
 function money(value: number | null, currency: string) {
   if (value === null) return "Saldo inicial pendiente";
@@ -57,6 +58,12 @@ export function TreasuryWorkspace({
     <section aria-label="Saldos por moneda" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       {data.byCurrency.map((group) => <Card key={group.currency}><CardHeader><CardTitle>{group.currency}</CardTitle></CardHeader><CardContent><strong className="text-2xl tabular-nums">{money(group.balance, group.currency)}</strong>{group.missingOpening ? <p className="mt-2 text-xs text-amber-700">{group.missingOpening} cuenta(s) sin saldo inicial; total parcial {money(group.recordedBalance, group.currency)}.</p> : <p className="mt-2 text-xs text-[color:var(--muted)]">Total consolidado sólo en {group.currency}.</p>}</CardContent></Card>)}
     </section>
+
+    <TaxPositionCard
+      availableArs={data.byCurrency.find((group) => group.currency === "ARS")?.recordedBalance ?? 0}
+      partialBalance={Boolean(data.byCurrency.find((group) => group.currency === "ARS")?.missingOpening)}
+      position={data.taxPosition}
+    />
 
     <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-lg font-black">Cuentas</h3>{canWrite ? <AccountPanel month={month} requestId={requestIds.account} /> : null}</div>
     <section className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">

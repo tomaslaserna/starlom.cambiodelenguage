@@ -18,6 +18,8 @@ import { listScheduledOperatingCosts } from "./profitability";
 import type { Period } from "./period-range";
 import { localDateIso } from "./timezone";
 import { readTreasuryAccounts } from "./treasury-read";
+import { readFiscalVatSummaryIfAvailable } from "./fiscal-ledger";
+import { buildTreasuryTaxPosition } from "./treasury-tax-position";
 
 function cents(value: number | string) {
   const result = Math.round(Number(value) * 100);
@@ -260,6 +262,23 @@ async function treasuryWorkspace(companyId: number, period: Period, asOf: string
     return { currency, balance: missingOpening ? null : recordedBalance, recordedBalance, missingOpening };
   });
   const reconciliation = await getBankReconciliationSummary(companyId, period);
+  const vat = await readFiscalVatSummaryIfAvailable(companyId, month);
+  const taxPosition = buildTreasuryTaxPosition({
+    vat,
+    accounts: balances.map((account) => ({
+      id: account.account_id,
+      accountType: account.account_type,
+      currency: account.currency,
+    })),
+    movements: activity.map((movement) => ({
+      accountId: movement.accountId,
+      currency: movement.currency,
+      direction: movement.direction,
+      amount: Number(movement.cents) / 100,
+      concept: movement.concept,
+      sourceType: movement.sourceType,
+    })),
+  });
   const differences = (await readEcheqReconciliationIssues(companyId)).rows.map((r) => ({
     paymentId: r.payment_id,
     reference: r.reference,
@@ -275,6 +294,7 @@ async function treasuryWorkspace(companyId: number, period: Period, asOf: string
     movements,
     differences,
     pendingReconciliations: reconciliation.pendingLines + reconciliation.partialLines,
+    taxPosition,
     sourceLabel: "Cuentas de tesorería",
     href,
   };
