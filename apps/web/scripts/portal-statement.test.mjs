@@ -111,6 +111,10 @@ test("portal UI real: inicia consulta privada, descarta respuesta tardía y camb
       useRef: () => ({ current: null }), useEffect: (effect) => effects.push(effect),
     },
     "@/lib/customer-statement-presentation": presentation, "@/lib/format": format,
+    "@/components/ui": {
+      DataTable: "table", DataTableBody: "tbody", DataTableCell: "td",
+      DataTableHead: "th", DataTableHeader: "thead", DataTableRow: "tr",
+    },
   });
   const before = globalThis.fetch; let finish, signal, requestUrl;
   globalThis.fetch = (url, options) => {

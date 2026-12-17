@@ -49,7 +49,14 @@ export async function enableCustomerPortalAction(formData: FormData) {
       const created = await withCompanyContext(session.companyId, (db) => db.query<{ id: string }>(`INSERT INTO customer_portal_accounts (empresa_id,auth_user_id,email,display_name) VALUES ($1,$2::uuid,$3,$4) ON CONFLICT (auth_user_id) DO UPDATE SET active=TRUE, updated_at=now() RETURNING id::text`, [session.companyId, authUser.id, email, email.split("@")[0]]));
       accountId = created.rows[0]!.id;
     }
-    await withCompanyContext(session.companyId, (db) => db.query(`INSERT INTO customer_portal_memberships (empresa_id,portal_account_id,client_id,is_default) VALUES ($1,$2::uuid,$3::uuid,true) ON CONFLICT (portal_account_id,client_id) DO NOTHING`, [session.companyId, accountId, clientId]));
+    await withCompanyContext(session.companyId, (db) => db.query(
+      `INSERT INTO customer_portal_memberships (empresa_id,portal_account_id,client_id,is_default)
+       VALUES ($1,$2::uuid,$3::uuid,
+         NOT EXISTS (SELECT 1 FROM customer_portal_memberships WHERE empresa_id=$1 AND portal_account_id=$2::uuid)
+       )
+       ON CONFLICT (portal_account_id,client_id) DO NOTHING`,
+      [session.companyId, accountId, clientId],
+    ));
     revalidatePath(`/customers/${clientId}`);
     outcome = { invitationSent };
   } catch (error) {

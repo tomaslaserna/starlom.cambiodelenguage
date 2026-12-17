@@ -4,7 +4,7 @@ import { ApiError, handleApiError, ok } from "@/lib/api-response";
 import { withCompanyContext } from "@/lib/db";
 import { createPreference } from "@/lib/mercadopago";
 import { requirePortalIdentity } from "@/lib/portal-auth";
-import { selectionIsOldestFirst } from "@/lib/portal-balances";
+import { reconcileToAccountBalance, selectionIsOldestFirst } from "@/lib/portal-balances";
 
 export const runtime = "nodejs";
 
@@ -28,7 +28,17 @@ export async function POST(request: Request) {
           AND COALESCE(s.order_status,s.status,'')='entregado'
         ORDER BY s.sale_date ASC, s.created_at ASC
         FOR UPDATE OF s`, [identity.companyId, clientId]);
-      const openSales = rows.rows.filter((sale) => Number(sale.outstanding)>0.005);
+      const clientBalance = await client.query<{ balance: string }>(
+        `SELECT COALESCE(SUM(debit-credit),0)::text AS balance
+           FROM current_account_movements
+          WHERE empresa_id=$1 AND client_id=$2::uuid`,
+        [identity.companyId, clientId],
+      );
+      const reconciled = reconcileToAccountBalance(
+        rows.rows,
+        new Map([[clientId, Number(clientBalance.rows[0]?.balance ?? 0)]]),
+      );
+      const openSales = reconciled.filter((sale) => Number(sale.outstanding)>0.005);
       if (!selectionIsOldestFirst(openSales.map((sale) => sale.id), saleIds)) throw new ApiError(409, "Para pagar un comprobante primero tenés que incluir todos los anteriores pendientes");
       const selected = openSales.filter((sale) => saleIds.includes(sale.id));
       if (selected.length !== saleIds.length) throw new ApiError(409, "Una de las facturas seleccionadas ya no está disponible");

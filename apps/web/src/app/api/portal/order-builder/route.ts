@@ -239,9 +239,48 @@ export async function POST(request: Request) {
       .slice(0, 100);
     if (!requested.length)
       throw new ApiError(400, "Agregá al menos un producto");
+    const analyticsSessionId = UUID_RE.test(String(body.analyticsSessionId ?? ""))
+      ? String(body.analyticsSessionId)
+      : randomUUID();
     const result = await withCompanyContext(
       identity.companyId,
       async (client) => {
+        await client.query(
+          "SELECT pg_advisory_xact_lock(83012, hashtext($1))",
+          [analyticsSessionId],
+        );
+        const previous = await client.query<{
+          request_id: string;
+          quote_id: string;
+          quote_number: string;
+          seller_id: string;
+          payment_method: string;
+          amount: string;
+        }>(
+          `SELECT r.id::text request_id,q.id::text quote_id,q.quote_number,
+                  q.seller_id::text,r.payment_method,COALESCE(q.total_amount,0)::text amount
+             FROM storefront_events e
+             JOIN order_requests r ON r.id=e.request_id AND r.empresa_id=e.empresa_id
+             JOIN quotes q ON q.id=r.quote_id AND q.empresa_id=r.empresa_id
+            WHERE e.empresa_id=$1 AND e.session_id=$2::uuid
+              AND e.event_type='request_submitted' AND e.channel='portal'
+              AND q.client_id=$3::uuid
+            ORDER BY e.created_at DESC
+            LIMIT 1`,
+          [identity.companyId, analyticsSessionId, clientId],
+        );
+        if (previous.rows[0]) {
+          const existing = previous.rows[0];
+          return {
+            requestId: existing.request_id,
+            quoteId: existing.quote_id,
+            quoteNumber: existing.quote_number,
+            sellerId: existing.seller_id,
+            paymentMethod: existing.payment_method,
+            amount: Number(existing.amount),
+            duplicate: true,
+          };
+        }
         const customer = (
           await client.query<{
             name: string;
@@ -421,7 +460,6 @@ export async function POST(request: Request) {
            VALUES ($1,$2::uuid,'portal',$3) RETURNING id::text`,
           [identity.companyId,quote.rows[0]!.id,paymentMethod],
         )).rows[0]!.id;
-        const analyticsSessionId=/^[0-9a-f-]{36}$/i.test(String(body.analyticsSessionId??""))?String(body.analyticsSessionId):randomUUID();
         await client.query(
           `INSERT INTO storefront_events (empresa_id,session_id,event_type,channel,request_id)
            VALUES ($1,$3::uuid,'request_submitted','portal',$2::uuid)`,
@@ -439,9 +477,19 @@ export async function POST(request: Request) {
           sellerId: fallbackSeller,
           paymentMethod,
           amount: total,
+          duplicate: false,
         };
       },
     );
+    if (result.duplicate) {
+      return ok({
+        data: {
+          quoteNumber: result.quoteNumber,
+          requestId: result.requestId,
+          duplicate: true,
+        },
+      });
+    }
     if (result.paymentMethod === "qr") {
       const intentId = randomUUID();
       await withCompanyContext(identity.companyId, (client) =>

@@ -16,6 +16,7 @@
     "test:tirra-voice": "node --test scripts/tirra-action-proposal-domain.test.mjs scripts/tirra-action-proposal-schema.test.mjs scripts/tirra-audio-input.test.mjs scripts/tirra-transcription-route.test.mjs scripts/tirra-action-tools.test.mjs scripts/tirra-action-execution.test.mjs scripts/tirra-action-route.test.mjs scripts/tirra-chat-ui.test.mjs scripts/tirra-audio-recorder.test.mjs scripts/tirra-floating-ui.test.mjs scripts/tirra-microphone-policy.test.mjs",
     "test:principal-seller": "node --test scripts/principal-seller-access.test.mjs scripts/crm-vendor.test.mjs",
     "test:payment-allocation": "node --test scripts/payment-allocation.test.mjs scripts/customer-payment-action-result.test.mjs",
+    "test:portal": "node --test scripts/portal-group-summary.test.mjs scripts/portal-balances.test.mjs scripts/portal-history.test.mjs scripts/portal-statement.test.mjs scripts/mercadopago-portal-wiring.test.mjs scripts/order-request-intake.test.mjs",
     "test:inventory-search": "node --test scripts/inventory-search.test.mjs",
     "test:product-activation": "node --test scripts/product-activation-domain.test.mjs scripts/product-activation-ui.test.mjs scripts/product-stock-reactivation.test.mjs",
     "test:currency": "node --test scripts/currency-format.test.mjs scripts/order-confirmation.test.mjs",

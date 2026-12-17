@@ -22,6 +22,24 @@ type Summary = {
   quotes: { id: string; client_id: string; number: string; issue_date: string; expiration_date: string; total: string; status: string }[];
   balances: Record<string, number>;
   balance: number;
+  groupSummary: {
+    balance: number;
+    deliveredTotal: number;
+    deliveredLast90Days: number;
+    activeBranches: number;
+    inactiveBranches: number;
+    branches: {
+      clientId: string;
+      name: string;
+      locality: string;
+      balance: number;
+      deliveredTotal: number;
+      deliveredLast90Days: number;
+      deliveredOrders: number;
+      lastPurchaseDate: string | null;
+      status: "active" | "inactive" | "never";
+    }[];
+  };
   updatedAt: string;
 };
 
@@ -36,6 +54,7 @@ function supabaseBrowser() {
 const PAYMENT_FAST_POLL_MS = 3_000;
 const PAYMENT_FAST_WINDOW_MS = 60_000;
 const PAYMENT_SLOW_POLL_MS = 10_000;
+const PORTAL_REFRESH_MS = 60_000;
 
 export function PortalApp() {
   const client = useMemo(() => supabaseBrowser(), []);
@@ -64,17 +83,35 @@ export function PortalApp() {
     return () => data.subscription.unsubscribe();
   }, [client]);
 
+  const refreshSummary = useCallback(async (showError = false) => {
+    if (!session) return;
+    try {
+      const response = await fetch("/api/portal/summary", { headers: { authorization: `Bearer ${session.access_token}` }, cache: "no-store" });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error);
+      const data = payload.data as Summary;
+      setSummary(data);
+      setBranch((current) => current === "all" || data.clients.some((item) => item.id === current) ? current : data.clients.length > 1 ? "all" : data.clients[0]?.id || "");
+      setError("");
+    } catch (cause) {
+      if (showError) setError(cause instanceof Error ? cause.message : "No pudimos cargar tu cuenta");
+    } finally {
+      setLoading(false);
+    }
+  }, [session]);
+
   useEffect(() => {
     if (!session) return;
     const headers = { authorization: `Bearer ${session.access_token}` };
     fetch("/api/portal/checkout/reconcile", { method: "POST", headers, cache: "no-store" })
       .catch(() => null)
-      .then(() => fetch("/api/portal/summary", { headers, cache: "no-store" }))
-      .then(async (response) => { const payload = await response.json(); if (!response.ok) throw new Error(payload.error); return payload.data as Summary; })
-      .then((data) => { setSummary(data); setBranch((current) => current || data.clients[0]?.id || ""); setError(""); })
-      .catch((cause) => setError(cause instanceof Error ? cause.message : "No pudimos cargar tu cuenta"))
-      .finally(() => setLoading(false));
-  }, [session]);
+      .finally(() => void refreshSummary(true));
+  }, [session, refreshSummary]);
+
+  useVisibilityAwarePolling(refreshSummary, {
+    enabled: Boolean(session), intervalMs: PORTAL_REFRESH_MS, runImmediately: false,
+    refreshOnFocus: true, refreshOnVisible: true,
+  });
 
   useEffect(() => {
     if (!checkout) return;
@@ -136,13 +173,14 @@ export function PortalApp() {
     else { setNewPassword(""); setMessage("Contraseña guardada. La próxima vez podrás ingresar directamente."); }
   }
 
-  const sales = summary?.sales.filter((sale) => !branch || sale.client_id === branch) ?? [];
-  const payments = summary?.payments.filter((payment) => !branch || payment.client_id === branch) ?? [];
+  const isGroupView = branch === "all";
+  const sales = summary?.sales.filter((sale) => isGroupView || !branch || sale.client_id === branch) ?? [];
+  const payments = summary?.payments.filter((payment) => isGroupView || !branch || payment.client_id === branch) ?? [];
   const currentOrders = historyScope ? portalCurrentOrders(sales, historyScope) : [];
   const currentPayments = historyScope ? portalCurrentPayments(payments, historyScope) : [];
-  const invoices = summary?.invoices.filter((invoice) => !branch || invoice.client_id === branch) ?? [];
-  const quotes = summary?.quotes.filter((quote) => !branch || quote.client_id === branch) ?? [];
-  const branchBalance = branch ? Number(summary?.balances?.[branch] ?? 0) : Number(summary?.balance ?? 0);
+  const invoices = summary?.invoices.filter((invoice) => isGroupView || !branch || invoice.client_id === branch) ?? [];
+  const quotes = summary?.quotes.filter((quote) => isGroupView || !branch || quote.client_id === branch) ?? [];
+  const branchBalance = isGroupView ? Number(summary?.balance ?? 0) : branch ? Number(summary?.balances?.[branch] ?? 0) : Number(summary?.balance ?? 0);
   const repeatableSale = sales.find((sale) => sale.item_count > 0);
   const payableSales = sales.filter((sale) => Number(sale.outstanding) > 0.005 && sale.status === "entregado" && !["pendiente_aprobacion","en_proceso"].includes(sale.collection_status)).toSorted((a, b) => a.date.localeCompare(b.date));
 
@@ -192,10 +230,11 @@ export function PortalApp() {
     {!session ? <section className="mx-auto grid min-h-[70vh] max-w-md place-items-center px-5 py-12"><form className="w-full rounded-3xl border border-[#dbe5f1] bg-white p-7 shadow-xl" onSubmit={accessMode === "login" ? signIn : requestAccess}><span className="text-xs font-extrabold uppercase tracking-[.12em] text-[#075ac7]">Portal de clientes</span><h1 className="mt-2 text-3xl font-black">{accessMode === "login" ? "Ingresar a mi cuenta" : "Recuperar acceso"}</h1><p className="mt-3 text-[#64748b]">{accessMode === "login" ? "Usá el correo habilitado y tu contraseña." : "Te enviaremos un enlace seguro para entrar y crear una contraseña."}</p><label className="mt-6 grid gap-2 text-sm font-bold">Correo electrónico<input autoComplete="email" className="min-h-12 rounded-xl border border-[#cbd8e8] px-4 outline-none focus:border-[#075ac7]" onChange={(event) => setEmail(event.target.value)} required type="email" value={email} /></label>{accessMode === "login" ? <label className="mt-4 grid gap-2 text-sm font-bold">Contraseña<input autoComplete="current-password" className="min-h-12 rounded-xl border border-[#cbd8e8] px-4 outline-none focus:border-[#075ac7]" minLength={8} onChange={(event) => setPassword(event.target.value)} required type="password" value={password} /></label> : null}{message ? <p className="mt-4 rounded-xl bg-emerald-50 p-3 text-sm font-bold text-emerald-700">{message}</p> : null}{error ? <p className="mt-4 rounded-xl bg-red-50 p-3 text-sm font-bold text-red-700">{error}</p> : null}<button className="mt-5 min-h-12 w-full rounded-xl bg-[#075ac7] font-extrabold text-white disabled:opacity-50" disabled={loading} type="submit">{accessMode === "login" ? "Ingresar" : "Enviar enlace seguro"}</button><button className="mt-4 w-full text-sm font-bold text-[#075ac7]" onClick={() => { setAccessMode(accessMode === "login" ? "link" : "login"); setError(""); setMessage(""); }} type="button">{accessMode === "login" ? "Primera vez u olvidé mi contraseña" : "Ya tengo contraseña"}</button></form></section>
     : <section className="mx-auto max-w-6xl px-5 py-8">{loading ? <p className="rounded-2xl bg-white p-6 font-bold">Cargando tu cuenta…</p> : !summary && error ? <div className="rounded-2xl border border-red-200 bg-white p-6"><p className="font-bold text-red-700">{error}</p><button className="mt-4 text-sm font-bold text-[#075ac7]" onClick={() => client?.auth.signOut()} type="button">Salir</button></div> : summary ? <div className="grid gap-6">
       <div className="overflow-hidden rounded-3xl bg-gradient-to-br from-[#075ac7] via-[#096bd7] to-[#0b86df] p-6 text-white shadow-lg sm:p-8"><div className="flex flex-wrap items-end justify-between gap-4"><div><span className="text-xs font-extrabold uppercase tracking-[.14em] text-white/75">Mi cuenta Starlim</span><h1 className="mt-2 text-3xl font-black sm:text-4xl">Hola, {summary.profile.displayName || summary.profile.email}</h1><p className="mt-2 max-w-2xl text-sm text-white/80 sm:text-base">Pedidos, comprobantes y pagos en un solo lugar. Elegí qué necesitás hacer y resolvelo en pocos pasos.</p></div><button className="rounded-xl border border-white/30 bg-white/10 px-4 py-2 text-sm font-bold text-white transition hover:bg-white/20" onClick={() => client?.auth.signOut()} type="button">Cerrar sesión</button></div></div>
-      {summary.clients.length > 1 ? <label className="grid max-w-md gap-2 text-sm font-bold">Sucursal<select className="min-h-12 rounded-xl border border-[#cbd8e8] bg-white px-4" onChange={(event) => { setBranch(event.target.value); setSelectedSales([]); setCheckout(null); }} value={branch}>{summary.clients.map((item) => <option key={item.id} value={item.id}>{item.name}{item.locality ? ` · ${item.locality}` : ""}</option>)}</select></label> : null}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"><PortalMetric label="Saldo de la sucursal" value={formatCurrency(branchBalance)} /><PortalMetric label="Pedidos visibles" value={String(sales.length)} /><PortalMetric label="Último pedido" value={sales[0]?.date || "Sin pedidos"} /><PortalMetric label="Sucursal" value={summary.clients.find((item) => item.id === branch)?.name || "-"} /></div>
+      {summary.clients.length > 1 ? <label className="grid max-w-md gap-2 text-sm font-bold">Vista<select className="min-h-12 rounded-xl border border-[#cbd8e8] bg-white px-4" onChange={(event) => { setBranch(event.target.value); setSelectedSales([]); setCheckout(null); }} value={branch}><option value="all">Todas las sucursales</option>{summary.clients.map((item) => <option key={item.id} value={item.id}>{item.name}{item.locality ? ` · ${item.locality}` : ""}</option>)}</select></label> : null}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"><PortalMetric label={isGroupView ? "Saldo total del grupo" : "Saldo de la sucursal"} value={formatCurrency(branchBalance)} /><PortalMetric label={isGroupView ? "Compras últimos 90 días" : "Pedidos visibles"} value={isGroupView ? formatCurrency(summary.groupSummary.deliveredLast90Days) : String(sales.length)} /><PortalMetric label={isGroupView ? "Sucursales activas" : "Último pedido"} value={isGroupView ? `${summary.groupSummary.activeBranches} de ${summary.clients.length}` : sales[0]?.date || "Sin pedidos"} /><PortalMetric label={isGroupView ? "Sin compras en 90 días" : "Sucursal"} value={isGroupView ? String(summary.groupSummary.inactiveBranches) : summary.clients.find((item) => item.id === branch)?.name || "-"} /></div>
       <p className="-mt-3 text-right text-xs font-semibold text-[#64748b]">Información actualizada {new Date(summary.updatedAt).toLocaleString("es-AR")}</p>
       {message ? <p className="rounded-2xl bg-emerald-50 p-4 font-bold text-emerald-700">{message}</p> : null}{error ? <p className="rounded-2xl border border-amber-200 bg-amber-50 p-4 font-bold text-amber-800">{error}</p> : null}
+      {isGroupView ? <PortalGroupOverview onSelect={setBranch} summary={summary.groupSummary} /> : <>
       <nav aria-label="Navegación del portal" className="sticky top-2 z-20 flex gap-2 overflow-x-auto rounded-2xl border border-[#dbe5f1] bg-white/95 p-2 shadow-md backdrop-blur">
         <PortalNavLink href="#cuenta-corriente" label="Cuenta corriente" /><PortalNavLink href="#presupuestos" label="Presupuestos" /><PortalNavLink href="#pedidos" label="Pedidos" /><PortalNavLink href="#facturas" label="Facturas" /><PortalNavLink href="#pagos" label="Pagos" /><PortalNavLink href="#pagar" label="Pagar ahora" /><PortalNavLink href="#preferencias" label="Preferencias" />
       </nav>
@@ -216,6 +255,7 @@ export function PortalApp() {
       <PaymentCheckout checkout={checkout} loading={checkoutLoading} onCreate={createCheckout} onToggle={(id) => { setCheckout(null); setSelectedSales((current) => { const position = payableSales.findIndex((sale) => sale.id === id); return current.includes(id) ? payableSales.slice(0, position).map((sale) => sale.id) : payableSales.slice(0, position + 1).map((sale) => sale.id); }); }} sales={payableSales} selected={selectedSales} />
       <section className="scroll-mt-5 rounded-2xl border border-[#dbe5f1] bg-white p-5" id="preferencias"><h2 className="text-xl font-black">Avisos por correo</h2><p className="mt-1 text-sm text-[#64748b]">Elegí qué novedades querés recibir en {summary.profile.email}.</p><div className="mt-4 grid gap-3 sm:grid-cols-3"><Preference checked={summary.preferences.notify_orders} label="Estado de pedidos" onChange={(v) => savePreferences("notify_orders", v)} /><Preference checked={summary.preferences.notify_invoices} label="Facturas y vencimientos" onChange={(v) => savePreferences("notify_invoices", v)} /><Preference checked={summary.preferences.notify_offers} label="Ofertas y novedades" onChange={(v) => savePreferences("notify_offers", v)} /></div></section>
       <section className="rounded-2xl border border-[#dbe5f1] bg-white p-5"><h2 className="text-xl font-black">Contraseña de acceso</h2><p className="mt-1 text-sm text-[#64748b]">Creala después de ingresar por primera vez o cambiala cuando quieras.</p><form className="mt-4 flex flex-wrap gap-3" onSubmit={savePassword}><input autoComplete="new-password" className="min-h-11 min-w-64 flex-1 rounded-xl border border-[#cbd8e8] px-4" minLength={8} onChange={(event) => setNewPassword(event.target.value)} placeholder="Nueva contraseña (mínimo 8 caracteres)" required type="password" value={newPassword} /><button className="min-h-11 rounded-xl bg-[#075ac7] px-5 font-bold text-white" type="submit">Guardar contraseña</button></form></section>
+      </>}
     </div> : null}</section>}
   </main>;
 }
@@ -244,7 +284,18 @@ function PaymentCheckout({ sales, selected, checkout, loading, onToggle, onCreat
 
 function PaymentStep({ label, active }: { label: string; active: boolean }) { return <span className={`flex items-center gap-2 ${active ? "text-[#075ac7]" : "text-[#94a3b8]"}`}><span className={`size-2.5 rounded-full ${active ? "animate-pulse bg-[#075ac7]" : "bg-[#cbd5e1]"}`} />{label}</span>; }
 
-function PortalMetric({ label, value }: { label: string; value: string }) { const pending = label === "Saldo de la sucursal" && value !== formatCurrency(0); return <div className="rounded-2xl border border-[#dbe5f1] bg-white p-5 shadow-sm"><span className="text-xs font-extrabold uppercase tracking-[.08em] text-[#64748b]">{label}</span><strong className={`mt-2 block text-2xl font-black ${pending ? "text-red-600" : ""}`}>{value}</strong>{pending ? <span className="mt-1 block text-xs font-bold text-red-600">Pendiente de pago</span> : null}</div>; }
+function PortalMetric({ label, value }: { label: string; value: string }) { const pending = label.startsWith("Saldo") && value !== formatCurrency(0); return <div className="rounded-2xl border border-[#dbe5f1] bg-white p-5 shadow-sm"><span className="text-xs font-extrabold uppercase tracking-[.08em] text-[#64748b]">{label}</span><strong className={`mt-2 block text-2xl font-black ${pending ? "text-red-600" : ""}`}>{value}</strong>{pending ? <span className="mt-1 block text-xs font-bold text-red-600">Pendiente de pago</span> : null}</div>; }
+
+function PortalGroupOverview({ summary, onSelect }: { summary: Summary["groupSummary"]; onSelect: (clientId: string) => void }) {
+  const leader = summary.branches[0];
+  return <section className="overflow-hidden rounded-3xl border border-[#bcd5ef] bg-white shadow-sm">
+    <div className="border-b border-[#dbe5f1] bg-gradient-to-r from-[#eaf4ff] to-white p-6"><span className="text-xs font-extrabold uppercase tracking-[.12em] text-[#075ac7]">Vista consolidada</span><h2 className="mt-1 text-2xl font-black">Resumen de todas las sucursales</h2><p className="mt-2 text-sm text-[#64748b]">Compará consumos y saldos sin mezclar la documentación. Para ver facturas, pagos o hacer un pedido, abrí una sucursal.</p></div>
+    {leader ? <div className="grid gap-4 border-b border-[#edf1f6] bg-[#f8fbff] p-5 sm:grid-cols-2"><div><span className="text-xs font-extrabold uppercase text-[#64748b]">Sucursal con mayor consumo</span><strong className="mt-1 block text-lg">{leader.name}</strong><span className="text-sm text-[#075ac7]">{formatCurrency(leader.deliveredLast90Days)} en 90 días</span></div><div><span className="text-xs font-extrabold uppercase text-[#64748b]">Compra histórica entregada</span><strong className="mt-1 block text-lg">{formatCurrency(summary.deliveredTotal)}</strong><span className="text-sm text-[#64748b]">Total de las sucursales habilitadas</span></div></div> : null}
+    <div className="border-b border-[#edf1f6] p-5"><h3 className="font-black">Beneficios al comprar desde el portal</h3><div className="mt-3 grid gap-3 sm:grid-cols-3"><PortalBenefit title="Presentaciones completas" description="El carrito detecta cuánto falta para acceder al precio por presentación." /><PortalBenefit title="Pago rápido" description="Muestra el ahorro adicional disponible al pagar en efectivo o QR." /><PortalBenefit title="Volumen por sucursal" description="Cada sucursal ve sus productos habituales y la condición que alcanza con su pedido." /></div></div>
+    <div className="divide-y divide-[#edf1f6]">{summary.branches.map((branch, index) => <button className="grid w-full items-center gap-3 p-5 text-left transition hover:bg-[#f7faff] sm:grid-cols-[auto_minmax(210px,1.4fr)_1fr_1fr_1fr_auto]" key={branch.clientId} onClick={() => onSelect(branch.clientId)} type="button"><span className="grid size-9 place-items-center rounded-full bg-[#eef6ff] text-sm font-black text-[#075ac7]">{index + 1}</span><span><strong className="block">{branch.name}</strong><small className="text-[#64748b]">{branch.locality || "Sucursal"}</small></span><span><small className="block text-[#64748b]">Compras 90 días</small><b>{formatCurrency(branch.deliveredLast90Days)}</b></span><span><small className="block text-[#64748b]">Saldo</small><b className={branch.balance > 0.005 ? "text-red-600" : "text-emerald-700"}>{formatCurrency(branch.balance)}</b></span><span><small className="block text-[#64748b]">Última compra</small><b>{branch.lastPurchaseDate || "Sin compras"}</b></span><span className={`rounded-full px-3 py-1 text-xs font-extrabold ${branch.status === "active" ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"}`}>{branch.status === "active" ? "Activa" : branch.status === "never" ? "Sin compras" : "Sin compras en 90 días"}</span></button>)}</div>
+  </section>;
+}
+function PortalBenefit({ title, description }: { title: string; description: string }) { return <div className="rounded-2xl border border-[#dbe5f1] bg-[#f8fbff] p-4"><strong className="block text-sm">{title}</strong><span className="mt-1 block text-xs leading-5 text-[#64748b]">{description}</span></div>; }
 function Preference({ checked, label, onChange }: { checked: boolean; label: string; onChange: (value: boolean) => void }) { return <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-[#dbe5f1] p-4 font-bold"><input checked={checked} className="size-5 accent-[#075ac7]" onChange={(event) => onChange(event.target.checked)} type="checkbox" />{label}</label>; }
 function PortalTable({ title, rows, empty }: { title: string; rows: string[][]; empty: string }) {
   const [showAll, setShowAll] = useState(false);
