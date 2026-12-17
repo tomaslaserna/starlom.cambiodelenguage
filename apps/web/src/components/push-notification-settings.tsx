@@ -28,8 +28,8 @@ async function currentSubscription() {
   return registration.pushManager.getSubscription();
 }
 
-async function api(method: string, body?: unknown) {
-  const response = await fetch("/api/push/subscriptions", {
+async function api(method: string, body?: unknown, path = "/api/push/subscriptions") {
+  const response = await fetch(path, {
     method,
     cache: "no-store",
     headers: body ? { "content-type": "application/json" } : undefined,
@@ -138,6 +138,21 @@ export function PushNotificationSettings() {
     }
   }
 
+  async function testNotification() {
+    setBusy(true);
+    setMessage("");
+    try {
+      const subscription = await currentSubscription();
+      if (!subscription) throw new Error("Este dispositivo ya no está registrado. Volvé a activar las notificaciones.");
+      await api("POST", { endpoint: subscription.endpoint }, "/api/push/test");
+      setMessage("Prueba enviada. Deberías verla en unos segundos.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "No se pudo enviar la notificación de prueba.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (availability === "install-required") {
     return <p className="px-2 py-1 text-xs leading-relaxed text-[#64748b]">En iPhone, agregá Starlim a la pantalla de inicio para activar notificaciones.</p>;
   }
@@ -168,17 +183,21 @@ export function PushNotificationSettings() {
         {busy ? "Actualizando…" : enabled ? "Desactivar en este dispositivo" : "Activar en este dispositivo"}
       </button>
       {enabled ? (
-        <div className="flex flex-wrap gap-3 px-1 text-xs font-semibold text-[#475569]">
-          <label className="flex items-center gap-1.5">
-            <input checked={preferences.collections} onChange={(event) => void changePreference("collections", event.target.checked)} type="checkbox" /> Cobros
-          </label>
-          <label className="flex items-center gap-1.5">
-            <input checked={preferences.sales} onChange={(event) => void changePreference("sales", event.target.checked)} type="checkbox" /> Seguimientos
-          </label>
-          <label className="flex items-center gap-1.5">
-            <input checked={preferences.calendar} onChange={(event) => void changePreference("calendar", event.target.checked)} type="checkbox" /> Calendario
-          </label>
-        </div>
+        <>
+          <button className="w-full rounded-lg border border-[#bfd2ee] bg-[#eef5ff] px-3 py-2 text-xs font-bold text-[#075ac7] disabled:cursor-wait disabled:opacity-60"
+            disabled={busy} onClick={() => void testNotification()} type="button">Probar notificación</button>
+          <div className="flex flex-wrap gap-3 px-1 text-xs font-semibold text-[#475569]">
+            <label className="flex items-center gap-1.5">
+              <input checked={preferences.collections} onChange={(event) => void changePreference("collections", event.target.checked)} type="checkbox" /> Cobros
+            </label>
+            <label className="flex items-center gap-1.5">
+              <input checked={preferences.sales} onChange={(event) => void changePreference("sales", event.target.checked)} type="checkbox" /> Seguimientos
+            </label>
+            <label className="flex items-center gap-1.5">
+              <input checked={preferences.calendar} onChange={(event) => void changePreference("calendar", event.target.checked)} type="checkbox" /> Calendario
+            </label>
+          </div>
+        </>
       ) : null}
       {message ? <p aria-live="polite" className="px-1 text-[11px] leading-relaxed text-[#64748b]">{message}</p> : null}
     </div>

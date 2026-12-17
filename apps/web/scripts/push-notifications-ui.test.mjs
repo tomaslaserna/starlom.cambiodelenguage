@@ -23,6 +23,8 @@ test("notification settings make this device's activation status explicit", () =
   assert.match(source, /Este dispositivo no recibe notificaciones/);
   assert.match(source, /Notification\.permission === "denied"/);
   assert.match(source, /Seguimientos/);
+  assert.match(source, />Probar notificación</);
+  assert.match(source, /api\("POST", \{ endpoint: subscription\.endpoint \}, "\/api\/push\/test"\)/);
 });
 
 test("opening mobile notifications locks the page behind the panel and restores it on close", async () => {

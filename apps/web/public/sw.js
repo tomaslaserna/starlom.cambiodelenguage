@@ -87,13 +87,28 @@ self.addEventListener("push", (event) => {
   const eventTag = typeof payload.eventKey === "string" && payload.eventKey
     ? payload.eventKey.replace(/[^a-zA-Z0-9_-]+/g, "-").slice(0, 120)
     : category;
-  event.waitUntil(self.registration.showNotification(title, {
+  const shown = self.registration.showNotification(title, {
     body,
     icon: "/icons/icon-192.png",
     badge: "/icons/icon-192.png",
     tag: `starlim-${eventTag}`,
     renotify: false,
     data: { href },
+  });
+  const deliveryId = typeof payload.deliveryId === "string" && UUID_PATTERN.test(payload.deliveryId) ? payload.deliveryId : "";
+  const receiptToken = typeof payload.receiptToken === "string" ? payload.receiptToken : "";
+  event.waitUntil(shown.then(async () => {
+    if (!deliveryId || !receiptToken) return;
+    try {
+      await fetch("/api/push/receipts", {
+        method: "POST",
+        credentials: "omit",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ deliveryId, receiptToken }),
+      });
+    } catch {
+      // The server will perform one controlled retry when no receipt arrives.
+    }
   }));
 });
 

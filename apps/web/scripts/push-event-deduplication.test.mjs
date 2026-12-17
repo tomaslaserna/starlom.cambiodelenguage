@@ -12,8 +12,9 @@ test("parallel Administration retries reserve one delivery per subscription and 
     CREATE TABLE empresas(id bigint primary key); INSERT INTO empresas VALUES(1);
     CREATE TABLE profiles(id uuid primary key); INSERT INTO profiles VALUES('${userId}');`);
   await db.exec(readFileSync(new URL("../../../supabase/migrations/20261202180138_mobile_push_subscriptions.sql", import.meta.url), "utf8"));
-  await db.exec(`ALTER TABLE push_subscriptions ADD sales_enabled boolean DEFAULT false;
-    INSERT INTO push_subscriptions(empresa_id,user_id,endpoint,p256dh,auth,calendar_enabled)
+  await db.exec("ALTER TABLE push_subscriptions ADD sales_enabled boolean DEFAULT false");
+  await db.exec(readFileSync(new URL("../../../supabase/migrations/20261217040143_push_device_receipts.sql", import.meta.url), "utf8"));
+  await db.exec(`INSERT INTO push_subscriptions(empresa_id,user_id,endpoint,p256dh,auth,calendar_enabled)
     SELECT 1,'${userId}','https://push.example/'||n,repeat('a',20),repeat('b',8),n<>3 FROM generate_series(1,3) n`);
   const payloads = [];
   const event = { companyId: 1, category: "calendar", userId, title: "E-cheq", body: "Pendiente",
@@ -22,6 +23,8 @@ test("parallel Administration retries reserve one delivery per subscription and 
     "web-push": { setVapidDetails() {}, sendNotification: async (sub, body) => payloads.push([sub.endpoint, JSON.parse(body).eventKey]) },
     "@/lib/db": { withCompanyContext: (_, run) => db.transaction(run) },
     "@/lib/env": { envValue: () => "test" },
+    "@/lib/api-response": { ApiError: class ApiError extends Error {} },
+    "@/lib/push-notifications": { issuePushReceiptToken: (companyId) => `${companyId}.${"s".repeat(43)}` },
     "@/lib/push-notification-events": { listDuePushEvents: async () => [event], isAdministrationPushCurrent: async () => true },
   };
   const source = readFileSync(new URL("../src/lib/push-notification-dispatcher.ts", import.meta.url), "utf8");

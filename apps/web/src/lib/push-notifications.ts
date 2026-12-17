@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { ApiError } from "@/lib/api-response";
 import type { AuthSession } from "@/lib/auth";
 import { envValue } from "@/lib/env";
@@ -16,6 +17,52 @@ export type PushSubscriptionInput = {
 };
 
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function receiptSecret() {
+  const secret = envValue("VAPID_PRIVATE_KEY");
+  if (!secret) throw new ApiError(503, "Las confirmaciones de notificaciones no están configuradas");
+  return secret;
+}
+
+export function issuePushReceiptToken(companyId: number, deliveryId: string) {
+  const signature = createHmac("sha256", receiptSecret())
+    .update(`starlim:push-receipt:v1:${companyId}:${deliveryId}`)
+    .digest("base64url");
+  return `${companyId}.${signature}`;
+}
+
+export function verifyPushReceiptToken(companyId: number, deliveryId: string, token: string) {
+  if (!Number.isSafeInteger(companyId) || companyId <= 0 || !UUID.test(deliveryId)) return false;
+  const expected = issuePushReceiptToken(companyId, deliveryId);
+  const left = Buffer.from(expected);
+  const right = Buffer.from(token);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+export async function confirmPushReceipt(rawInput: unknown) {
+  const input = rawInput && typeof rawInput === "object" ? rawInput as Record<string, unknown> : {};
+  const deliveryId = String(input.deliveryId ?? "").trim();
+  const receiptToken = String(input.receiptToken ?? "").trim();
+  const companyId = Number(receiptToken.split(".", 1)[0]);
+  if (!verifyPushReceiptToken(companyId, deliveryId, receiptToken))
+    throw new ApiError(400, "La confirmación de notificación no es válida");
+  const result = await withCompanyContext(companyId, (client) => client.query<{ id: string }>(`
+    WITH received AS (
+      UPDATE push_notification_deliveries
+         SET device_received_at = COALESCE(device_received_at, now()), last_error = ''
+       WHERE id = $1::uuid AND empresa_id = $2
+       RETURNING id, subscription_id
+    )
+    UPDATE push_subscriptions subscription
+       SET last_seen_at = now()
+      FROM received
+     WHERE subscription.id = received.subscription_id AND subscription.empresa_id = $2
+    RETURNING received.id::text
+  `, [deliveryId, companyId]));
+  if (!result.rows[0]) throw new ApiError(404, "La notificación ya no está disponible");
+  return result.rows[0];
+}
 
 function secureEndpoint(value: unknown) {
   const endpoint = String(value ?? "").trim();

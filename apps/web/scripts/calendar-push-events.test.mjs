@@ -114,6 +114,43 @@ test("service worker accepts only a UUID calendar deep-link and falls back safel
   assert.match(source, /return "\/calendar"/);
 });
 
+test("service worker confirms a notification only after it is shown on the device", async () => {
+  const script = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
+  const handlers = {};
+  const calls = [];
+  const fakeSelf = {
+    location: { origin: "https://starlim.vercel.app" },
+    addEventListener(type, handler) { handlers[type] = handler; },
+    registration: { showNotification: async () => { calls.push({ type: "shown" }); } },
+    clients: { claim: async () => undefined },
+  };
+  Function("self", "caches", "fetch", script)(fakeSelf, { keys: async () => [] }, async (url, init) => {
+    calls.push({ type: "fetch", url, init });
+    return { ok: true };
+  });
+  let completion;
+  handlers.push({
+    data: { json: () => ({
+      eventKey: "calendar:task:2026-12-16T21:45:00Z",
+      title: "Recordatorio de calendario",
+      body: "Reunión contador",
+      href: "/calendar",
+      category: "calendar",
+      deliveryId: "11111111-1111-4111-8111-111111111111",
+      receiptToken: "1.signed-receipt-token",
+    }) },
+    waitUntil(promise) { completion = promise; },
+  });
+  await completion;
+
+  assert.deepEqual(calls.map((call) => call.type), ["shown", "fetch"]);
+  assert.equal(calls[1].url, "/api/push/receipts");
+  assert.deepEqual(JSON.parse(calls[1].init.body), {
+    deliveryId: "11111111-1111-4111-8111-111111111111",
+    receiptToken: "1.signed-receipt-token",
+  });
+});
+
 test("the daily dispatch includes Administration once per recipient alongside personal reminders", async () => {
   const signal = { eventKey: "administration:1:echeq:91:due:2026-12-02", companyId: 1, userId: assigneeId,
     category: "calendar", title: "E-cheq", body: "Vence hoy", href: "/administration/treasury?echeq=91#echeq-91" };

@@ -9,13 +9,19 @@ function migrationSql() {
   const matches = readdirSync(migrationsUrl).filter((name) =>
     name.endsWith("_mobile_push_subscriptions.sql")
     || name.endsWith("_mobile_push_foreign_key_indexes.sql")
-    || name.endsWith("_actionable_push_notifications.sql"),
+    || name.endsWith("_actionable_push_notifications.sql")
+    || name.endsWith("_push_device_receipts.sql"),
   ).sort();
   assert.ok(matches.length >= 1, "expected mobile push migrations");
   return matches.map((name) => readFileSync(new URL(name, migrationsUrl), "utf8")).join("\n");
 }
 
 test("push subscriptions stay server-only and deduplicate endpoints and deliveries", async () => {
+  assert.match(
+    migrationSql(),
+    /UPDATE\s+public\.push_notification_deliveries[\s\S]*send_attempts\s*=\s*2[\s\S]*delivered_at\s+IS\s+NOT\s+NULL/i,
+    "accepted historical deliveries must not be retried after the receipt migration",
+  );
   const db = new PGlite();
   try {
     await db.exec(`
@@ -75,6 +81,19 @@ test("push subscriptions stay server-only and deduplicate endpoints and deliveri
       ),
       /unique/i,
     );
+
+    const receiptColumns = await db.query(`
+      SELECT column_name
+      FROM information_schema.columns
+      WHERE table_name = 'push_notification_deliveries'
+        AND column_name IN ('device_received_at', 'send_attempts', 'last_sent_at')
+      ORDER BY column_name
+    `);
+    assert.deepEqual(receiptColumns.rows, [
+      { column_name: 'device_received_at' },
+      { column_name: 'last_sent_at' },
+      { column_name: 'send_attempts' },
+    ]);
 
     await assert.rejects(
       db.exec("UPDATE push_subscriptions SET collections_enabled = false, sales_enabled = false, calendar_enabled = false"),

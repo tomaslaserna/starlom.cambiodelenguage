@@ -25,7 +25,7 @@ function compile(path, aliases) {
   return compiledModule.exports;
 }
 
-function loadDispatcher({ reservations = [true], send = async () => undefined, notificationEvent = event } = {}) {
+function loadDispatcher({ reservations = [true], send = async () => undefined, notificationEvent = event, failAcknowledgement = false } = {}) {
   const queries = [];
   const sent = [];
   let reservationIndex = 0;
@@ -45,11 +45,14 @@ function loadDispatcher({ reservations = [true], send = async () => undefined, n
   const dispatcher = compile("../src/lib/push-notification-dispatcher.ts", {
     "web-push": webPush,
     "@/lib/env": { envValue: (key) => ({ NEXT_PUBLIC_VAPID_PUBLIC_KEY: "public", VAPID_PRIVATE_KEY: "private", VAPID_SUBJECT: "mailto:admin@starlim.com.ar" })[key] },
+    "@/lib/api-response": { ApiError: class ApiError extends Error { constructor(status, message) { super(message); this.status = status; } } },
+    "@/lib/push-notifications": { issuePushReceiptToken: (companyId, deliveryId) => `${companyId}.${"s".repeat(43)}-${deliveryId.slice(0, 0)}` },
     "@/lib/push-notification-events": { listDuePushEvents: async () => [notificationEvent] },
     "@/lib/db": {
       withCompanyContext: async (_companyId, callback) => callback({
         query: async (sql, params) => {
           queries.push({ sql, params });
+          if (failAcknowledgement && /SET delivered_at = COALESCE/i.test(sql)) throw new Error("database unavailable");
           if (/FROM push_subscriptions/i.test(sql)) return { rows: [subscription] };
           if (/INSERT INTO push_notification_deliveries/i.test(sql)) {
             const reserved = reservations[reservationIndex++] ?? false;
@@ -71,14 +74,58 @@ test("dispatcher reserves each event before sending and skips duplicate reservat
   assert.deepEqual(first.sent[0].payload, {
     eventKey: event.eventKey,
     title: event.title, body: event.body, href: event.href, category: event.category,
+    deliveryId: "delivery-id",
+    receiptToken: first.sent[0].payload.receiptToken,
   });
-  assert.match(first.queries[1].sql, /ON CONFLICT \(subscription_id, event_key\) DO NOTHING/i);
-  assert.ok(first.queries.some((query) => /SET delivered_at = now/i.test(query.sql)));
+  assert.match(first.sent[0].payload.receiptToken, /^1\.[A-Za-z0-9_-]{40,}$/);
+  assert.match(first.queries[1].sql, /ON CONFLICT \(subscription_id, event_key\) DO UPDATE/i);
+  assert.ok(first.queries.some((query) => /SET delivered_at = COALESCE\(delivered_at, now\(\)\)/i.test(query.sql)));
 
   const duplicate = loadDispatcher({ reservations: [false] });
   const duplicateResult = await duplicate.dispatcher.dispatchDuePushNotifications(new Date("2026-12-02T12:03:00Z"));
   assert.equal(duplicate.sent.length, 0);
   assert.equal(duplicateResult.skipped, 1);
+});
+
+test("an accepted push without a device receipt becomes eligible for one controlled retry", async () => {
+  const delivery = loadDispatcher({ reservations: [true] });
+  await delivery.dispatcher.dispatchDuePushNotifications(new Date("2026-12-02T12:08:00Z"));
+
+  const reservation = delivery.queries.find((query) => /INSERT INTO push_notification_deliveries/i.test(query.sql));
+  assert.match(reservation.sql, /ON CONFLICT[\s\S]*DO UPDATE/i);
+  assert.match(reservation.sql, /device_received_at IS NULL/i);
+  assert.match(reservation.sql, /send_attempts < 2/i);
+  assert.match(reservation.sql, /interval '5 minutes'/i);
+});
+
+test("a notification test targets only the signed-in device and uses the receipted delivery path", async () => {
+  const result = loadDispatcher();
+  await result.dispatcher.sendTestPushNotification({
+    companyId: 1,
+    userId: event.userId,
+    endpoint: "https://push.example/device",
+  });
+
+  assert.equal(result.sent.length, 1);
+  assert.equal(result.sent[0].payload.title, "Prueba de notificaciones");
+  assert.equal(result.sent[0].payload.deliveryId, "delivery-id");
+  assert.match(result.sent[0].payload.receiptToken, /^1\./);
+  const deviceLookup = result.queries.find((query) => /endpoint = \$3/i.test(query.sql));
+  assert.deepEqual(deviceLookup.params, [1, event.userId, "https://push.example/device"]);
+});
+
+test("a provider-accepted test push is not released when only acknowledgement persistence fails", async () => {
+  const result = loadDispatcher({ failAcknowledgement: true });
+  const originalError = console.error;
+  console.error = () => undefined;
+  await result.dispatcher.sendTestPushNotification({
+    companyId: 1,
+    userId: event.userId,
+    endpoint: "https://push.example/device",
+  }).finally(() => { console.error = originalError; });
+
+  assert.equal(result.sent.length, 1);
+  assert.equal(result.queries.some((query) => /DELETE FROM push_notification_deliveries/i.test(query.sql)), false);
 });
 
 test("dispatcher filters commercial followups through the sales preference", async () => {

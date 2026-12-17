@@ -171,8 +171,9 @@ test("closing an instrument after discovery suppresses its event before returnin
 test("a cheque resolved during the first delivery skips the next device and releases its reservation", async t => {
   await db.exec("RESET ROLE");
   await db.exec(readFileSync(new URL("../../../supabase/migrations/20261202180138_mobile_push_subscriptions.sql", import.meta.url), "utf8"));
-  await db.exec(`ALTER TABLE push_subscriptions ADD sales_enabled boolean DEFAULT false;
-    SET ROLE starlim_app;
+  await db.exec("ALTER TABLE push_subscriptions ADD sales_enabled boolean DEFAULT false");
+  await db.exec(readFileSync(new URL("../../../supabase/migrations/20261217040143_push_device_receipts.sql", import.meta.url), "utf8"));
+  await db.exec(`SET ROLE starlim_app;
     INSERT INTO push_subscriptions(empresa_id,user_id,endpoint,p256dh,auth,calendar_enabled,created_at)
       SELECT 1,'${treasury}','https://push.example/'||n,repeat('a',20),repeat('b',8),n<>3,
              now()+n*interval '1 second' FROM generate_series(1,3) n;`);
@@ -191,10 +192,14 @@ test("a cheque resolved during the first delivery skips the next device and rele
   const run = () => dispatcher.dispatchDuePushNotifications(now);
   assert.deepEqual(await run(), { events: 3, subscriptions: 2, sent: 1, skipped: 1, failed: 0, expired: 0 });
   const eventKey = "administration:1:echeq:91:due:2026-12-01";
-  assert.deepEqual(delivered, [["https://push.example/1", {
+  assert.equal(delivered.length, 1);
+  assert.equal(delivered[0][0], "https://push.example/1");
+  assert.deepEqual({ ...delivered[0][1], deliveryId: undefined, receiptToken: undefined }, {
     eventKey, title: "E-cheq 777", body: "Vencimiento del día.", category: "calendar",
-    href: "/administration/treasury?echeq=91#echeq-91",
-  }]]);
+    href: "/administration/treasury?echeq=91#echeq-91", deliveryId: undefined, receiptToken: undefined,
+  });
+  assert.match(delivered[0][1].deliveryId, /^[0-9a-f-]{36}$/i);
+  assert.match(delivered[0][1].receiptToken, /^1\.[A-Za-z0-9_-]{40,}$/);
   assert.deepEqual((await db.query("SELECT event_key, user_id, delivered_at IS NOT NULL AS sent FROM push_notification_deliveries")).rows,
     [{ event_key: eventKey, user_id: treasury, sent: true }]);
   assert.equal((await run()).sent, 0);

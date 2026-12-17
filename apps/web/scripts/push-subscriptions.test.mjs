@@ -129,3 +129,65 @@ test("the subscription route authenticates writes and never returns the private 
   assert.deepEqual(status.body, { ok: true, publicKey: "public-vapid-key", subscriptions: [] });
   assert.equal(JSON.stringify(status.body).includes("private"), false);
 });
+
+test("device receipt tokens are tenant-bound and confirm the exact delivery idempotently", async () => {
+  const calls = [];
+  const domain = loadTypeScript("../src/lib/push-notifications.ts", {
+    "@/lib/api-response": { ApiError },
+    "@/lib/env": { envValue: (key) => key === "VAPID_PRIVATE_KEY" ? "private-signing-key" : undefined },
+    "@/lib/db": {
+      withCompanyContext: async (companyId, callback) => callback({
+        query: async (sql, params) => {
+          calls.push({ companyId, sql, params });
+          return { rows: [{ id: params[0] }] };
+        },
+      }),
+    },
+  });
+  const deliveryId = "11111111-1111-4111-8111-111111111111";
+  const token = domain.issuePushReceiptToken(7, deliveryId);
+
+  assert.match(token, /^7\.[A-Za-z0-9_-]{40,}$/);
+  assert.equal(domain.verifyPushReceiptToken(7, deliveryId, token), true);
+  assert.equal(domain.verifyPushReceiptToken(8, deliveryId, token), false);
+  assert.equal(domain.verifyPushReceiptToken(7, "22222222-2222-4222-8222-222222222222", token), false);
+  await domain.confirmPushReceipt({ deliveryId, receiptToken: token });
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].companyId, 7);
+  assert.match(calls[0].sql, /device_received_at = COALESCE\(device_received_at, now\(\)\)/i);
+  assert.deepEqual(calls[0].params, [deliveryId, 7]);
+});
+
+test("the device receipt route accepts signed callbacks without a browser session", async () => {
+  let confirmed;
+  const route = loadTypeScript("../src/app/api/push/receipts/route.ts", {
+    "@/lib/api-response": { handleApiError: (error) => new Response(error.message, { status: error.status ?? 500 }) },
+    "@/lib/request-body": { readRequestBody: async (request, limit) => {
+      assert.equal(limit, 2 * 1024);
+      return request.body;
+    } },
+    "@/lib/push-notifications": { confirmPushReceipt: async (input) => { confirmed = input; } },
+  });
+  const body = { deliveryId: "11111111-1111-4111-8111-111111111111", receiptToken: "1.signed" };
+  const response = await route.POST({ body });
+
+  assert.equal(response.status, 204);
+  assert.deepEqual(confirmed, body);
+});
+
+test("the test-notification route authenticates and targets the requesting device", async () => {
+  let sent;
+  const session = { companyId: 3, userId: "00000000-0000-4000-8000-000000000003" };
+  const route = loadTypeScript("../src/app/api/push/test/route.ts", {
+    "@/lib/api-response": { handleApiError: (error) => new Response(error.message, { status: error.status ?? 500 }) },
+    "@/lib/request-body": { readRequestBody: async (request) => request.body },
+    "@/lib/route-auth": { requireApiSession: async () => session },
+    "@/lib/push-notification-dispatcher": { sendTestPushNotification: async (input) => { sent = input; } },
+  });
+  const endpoint = "https://push.example/my-phone";
+  const response = await route.POST({ body: { endpoint } });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(sent, { ...session, endpoint });
+});
