@@ -26,6 +26,7 @@ import { formatCurrency, formatDate } from "@/lib/format";
 import { listOrders } from "@/lib/orders";
 import { formatSaleCommercialCode } from "@/lib/sale-commercial-code";
 import { getSalesSummary } from "@/lib/sales-admin";
+import { getPendingDeliveryTotal } from "@/lib/sales-pending-delivery";
 import { currentMonth } from "@/lib/month-range";
 import { requireStaffSession } from "@/lib/auth";
 import { requirePagePermission } from "@/lib/page-auth";
@@ -48,8 +49,9 @@ export default async function SalesPage({ searchParams }: SalesPageProps) {
   await requirePagePermission(session, [SALES_READ_PERMISSION]);
   const params = await searchParams;
   const selectedMonth = /^\d{4}-\d{2}$/.test(params.month ?? "") ? params.month as string : currentMonth();
-  const [summary, sales, canDeleteRecords, canOperateSales] = await Promise.all([
+  const [summary, pendingDeliveryTotal, sales, canDeleteRecords, canOperateSales] = await Promise.all([
     getSalesSummary(session.companyId, selectedMonth),
+    getPendingDeliveryTotal(session.companyId),
     listOrders({
       companyId: session.companyId,
       query: params.q,
@@ -98,7 +100,7 @@ export default async function SalesPage({ searchParams }: SalesPageProps) {
           <StatCard icon={<MetricIcon name="document" />} label="Comprobantes" tone="accent" value={summary.totalInvoices} />
           <StatCard icon={<MetricIcon name="sales" />} label="Monto vendido" tone="success" value={formatCurrency(summary.totalAmount)} />
           <StatCard icon={<MetricIcon name="receipt" />} label="Facturado" tone="info" value={formatCurrency(summary.invoiced)} />
-          <StatCard icon={<MetricIcon name="wallet" />} label="Pendiente de cobro" tone="warning" value={formatCurrency(summary.pending)} />
+          <StatCard icon={<MetricIcon name="wallet" />} label="Pendiente de entrega" tone="warning" value={formatCurrency(pendingDeliveryTotal)} />
         </div>
 
         <Toolbar ariaLabel="Buscar ventas">
