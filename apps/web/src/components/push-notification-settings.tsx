@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { usePwaLifecycle } from "@/components/pwa-lifecycle";
 import { cn } from "@/components/ui";
 import { pushAvailability, urlBase64ToUint8Array, type PushAvailability } from "@/lib/push-browser";
+import { repairPushSubscription } from "@/lib/push-subscription-repair";
 
 type Preferences = { collections: boolean; sales: boolean; calendar: boolean };
 type StatusPayload = {
@@ -13,6 +14,7 @@ type StatusPayload = {
 };
 
 const DEFAULT_PREFERENCES: Preferences = { collections: true, sales: true, calendar: true };
+const PUSH_DISABLED_KEY = "starlim:push-disabled-on-device";
 
 function browserAvailability(platform: ReturnType<typeof usePwaLifecycle>["platform"]): PushAvailability {
   return pushAvailability({
@@ -60,11 +62,44 @@ export function PushNotificationSettings() {
       if (!response.ok) return;
       const payload = await response.json() as StatusPayload;
       setPublicKey(payload.publicKey);
-      const current = subscription ? payload.subscriptions.find((item) => item.endpoint === subscription.endpoint) : undefined;
-      setEnabled(Boolean(current));
-      if (current) setPreferences({ collections: current.collections, sales: current.sales, calendar: current.calendar });
+      const savedPreferences = payload.subscriptions[0]
+        ? {
+            collections: payload.subscriptions[0].collections,
+            sales: payload.subscriptions[0].sales,
+            calendar: payload.subscriptions[0].calendar,
+          }
+        : DEFAULT_PREFERENCES;
+      const result = await repairPushSubscription({
+        permission: Notification.permission,
+        autoRepairAllowed: window.localStorage.getItem(PUSH_DISABLED_KEY) !== "1",
+        publicKey: payload.publicKey,
+        registeredEndpoints: payload.subscriptions.map((item) => item.endpoint),
+        current: subscription,
+        subscribe: async (key) => {
+          const registration = await navigator.serviceWorker.ready;
+          return registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(key),
+          });
+        },
+        save: async (device) => {
+          const json = device.toJSON();
+          await api("POST", { endpoint: device.endpoint, keys: json.keys, preferences: savedPreferences });
+        },
+      });
+      const current = result.subscription
+        ? payload.subscriptions.find((item) => item.endpoint === result.subscription?.endpoint)
+        : undefined;
+      setEnabled(Boolean(result.subscription && (current || result.repaired)));
+      setPreferences(current
+        ? { collections: current.collections, sales: current.sales, calendar: current.calendar }
+        : savedPreferences);
+      if (result.repaired) setMessage("Suscripción reparada automáticamente en este dispositivo.");
     } catch {
-      setMessage("No pudimos consultar las notificaciones en este dispositivo.");
+      setEnabled(false);
+      setMessage(Notification.permission === "granted"
+        ? "El permiso sigue activo, pero no pudimos reparar la suscripción. Tocá Activar para reintentar."
+        : "No pudimos consultar las notificaciones en este dispositivo.");
     }
   }, [availability]);
 
@@ -93,6 +128,7 @@ export function PushNotificationSettings() {
         keys: json.keys,
         preferences,
       });
+      window.localStorage.removeItem(PUSH_DISABLED_KEY);
       setEnabled(true);
       setMessage("Notificaciones activadas en este dispositivo.");
     } catch (error) {
@@ -111,6 +147,7 @@ export function PushNotificationSettings() {
         await api("DELETE", { endpoint: subscription.endpoint });
         await subscription.unsubscribe();
       }
+      window.localStorage.setItem(PUSH_DISABLED_KEY, "1");
       setEnabled(false);
       setMessage("Notificaciones desactivadas en este dispositivo.");
     } catch (error) {
