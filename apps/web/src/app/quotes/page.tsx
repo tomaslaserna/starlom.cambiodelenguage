@@ -234,7 +234,7 @@ export default async function QuotesPage({ searchParams }: QuotesPageProps) {
                       <div className="font-mono text-xs font-black">{quote.quoteNumber}</div>
                       <div className="mt-1 text-xs text-[color:var(--muted)]">{quote.createdBy || "-"}</div>
                       <div className="mt-0.5 text-xs text-[color:var(--muted)]">
-                        Asignado a: {quote.visibleToAll ? "Todos" : quote.createdBy || "-"}
+                        Asignado a: {quote.visibleToAll ? "Todos" : quote.assignedSellerName || "-"}
                       </div>
                     </DataTableCell>
                     <DataTableCell>

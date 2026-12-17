@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import ts from "typescript";
@@ -130,8 +130,26 @@ test("createQuote inserta seller_id resuelto y visible_to_all", async () => {
   await quotes.createQuote(session, input);
   const insert = writes.find((w) => /INSERT INTO quotes/i.test(w.sql));
   assert.match(insert.sql, /visible_to_all/i);
+  assert.match(insert.sql, /created_by_profile_id/i);
   assert.equal(insert.params[2], "11111111-1111-4111-8111-111111111111");
-  assert.equal(insert.params[insert.params.length - 1], false);
+  assert.ok(insert.params.includes("creator"));
+  assert.equal(insert.params[insert.params.length - 2], false);
+  assert.equal(insert.params[insert.params.length - 1], "creator");
+});
+
+test("la migracion conserva creador y vendedor como identidades separadas", async () => {
+  const migrationDirectory = new URL("../../../supabase/migrations/", import.meta.url);
+  const matching = readdirSync(migrationDirectory).filter((name) => name.endsWith("_quotes_creator_access.sql"));
+  assert.equal(matching.length, 1, "debe existir una única migración de creador de presupuestos");
+  const sql = readFileSync(new URL(matching[0], migrationDirectory), "utf8");
+  const { PGlite } = await import("@electric-sql/pglite");
+  const db = new PGlite();
+  try {
+    await db.exec(`CREATE TABLE profiles(id uuid PRIMARY KEY); CREATE TABLE quotes(id uuid PRIMARY KEY, empresa_id int, seller_id uuid REFERENCES profiles(id), created_at timestamptz DEFAULT now());`);
+    await db.exec(sql);
+    const result = await db.query("SELECT column_name FROM information_schema.columns WHERE table_name='quotes' AND column_name='created_by_profile_id'");
+    assert.equal(result.rows.length, 1);
+  } finally { await db.close(); }
 });
 
 test("updateQuote setea seller_id y visible_to_all segun la asignacion", async () => {

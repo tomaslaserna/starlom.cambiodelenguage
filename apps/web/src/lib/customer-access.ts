@@ -38,16 +38,19 @@ export async function assertCustomerAccess(session: AuthSession, customerId: str
   if (ids !== null && !ids.includes(customerId)) throw new ApiError(403, "Cliente fuera de tu cartera asignada");
 }
 
-export function quoteIsAccessible(quote: { clientId: string | null; sellerId: string | null }, ids: string[] | null, userId: string) {
+export function quoteIsAccessible(quote: { clientId: string | null; sellerId: string | null; creatorProfileId?: string | null }, ids: string[] | null, userId: string) {
   if (ids === null) return true;
-  return quote.sellerId === userId || Boolean(quote.clientId && ids.includes(quote.clientId));
+  return quote.sellerId === userId
+    || quote.creatorProfileId === userId
+    || Boolean(quote.clientId && ids.includes(quote.clientId));
 }
 
 export async function assertQuoteAccess(session: AuthSession, id: string) {
   const ids = await customerAccessIds(session);
   if (ids === null) return;
-  const result = await queryWithCompanyContext<{ clientId: string | null; sellerId: string | null }>(session.companyId,
-    `SELECT client_id::text AS "clientId", seller_id::text AS "sellerId" FROM quotes
+  const result = await queryWithCompanyContext<{ clientId: string | null; sellerId: string | null; creatorProfileId: string | null }>(session.companyId,
+    `SELECT client_id::text AS "clientId", seller_id::text AS "sellerId",
+            created_by_profile_id::text AS "creatorProfileId" FROM quotes
      WHERE empresa_id = $1 AND (id::text = $2 OR quote_number = $2) LIMIT 1`, [session.companyId, id]);
   const quote = result.rows[0];
   if (!quote || !quoteIsAccessible(quote, ids, session.userId)) throw new ApiError(403, "Presupuesto fuera de tu cartera asignada");

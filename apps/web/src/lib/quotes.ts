@@ -279,6 +279,8 @@ function mapQuote(row: {
   productos_json?: unknown;
   estado: string;
   creado_por: string | null;
+  creator_profile_id: string | null;
+  vendedor_asignado: string | null;
   seller_id: string | null;
   visible_to_all: boolean;
   created_at?: string;
@@ -294,6 +296,8 @@ function mapQuote(row: {
     id: row.id,
     clientId: row.client_id ?? "",
     sellerId: row.seller_id ?? "",
+    creatorProfileId: row.creator_profile_id ?? "",
+    assignedSellerName: row.vendedor_asignado ?? "",
     visibleToAll: Boolean(row.visible_to_all),
     quoteNumber: row.quote_number || "Sin numero",
     issueDate: row.fecha_emision,
@@ -357,7 +361,9 @@ export async function listQuotes(companyId: number, status = "pendiente") {
              COALESCE(q.desired_document, '') AS desired_document,
              q.vat_amount::text,
              q.status AS estado,
-             p.username AS creado_por,
+             q.created_by_profile_id::text AS creator_profile_id,
+             COALESCE(NULLIF(creator.full_name, ''), creator.username, creator.email, '') AS creado_por,
+             COALESCE(NULLIF(seller.full_name, ''), seller.username, seller.email, '') AS vendedor_asignado,
              q.created_at::text,
              ((q.created_at::date + (q.validity_days || ' days')::interval)::date - CURRENT_DATE) AS dias_restantes,
              COALESCE(
@@ -376,11 +382,12 @@ export async function listQuotes(companyId: number, status = "pendiente") {
              ) AS productos_json
       FROM quotes q
       LEFT JOIN clients c ON c.id = q.client_id AND c.empresa_id = q.empresa_id
-      LEFT JOIN profiles p ON p.id = q.seller_id
+      LEFT JOIN profiles seller ON seller.id = q.seller_id
+      LEFT JOIN profiles creator ON creator.id = q.created_by_profile_id
       LEFT JOIN quote_items qi ON qi.quote_id = q.id AND qi.empresa_id = q.empresa_id
       WHERE q.empresa_id = $1
         AND ($2 = '' OR q.status = $2)
-      GROUP BY q.id, c.id, p.username
+      GROUP BY q.id, c.id, seller.id, creator.id
       ORDER BY q.created_at DESC, q.id DESC
     `,
     [companyId, status],
@@ -419,7 +426,9 @@ export async function getQuote(companyId: number, id: string) {
              COALESCE(q.desired_document, '') AS desired_document,
              q.vat_amount::text,
              q.status AS estado,
-             p.username AS creado_por,
+             q.created_by_profile_id::text AS creator_profile_id,
+             COALESCE(NULLIF(creator.full_name, ''), creator.username, creator.email, '') AS creado_por,
+             COALESCE(NULLIF(seller.full_name, ''), seller.username, seller.email, '') AS vendedor_asignado,
              q.created_at::text,
              ((q.created_at::date + (q.validity_days || ' days')::interval)::date - CURRENT_DATE) AS dias_restantes,
              COALESCE(
@@ -438,11 +447,12 @@ export async function getQuote(companyId: number, id: string) {
              ) AS productos_json
       FROM quotes q
       LEFT JOIN clients c ON c.id = q.client_id AND c.empresa_id = q.empresa_id
-      LEFT JOIN profiles p ON p.id = q.seller_id
+      LEFT JOIN profiles seller ON seller.id = q.seller_id
+      LEFT JOIN profiles creator ON creator.id = q.created_by_profile_id
       LEFT JOIN quote_items qi ON qi.quote_id = q.id AND qi.empresa_id = q.empresa_id
       WHERE q.empresa_id = $2
         AND (q.id::text = $1 OR q.quote_number = $1)
-      GROUP BY q.id, c.id, p.username
+      GROUP BY q.id, c.id, seller.id, creator.id
     `,
     [id, companyId],
   );
@@ -739,11 +749,11 @@ export async function createQuote(session: AuthSession, input: QuoteInput) {
           validity_days, include_vat, vat_rate, desired_document, active_price_list, price_list_name, discount_percent,
           net_amount, discount_amount, subtotal_amount, vat_amount,
           client_name, client_legal_name, client_document, client_fiscal_condition,
-          client_phone, client_address, empresa_id, visible_to_all
+          client_phone, client_address, empresa_id, visible_to_all, created_by_profile_id
         )
         VALUES (
           $1, $2::uuid, $3::uuid, 'pendiente', $4, $5, $6, $7, $8, $9, $10, $11,
-          $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23
+          $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24::uuid
         )
         RETURNING id::text
       `,
@@ -771,6 +781,7 @@ export async function createQuote(session: AuthSession, input: QuoteInput) {
         draft.customer.address ?? "",
         session.companyId,
         assignment.visibleToAll,
+        session.userId,
       ],
     );
     const newQuoteId = quoteResult.rows[0].id;
