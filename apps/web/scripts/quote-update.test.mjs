@@ -74,7 +74,7 @@ function draftClient() {
           price_list_name: "L2 - ANCLA", seller_name: "Vend", receipt_type: "Factura A" }], rowCount: 1 };
       }
       if (/FROM listas_precio/i.test(sql)) {
-        return { rows: [{ nombre: "L2 - ANCLA" }], rowCount: 1 };
+        return { rows: [{ nombre: "L1 - VOLUMEN" }, { nombre: "L2 - ANCLA" }], rowCount: 2 };
       }
       if (/WITH requested AS/i.test(sql)) {
         return { rows: [{ product_id: "p1", description: "Prod 1", quantity: "2",
@@ -156,7 +156,7 @@ function updateClient(status) {
   base.query = async (sql, params) => {
     base.writes.push({ sql, params });
     if (/FROM quotes q[\s\S]*FOR UPDATE/i.test(sql)) {
-      return { rows: [{ id: "q1", status }], rowCount: 1 };
+      return { rows: [{ id: "q1", status, price_list_name: "L2 - ANCLA" }], rowCount: 1 };
     }
     if (/FROM quote_items/i.test(sql)) {
       return { rows: [{ product_id: "p1", unit_price: "750" }], rowCount: 1 };
@@ -198,6 +198,24 @@ test("updateQuote conserva el precio original y reemplaza items de un pendiente"
   const upd = client.writes.find((w) => /^\s*UPDATE quotes/i.test(w.sql));
   assert.doesNotMatch(upd.sql, /quote_number\s*=/i);
   assert.doesNotMatch(upd.sql, /status\s*=/i);
+});
+
+test("updateQuote recalcula los productos de catalogo cuando cambia la lista de precios", async () => {
+  const client = updateClient("pendiente");
+  const session = { companyId: 1, userId: "u1", username: "user" };
+  quotesDb.withCompanyContext = async (cb) => cb(client);
+  quotesDb.queryWithCompanyContext = async (sql, params) => client.query(sql, params);
+
+  await quotes.updateQuote(session, "q1", {
+    ...baseInput,
+    activePriceList: 1,
+    priceListOverride: "L1 - VOLUMEN",
+  });
+
+  const insert = client.writes.find((write) => /INSERT INTO quote_items/i.test(write.sql));
+  assert.equal(insert.params[4], 1000);
+  const update = client.writes.find((write) => /^\s*UPDATE quotes/i.test(write.sql));
+  assert.equal(update.params[7], "L1 - VOLUMEN");
 });
 
 test("updateQuote rechaza (409) un presupuesto no pendiente", async () => {

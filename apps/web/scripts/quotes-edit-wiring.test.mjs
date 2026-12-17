@@ -29,6 +29,8 @@ test("QuoteEntryFields soporta modo edicion (initialValues, quoteId, boton Guard
   assert.match(src, /name="quoteId"/);
   assert.match(src, /Guardar cambios/);
   assert.match(src, /precios originales permanecen congelados/i);
+  assert.match(src, /Se recalcularon los artículos/i);
+  assert.match(src, /priceListChanged/);
   assert.match(src, /frozenUnitPrice/);
 });
 

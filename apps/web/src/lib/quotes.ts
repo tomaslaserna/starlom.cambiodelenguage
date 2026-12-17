@@ -3,7 +3,7 @@ import type { PoolClient } from "pg";
 import { ApiError } from "@/lib/api-response";
 import { reactivateClientIfInactive } from "@/lib/client-reactivation";
 import { clearReadQueryCache, queryWithCompanyContext, withCompanyContext } from "@/lib/db";
-import { lineSubtotal, money, normalizePriceListKey, resolvePriceListName, type PriceListKey } from "@/lib/order-pricing";
+import { lineSubtotal, money, normalizePriceListKey, resolvePriceListName, samePriceListName, type PriceListKey } from "@/lib/order-pricing";
 import { dynamicPriceSqlExpression, productMarginCodeExpression } from "@/lib/product-pricing-sql";
 import { presentationPriceForLine } from "@/lib/presentation-pricing";
 import {
@@ -817,10 +817,12 @@ export async function updateQuote(session: AuthSession, id: string, input: Quote
   await assertQuoteAccess(session, id);
   if (input.customerId) await assertCustomerAccess(session, input.customerId);
   const quoteId = await withCompanyContext(session.companyId, async (client) => {
-    const existing = await client.query<{ id: string; status: string }>(
+    const existing = await client.query<{ id: string; status: string; active_price_list: number; price_list_name: string | null }>(
       `
         SELECT q.id::text,
-               q.status
+               q.status,
+               q.active_price_list,
+               q.price_list_name
         FROM quotes q
         WHERE q.id = $1::uuid AND q.empresa_id = $2
         FOR UPDATE OF q
@@ -842,7 +844,12 @@ export async function updateQuote(session: AuthSession, id: string, input: Quote
       `,
       [id, session.companyId],
     );
-    for (const item of frozenItems.rows) frozenPrices.set(item.product_id, Number(item.unit_price));
+    const currentPriceList = quote.price_list_name || priceListNameFromNumber(quote.active_price_list);
+    const requestedPriceList = input.priceListOverride || priceListNameFromNumber(input.activePriceList);
+    const priceListChanged = !samePriceListName(currentPriceList, requestedPriceList);
+    if (!priceListChanged) {
+      for (const item of frozenItems.rows) frozenPrices.set(item.product_id, Number(item.unit_price));
+    }
 
     const draft = await buildQuoteDraft(client, session, input, { frozenPrices });
     const assignment = await resolveQuoteAssignment(client, session, input.assignedSellerId);

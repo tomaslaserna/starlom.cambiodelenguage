@@ -17,7 +17,7 @@ import {
   Textarea,
 } from "@/components/ui";
 import { formatCurrency, formatNumber } from "@/lib/format";
-import { DEFAULT_PRICE_LIST_NAME, lineSubtotal, priceForList, resolvePriceListName } from "@/lib/order-pricing";
+import { DEFAULT_PRICE_LIST_NAME, lineSubtotal, priceForList, quoteEditUnitPrice, resolvePriceListName, samePriceListName } from "@/lib/order-pricing";
 import { presentationPriceForLine } from "@/lib/presentation-pricing";
 import { CustomerServiceNotes } from "@/components/customer-service-notes";
 import { desiredDocumentLabel, saleOrderDocument, saleVatRateForDocument } from "@/lib/receipt-types";
@@ -137,6 +137,8 @@ export function QuoteEntryFields({
   const priceListOptions = priceLists.length ? priceLists : [{ name: DEFAULT_PRICE_LIST_NAME }];
   const isProspect = customerMode === "prospect";
   const activePriceList = resolvePriceListName(priceListOverride || selectedClient?.priceList, priceListOptions);
+  const originalPriceList = resolvePriceListName(initialValues?.priceListOverride, priceListOptions);
+  const priceListChanged = isEdit && !samePriceListName(originalPriceList, activePriceList);
   const desiredDocument = saleOrderDocument(documentOverride || selectedClient?.receiptType);
   const vatRate = saleVatRateForDocument(desiredDocument);
   const hasConfiguredDocument = desiredDocument !== null && vatRate !== null;
@@ -162,9 +164,16 @@ export function QuoteEntryFields({
       const discount = Math.min(100, Math.max(0, numericInput(line.discount, 0)));
       const frozenUnitPrice = numericInput(line.unitPrice ?? "", 0);
       const officeProduct = /^OFI-/i.test(product.code);
-      const regularPrice = !product.id || (isEdit && frozenUnitPrice > 0 && !officeProduct)
-        ? frozenUnitPrice
-        : priceForList(product.prices, activePriceList);
+      const catalogUnitPrice = priceForList(product.prices, activePriceList);
+      const regularPrice = officeProduct
+        ? catalogUnitPrice
+        : quoteEditUnitPrice({
+            catalogUnitPrice,
+            frozenUnitPrice,
+            isCatalogProduct: Boolean(product.id),
+            isEdit,
+            priceListChanged,
+          });
       const officePricing = officeProduct
         ? presentationPriceForLine({ productCode: product.code, productUnit: product.unit, prices: product.prices, priceListName: activePriceList, presentationUnits: product.presentationUnits, quantity, discount })
         : null;
@@ -268,7 +277,9 @@ export function QuoteEntryFields({
       {customerReady && draftProduct && draftUnitPrice <= 0 ? <p role="alert" className="text-sm text-amber-900">Este producto no tiene precio vigente en la lista elegida.</p> : null}
       {isEdit ? (
         <div className="rounded-lg border border-[color:var(--success)]/35 bg-[color:var(--success-subtle)] px-4 py-3 text-sm font-semibold text-[color:var(--success)]">
-          Los precios originales permanecen congelados. Cambiar cantidades o datos del cliente no los recalcula; los productos nuevos toman su costo actual.
+          {priceListChanged
+            ? `Se recalcularon los artículos con ${activePriceList}. Revisá el nuevo total antes de guardar.`
+            : "Los precios originales permanecen congelados. Si cambiás la lista, se recalcularán los artículos y el total."}
         </div>
       ) : null}
       {isProspect ? <input name="customerId" type="hidden" value="" /> : null}

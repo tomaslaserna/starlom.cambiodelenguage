@@ -128,3 +128,19 @@ export function money(value: number) {
 export function lineSubtotal(unitPrice: number, quantity: number, discount: number) {
   return money(unitPrice * Math.max(0, quantity) * (1 - Math.min(100, Math.max(0, discount)) / 100));
 }
+
+type QuoteEditUnitPriceInput = {
+  catalogUnitPrice: number;
+  frozenUnitPrice: number;
+  isCatalogProduct: boolean;
+  isEdit: boolean;
+  priceListChanged: boolean;
+};
+
+export function quoteEditUnitPrice(input: QuoteEditUnitPriceInput) {
+  if (!input.isCatalogProduct) return input.frozenUnitPrice;
+  if (input.isEdit && !input.priceListChanged && input.frozenUnitPrice > 0) {
+    return input.frozenUnitPrice;
+  }
+  return input.catalogUnitPrice;
+}
