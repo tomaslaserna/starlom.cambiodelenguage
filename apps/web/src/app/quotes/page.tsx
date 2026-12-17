@@ -1,7 +1,7 @@
 import { customerAccessIds, quoteIsAccessible } from "@/lib/customer-access";
 import { ModulePage } from "@/components/module-page";
 import { MetricIcon } from "@/components/metric-icon";
-import { QuotePdfDownloadLink } from "@/components/quote-pdf-download-link";
+import { QuotePdfActions } from "@/components/quote-pdf-actions";
 import {
   Button,
   ButtonLink,
@@ -275,13 +275,10 @@ export default async function QuotesPage({ searchParams }: QuotesPageProps) {
                               Editar
                             </ButtonLink>
                           ) : null}
-                          <QuotePdfDownloadLink
-                            aria-label={`Descargar PDF del presupuesto ${quote.quoteNumber}`}
+                          <QuotePdfActions
                             className={buttonClassName({ className: quoteActionClassName, size: "sm", variant: "secondary" })}
                             identifier={quote.quoteNumber}
-                          >
-                            Descargar PDF
-                          </QuotePdfDownloadLink>
+                          />
                           <ButtonLink
                             aria-label={`Enviar presupuesto ${quote.quoteNumber} por WhatsApp`}
                             className={quoteActionClassName}
