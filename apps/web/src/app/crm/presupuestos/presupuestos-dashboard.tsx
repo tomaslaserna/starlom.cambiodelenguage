@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { QuoteBucket, TopQuoteClient, VendorQuote } from "@/lib/crm-quotes";
 import { formatCurrency } from "@/lib/format";
+import { QuotePdfDownloadLink } from "@/components/quote-pdf-download-link";
 
 type Props = {
   buckets: Record<QuoteBucket, VendorQuote[]>;
@@ -99,7 +100,7 @@ export function PresupuestosDashboard({ buckets, counts, topClients }: Props) {
                 </div>
                 <div className="flex flex-wrap gap-2 sm:justify-self-end">
                   <a href={`/crm/clientes?q=${encodeURIComponent(quote.clientName)}`} className="erp-text-body-sm rounded-[9px] border border-[color:var(--border)] bg-white px-3 py-2 font-semibold text-[color:var(--accent)] transition-colors hover:bg-[color:var(--accent-subtle)]">Ver cliente</a>
-                  <a href={`/api/pdfs/quotes/${quote.id}`} target="_blank" rel="noreferrer" className="erp-text-body-sm rounded-[9px] border border-[color:var(--accent)] bg-[color:var(--accent)] px-3 py-2 font-semibold text-white transition-colors hover:bg-[color:var(--accent-strong)]">Ver PDF</a>
+                  <QuotePdfDownloadLink identifier={quote.id} className="erp-text-body-sm rounded-[9px] border border-[color:var(--accent)] bg-[color:var(--accent)] px-3 py-2 font-semibold text-white transition-colors hover:bg-[color:var(--accent-strong)]">Descargar PDF</QuotePdfDownloadLink>
                 </div>
               </li>
             ))}
