@@ -68,6 +68,13 @@ const nextConfig: NextConfig = {
         source: "/api/supervisor-lab/oauth/authorize",
         headers: dotOAuthHeaders,
       },
+      {
+        source: "/sw.js",
+        headers: [
+          { key: "Content-Type", value: "application/javascript; charset=utf-8" },
+          { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
+        ],
+      },
     ];
   },
   async redirects() {

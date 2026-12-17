@@ -62,6 +62,12 @@ test("required install icons exist with their declared dimensions", () => {
   assert.deepEqual(pngDimensions("src/app/apple-icon.png"), { width: 180, height: 180 });
 });
 
+test("the service worker is never served from a stale CDN cache", () => {
+  const config = readFileSync(join(webRoot, "next.config.ts"), "utf8");
+  assert.match(config, /source:\s*["']\/sw\.js["']/);
+  assert.match(config, /Cache-Control["'],\s*value:\s*["']no-cache, no-store, must-revalidate["']/);
+});
+
 function loadServiceWorker({ fetchImpl = async () => ({ source: "network" }), cacheMatch = async () => ({ source: "offline" }), cacheKeys = [] } = {}) {
   const workerPath = join(webRoot, "public/sw.js");
   assert.equal(existsSync(workerPath), true, "public/sw.js must exist");
