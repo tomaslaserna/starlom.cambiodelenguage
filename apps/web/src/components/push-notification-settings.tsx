@@ -42,7 +42,7 @@ async function api(method: string, body?: unknown, path = "/api/push/subscriptio
   return payload;
 }
 
-export function PushNotificationSettings() {
+export function usePushNotificationSettings(requested: boolean) {
   const { platform } = usePwaLifecycle();
   const availability: PushAvailability = browserAvailability(platform);
   const [enabled, setEnabled] = useState(false);
@@ -103,10 +103,14 @@ export function PushNotificationSettings() {
     }
   }, [availability]);
 
+  // Keep automatic repairs for opted-in devices. Otherwise wait for the bell.
+  const shouldRefresh = availability === "available" &&
+    (requested || (typeof Notification !== "undefined" && Notification.permission === "granted"));
   useEffect(() => {
+    if (!shouldRefresh) return;
     const timeout = window.setTimeout(() => { void refresh(); }, 0);
     return () => window.clearTimeout(timeout);
-  }, [refresh]);
+  }, [refresh, shouldRefresh]);
 
   async function enable() {
     setBusy(true);

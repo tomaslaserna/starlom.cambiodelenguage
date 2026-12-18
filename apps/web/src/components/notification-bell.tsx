@@ -4,7 +4,7 @@ import Link from "next/link";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { lockNotificationBackgroundScroll } from "@/components/notification-scroll-lock";
 import { AppIcon, cn } from "@/components/ui";
-import { PushNotificationSettings } from "@/components/push-notification-settings";
+import { usePushNotificationSettings } from "@/components/push-notification-settings";
 import { useVisibilityAwarePolling } from "@/components/use-visibility-aware-polling";
 import {
   type OperationalNotification,
@@ -12,6 +12,8 @@ import {
 } from "@/lib/operational-notifications";
 
 type NotificationBellState = {
+  pushSettings: ReactNode;
+  requestSettings: () => void;
   snapshot: OperationalNotificationSnapshot;
   employeeKey: string;
 };
@@ -29,6 +31,9 @@ export function NotificationBellProvider({ initialSnapshot, employeeKey, childre
     initial: OperationalNotificationSnapshot;
     result: OperationalNotificationSnapshot;
   } | null>(null);
+  // Both responsive headers are mounted. Only one may check or repair this device.
+  const [settingsRequested, setSettingsRequested] = useState(false);
+  const pushSettings = usePushNotificationSettings(settingsRequested);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
 
@@ -49,7 +54,11 @@ export function NotificationBellProvider({ initialSnapshot, employeeKey, childre
 
   // A server refresh may arrive while a poll for the previous page is in flight.
   const snapshot = refresh?.initial === initialSnapshot ? refresh.result : initialSnapshot;
-  return <NotificationBellContext.Provider value={{ snapshot, employeeKey }}>{children}</NotificationBellContext.Provider>;
+  return (
+    <NotificationBellContext.Provider value={{ snapshot, employeeKey, pushSettings, requestSettings: () => setSettingsRequested(true) }}>
+      {children}
+    </NotificationBellContext.Provider>
+  );
 }
 
 function notificationTone(priority: OperationalNotification["priority"]) {
@@ -186,7 +195,10 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
   return (
     <details
       className="group relative"
-      onToggle={(event) => setPanelOpen(event.currentTarget.open)}
+      onToggle={(event) => {
+        setPanelOpen(event.currentTarget.open);
+        if (event.currentTarget.open) state.requestSettings();
+      }}
       ref={detailsRef}
     >
       <summary
@@ -248,7 +260,7 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
             )}
           </div>
           <div className="space-y-2 border-t border-[#e2e8f0] px-4 py-2.5 text-center text-[11px] font-medium text-[#64748b]">
-            <PushNotificationSettings />
+            {state.pushSettings}
             <button type="button" aria-pressed={!muted} onClick={() => {
               setMuted(!muted);
               try {

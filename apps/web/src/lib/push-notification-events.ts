@@ -247,13 +247,14 @@ function missionKind(kind: string) {
 export async function listDuePushEvents(now: Date = new Date()): Promise<PushEvent[]> {
   const companies = await getDbPool().query<{ id: number; name: string }>("SELECT id, nombre AS name FROM empresas WHERE activa = TRUE ORDER BY id");
   const events = new Map<string, PushEvent>();
-  const today = localDateIso(now);
+  const commercialWindow = isDailyCommercialDispatchWindow(now);
 
   for (const company of companies.rows) {
-    const recipients = await listRecipients(company.id);
-    if (!recipients.length) continue;
-
-    if (isDailyCommercialDispatchWindow(now)) {
+    // Calendar reminders already check active membership in their own query.
+    if (commercialWindow) {
+      const recipients = await listRecipients(company.id);
+      if (!recipients.length) continue;
+      const today = localDateIso(now);
       const sales = (await listSalesToCollect(company.id)).filter((sale) => sale.dueDate === today);
       const collectionRecipients = recipients.filter((recipient) => recipient.can_read_collections);
       for (const sale of sales) {
@@ -352,7 +353,7 @@ export async function listDuePushEvents(now: Date = new Date()): Promise<PushEve
     }
   }
 
-  if (isDailyCommercialDispatchWindow(now)) {
+  if (commercialWindow) {
     for (const signal of await listAdministrationPushSignals(now)) appendEvent(events, signal);
   }
   return [...events.values()];
