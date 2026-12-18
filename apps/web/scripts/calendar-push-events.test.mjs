@@ -8,7 +8,7 @@ const require = createRequire(import.meta.url);
 const activityId = "11111111-1111-4111-8111-111111111111";
 const assigneeId = "00000000-0000-4000-8000-000000000002";
 
-function loadEvents({ recipients = [], activities = [], signals = [] } = {}) {
+function loadEvents({ recipients = [], activities = [], signals = [], queries = [] } = {}) {
   const source = readFileSync(new URL("../src/lib/push-notification-events.ts", import.meta.url), "utf8");
   const compiled = ts.transpileModule(source, {
     compilerOptions: { esModuleInterop: true, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -21,6 +21,7 @@ function loadEvents({ recipients = [], activities = [], signals = [] } = {}) {
     "@/lib/db": {
       getDbPool: () => ({ query: async () => ({ rows: [{ id: 1, name: "Starlim" }] }) }),
       queryWithCompanyContext: async (_companyId, sql) => {
+        queries.push(sql);
         if (/push_subscriptions/i.test(sql)) return { rows: recipients };
         const selectsPersonalOwner = /COALESCE\(a\.assignee_profile_id,\s*a\.owner_profile_id\)/i.test(sql);
         return { rows: activities.filter((activity) => !activity.personal || selectsPersonalOwner) };
@@ -35,6 +36,14 @@ function loadEvents({ recipients = [], activities = [], signals = [] } = {}) {
   Function("require", "module", "exports", compiled)((specifier) => aliases[specifier] ?? require(specifier), compiledModule, compiledModule.exports);
   return compiledModule.exports;
 }
+
+test("ordinary five-minute runs only query the calendar for each company", async () => {
+  const queries = [];
+  const events = loadEvents({ queries, recipients: [{ user_id: assigneeId }] });
+  await events.listDuePushEvents(new Date("2026-12-02T12:05:00Z"));
+  assert.equal(queries.length, 1);
+  assert.match(queries[0], /FROM calendar_activities/);
+});
 
 test("calendar push targets only the active same-company assignee and deep-links to the activity", async () => {
   const recipients = [

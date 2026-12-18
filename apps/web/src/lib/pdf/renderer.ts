@@ -77,7 +77,9 @@ export const companyInfo = {
 };
 
 function logoPath() {
-  const candidate = join(process.cwd(), "public", "starlim-logo.png");
+  // 350 px at the largest header size (42 pt) gives 600 dpi. Pre-size
+  // once so PDFKit never has to unpack 10 million RGBA pixels per file.
+  const candidate = join(process.cwd(), "public", "starlim-logo-pdf.png");
   return existsSync(candidate) ? candidate : "";
 }
 

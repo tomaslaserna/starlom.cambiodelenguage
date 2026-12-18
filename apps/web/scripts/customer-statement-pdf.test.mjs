@@ -32,6 +32,10 @@ function route(full = fixture(), options = {}) {
     muted: (value) => observed.notes.push(value), table: (_cols, rows) => { observed.rows = rows; },
     totals: (...args) => { observed.totals = args; }, note: (value) => observed.notes.push(value) };
   const aliases = {
+    "@/lib/customer-access": { assertCustomerAccess: async (session, id) => {
+      assert.equal(session.companyId, 1);
+      assert.equal(id, clientId);
+    } },
     "@/lib/api-response": { handleApiError: (error) => Response.json({ error: error.message }, { status: error.status ?? 500 }) },
     "@/lib/customer-accounts": { getCustomerStatement: async (company, id, dates) => {
       assert.equal(company, 1); assert.equal(id, clientId); observed.queries.push(dates);
@@ -105,6 +109,12 @@ test("PDF real: genera resumen y completo con el renderizador de producción", a
     const bytes = Buffer.from(await response.arrayBuffer());
     assert.equal(response.status, 200); assert.equal(bytes.subarray(0, 5).toString(), "%PDF-");
     assert.ok(bytes.length > 2000);
+    const images = [...bytes.toString("latin1").matchAll(/\/Width (\d+)\s+\/Height (\d+)/g)];
+    assert.ok(images.length > 0, "El PDF debe incluir el logo");
+    for (const [, width, height] of images) {
+      assert.ok(Number(width) <= 800 && Number(height) >= 175 && Number(height) <= 365,
+        "El logo debe conservar al menos 300 dpi a 42 puntos sin incrustar el original");
+    }
     if (process.argv.includes("--write-fixtures")) {
       const dir = new URL("../.next/statement-pdf-fixtures/", import.meta.url);
       mkdirSync(dir, { recursive: true }); writeFileSync(new URL(`${name}.pdf`, dir), bytes);
