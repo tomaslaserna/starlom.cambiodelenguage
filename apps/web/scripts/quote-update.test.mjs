@@ -61,6 +61,36 @@ const aliases = {
 
 const quotes = loadTypeScriptModule("../src/lib/quotes.ts", aliases);
 
+test("guardar y volver a leer conserva el orden recibido aunque los UUID se ordenen distinto", async () => {
+  const client = updateClient("pendiente");
+  const session = { companyId: 1, userId: "u1", username: "user" };
+  const products = ["Zeta primero", "Alfa segundo", "Medio tercero"].map((name, i) => ({ id: "", name, quantity: i + 1, unitPrice: 100 + i, discount: 0 }));
+  const stored = [];
+  const query = client.query.bind(client);
+  client.query = async (sql, params) => {
+    if (/INSERT INTO quotes/.test(sql)) return {rows:[{id:"q1"}], rowCount:1};
+    if (/INSERT INTO quote_items/.test(sql)) {
+      assert.match(sql, /empresa_id,\s*sort_order/);
+      assert.equal(params[8], stored.length);
+      stored.push({id:["cccc", "aaaa", "bbbb"][stored.length], position:params[8], name:params[2]});
+      return {rows:[], rowCount:1};
+    }
+    return query(sql, params);
+  };
+  quotesDb.withCompanyContext = async cb => cb(client);
+  quotesDb.queryWithCompanyContext = async (sql, params) => {
+    assert.match(sql, /ORDER BY qi\.sort_order ASC NULLS LAST, qi\.id/);
+    const result = await query(sql, params);
+    result.rows[0].productos_json = [...stored].sort((a,b)=>a.position-b.position || a.id.localeCompare(b.id)).map(x=>({name:x.name,quantity:1,unitPrice:1,subtotal:1}));
+    return result;
+  };
+  for (const save of [() => quotes.createQuote(session, {...baseInput,products}), () => quotes.updateQuote(session,"q1", {...baseInput,products})]) {
+    stored.length=0;
+    const result=await save();
+    assert.deepEqual(result.products.map(x=>x.name), products.map(x=>x.name));
+  }
+});
+
 // Mock client: responde a las 3 queries de buildQuoteDraft.
 function draftClient() {
   const writes = [];

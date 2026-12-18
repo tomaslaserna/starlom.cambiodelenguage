@@ -376,7 +376,7 @@ export async function listQuotes(companyId: number, status = "pendiente") {
                    'discount', qi.discount,
                    'subtotal', qi.total_amount
                  )
-                 ORDER BY qi.id
+                 ORDER BY qi.sort_order ASC NULLS LAST, qi.id
                ) FILTER (WHERE qi.id IS NOT NULL),
                '[]'::json
              ) AS productos_json
@@ -441,7 +441,7 @@ export async function getQuote(companyId: number, id: string) {
                    'discount', qi.discount,
                    'subtotal', qi.total_amount
                  )
-                 ORDER BY qi.id
+                 ORDER BY qi.sort_order ASC NULLS LAST, qi.id
                ) FILTER (WHERE qi.id IS NOT NULL),
                '[]'::json
              ) AS productos_json
@@ -786,13 +786,13 @@ export async function createQuote(session: AuthSession, input: QuoteInput) {
     );
     const newQuoteId = quoteResult.rows[0].id;
 
-    for (const product of draft.detail) {
+    for (const [sortOrder, product] of draft.detail.entries()) {
       await client.query(
         `
           INSERT INTO quote_items (
-            quote_id, product_id, description, quantity, unit_price, discount, total_amount, empresa_id
+            quote_id, product_id, description, quantity, unit_price, discount, total_amount, empresa_id, sort_order
           )
-          VALUES ($1::uuid, NULLIF($2, '')::uuid, $3, $4, $5, $6, $7, $8)
+          VALUES ($1::uuid, NULLIF($2, '')::uuid, $3, $4, $5, $6, $7, $8, $9)
         `,
         [
           newQuoteId,
@@ -803,6 +803,7 @@ export async function createQuote(session: AuthSession, input: QuoteInput) {
           product.discount,
           product.subtotal,
           session.companyId,
+          sortOrder,
         ],
       );
     }
@@ -910,15 +911,15 @@ export async function updateQuote(session: AuthSession, id: string, input: Quote
 
     await client.query(`DELETE FROM quote_items WHERE quote_id = $1::uuid AND empresa_id = $2`, [id, session.companyId]);
 
-    for (const product of draft.detail) {
+    for (const [sortOrder, product] of draft.detail.entries()) {
       await client.query(
         `
           INSERT INTO quote_items (
-            quote_id, product_id, description, quantity, unit_price, discount, total_amount, empresa_id
+            quote_id, product_id, description, quantity, unit_price, discount, total_amount, empresa_id, sort_order
           )
-          VALUES ($1::uuid, NULLIF($2, '')::uuid, $3, $4, $5, $6, $7, $8)
+          VALUES ($1::uuid, NULLIF($2, '')::uuid, $3, $4, $5, $6, $7, $8, $9)
         `,
-        [id, product.productId, product.description, product.quantity, product.unitPrice, product.discount, product.subtotal, session.companyId],
+        [id, product.productId, product.description, product.quantity, product.unitPrice, product.discount, product.subtotal, session.companyId, sortOrder],
       );
     }
     return id;
@@ -1129,7 +1130,7 @@ export async function acceptQuote(
         FROM quote_items qi
         LEFT JOIN products p ON p.id = qi.product_id AND p.empresa_id = qi.empresa_id
         WHERE qi.quote_id = $1::uuid AND qi.empresa_id = $2
-        ORDER BY qi.id ASC
+        ORDER BY qi.sort_order ASC NULLS LAST, qi.id ASC
       `,
       [id, session.companyId],
     );

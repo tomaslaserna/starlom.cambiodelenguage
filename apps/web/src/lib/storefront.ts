@@ -174,11 +174,11 @@ export async function createStorefrontRequest(input: StorefrontRequest, portalCl
        RETURNING id::text`,
       [quoteNumber, seller.id, portalClient?.name || input.brand || input.name, portalClient?.legal_name || input.businessName, portalClient?.tax_id || input.taxId, portalClient?.phone || input.phone, portalClient?.address || fullAddress, COMPANY_ID, portalClient?.id || null, portalClient?.fiscal_condition || "", challengeStart, challengeExpiresAt, challengeEligible, estimatedAmount, challengeDistance, leadNotes, requestSource, input.requestKey],
     );
-    for (const item of pricedItems) {
+    for (const [sortOrder, item] of pricedItems.entries()) {
       await client.query(
-        `INSERT INTO quote_items (quote_id, product_id, description, quantity, unit_price, discount, total_amount, empresa_id)
-         VALUES ($1::uuid,$2::uuid,$3,$4,$5,0,$6,$7)`,
-        [quote.rows[0]!.id, item.productId, item.name, item.quantity, item.unitPrice, item.total, COMPANY_ID],
+        `INSERT INTO quote_items (quote_id, product_id, description, quantity, unit_price, discount, total_amount, empresa_id, sort_order)
+         VALUES ($1::uuid,$2::uuid,$3,$4,$5,0,$6,$7,$8)`,
+        [quote.rows[0]!.id, item.productId, item.name, item.quantity, item.unitPrice, item.total, COMPANY_ID, sortOrder],
       );
     }
     const requestId = (await client.query<{id:string}>(

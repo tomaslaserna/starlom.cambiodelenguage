@@ -32,7 +32,7 @@ export async function POST(request: Request) {
          VALUES ($1,$2::uuid,$3::uuid,'pendiente',$4,15,false,0,'remito',1,'Precio congelado',0,$4,0,$4,0,$5,$6,$7,'',$8,$9,$10,true) RETURNING id::text`,
         [number, sale.client_id, sale.seller_id, sale.total, sale.client_name, sale.business_name, sale.tax_id, sale.phone, sale.address, identity.companyId],
       );
-      for (const item of items) await client.query(`INSERT INTO quote_items (quote_id,product_id,description,quantity,unit_price,discount,total_amount,empresa_id) VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8)`, [quote.rows[0]!.id,item.product_id,item.description,item.quantity,item.unit_price,item.discount,item.total,identity.companyId]);
+      for (const [sortOrder, item] of items.entries()) await client.query(`INSERT INTO quote_items (quote_id,product_id,description,quantity,unit_price,discount,total_amount,empresa_id,sort_order) VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9)`, [quote.rows[0]!.id,item.product_id,item.description,item.quantity,item.unit_price,item.discount,item.total,identity.companyId,sortOrder]);
       return { quoteId: quote.rows[0]!.id, quoteNumber: number };
     });
     return ok({ data });

@@ -402,9 +402,9 @@ export async function POST(request: Request) {
             paymentMethod !== "qr",
           ],
         );
-        for (const line of lines)
+        for (const [sortOrder, line] of lines.entries())
           await client.query(
-            `INSERT INTO quote_items (quote_id,product_id,description,quantity,unit_price,discount,total_amount,empresa_id) VALUES ($1::uuid,$2::uuid,$3,$4,$5,0,$6,$7)`,
+            `INSERT INTO quote_items (quote_id,product_id,description,quantity,unit_price,discount,total_amount,empresa_id,sort_order) VALUES ($1::uuid,$2::uuid,$3,$4,$5,0,$6,$7,$8)`,
             [
               quote.rows[0]!.id,
               line.id,
@@ -413,6 +413,7 @@ export async function POST(request: Request) {
               line.unit,
               line.total,
               identity.companyId,
+              sortOrder,
             ],
           );
         const requestId = (await client.query<{id:string}>(
