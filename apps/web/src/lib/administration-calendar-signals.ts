@@ -17,6 +17,7 @@ import { localDateIso } from "@/lib/timezone";
 export type AdministrationHref =
   | `/administration/contracts?contract=${string}`
   | `/administration/obligations#obligation-${string}`
+  | `/administration/results?month=${string}`
   | "/administration/treasury#echeqs"
   | `/administration/treasury?echeq=${string}#echeq-${string}`;
 
@@ -93,7 +94,7 @@ async function openSources(tx: PoolClient, companyId: number, permissions: Map<s
       for (const row of await readCostObligations(tx, companyId, schema.sourceColumns)) {
         if (row.costId.startsWith("salary:") && row.balanceCents > 0) {
           sources.push({ type: "salary", id: row.id, date: row.dueDate, title: "Sueldo confirmado pendiente",
-            href: `/administration/obligations#obligation-${row.id}` });
+            href: `/administration/results?month=${row.month}` });
         }
       }
     }

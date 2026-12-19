@@ -19,6 +19,7 @@ type SalaryPaymentProps = {
   requestId: string;
   salaryCostId: string;
   today: string;
+  payOnly?: boolean;
 };
 
 const labels = { confirm: "Confirmar como obligación", pay: "Confirmar y pagar" };
@@ -36,8 +37,8 @@ export function SalaryPaymentPanel(props: SalaryPaymentProps) {
 
   return <>
     <div className="grid gap-2">
-      {props.canPay ? <button className={primary} onClick={() => show("pay")} type="button">{labels.pay}</button> : null}
-      <button className={secondary} onClick={() => show("confirm")} type="button">{labels.confirm}</button>
+      {props.canPay ? <button className={primary} onClick={() => show("pay")} type="button">{props.payOnly ? "Pagar sueldo" : labels.pay}</button> : null}
+      {props.payOnly ? null : <button className={secondary} onClick={() => show("confirm")} type="button">{labels.confirm}</button>}
     </div>
     <AdministrationActionPanel
       description={`${props.beneficiary} · ${props.periodLabel}`}

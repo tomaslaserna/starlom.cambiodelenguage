@@ -253,7 +253,7 @@ test("Overview totals never open the detailed Treasury workspace reader", async 
   assert.deepEqual(calls, ["daily overview"]);
 });
 
-test("Obligations passes salary visibility to the reader before employee details are fetched", async () => {
+test("Obligations never fetches salaries because payroll is operated from Results", async () => {
   for (const canReadSalaries of [false, true]) {
     const { substitutes } = financialReads();
     const permissions = ["admin.cuentas_por_pagar.ver"];
@@ -273,7 +273,7 @@ test("Obligations passes salary visibility to the reader before employee details
     });
     const page = loadPage("obligations/page.tsx", permissions, substitutes);
     await page({ searchParams: Promise.resolve({ month: "2026-11" }) });
-    assert.deepEqual(selected, [canReadSalaries, canReadSalaries]);
+    assert.deepEqual(selected, [false, false]);
   }
 });
 

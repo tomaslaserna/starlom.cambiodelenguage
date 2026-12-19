@@ -4,7 +4,7 @@ import { formatCurrency, formatDate } from "@/lib/format";
 import { groupOccasionalExpenses } from "@/lib/occasional-expense-groups";
 import { administrationPaths } from "../administration-routes";
 import { OccasionalExpensePanel } from "./occasional-expense-panel";
-import { RecurringCostsPanel, type RecurringCostManagement } from "./recurring-costs-panel";
+import { RecurringCostsPanel, type RecurringCostManagement, type SalarySettlement } from "./recurring-costs-panel";
 
 type TreasuryAccountOption = { id: string; name: string; currency: string };
 
@@ -24,22 +24,28 @@ export function ResultsWorkspace({
   canCreateExpense,
   canLeavePending,
   canPayNow,
+  canPaySalaries = false,
   data,
   month,
   notice,
   requestId,
   recurringManagement,
+  salaryRequestIds,
+  salarySettlements,
   today,
 }: {
   accounts: TreasuryAccountOption[];
   canCreateExpense: boolean;
   canLeavePending: boolean;
   canPayNow: boolean;
+  canPaySalaries?: boolean;
   data: ManagerialResults;
   month: string;
   notice?: string;
   requestId: string;
   recurringManagement: RecurringCostManagement | null;
+  salaryRequestIds?: Record<string, string>;
+  salarySettlements?: Record<string, SalarySettlement>;
   today: string;
 }) {
   const lines = [
@@ -123,7 +129,7 @@ export function ResultsWorkspace({
           <CardHeader><CardTitle>Gastos operativos recurrentes</CardTitle></CardHeader>
           <CardContent className="grid gap-4">
             <div className="grid gap-3">
-              <RecurringCostsPanel items={data.recurringItems} management={recurringManagement} />
+              <RecurringCostsPanel accounts={accounts} canPaySalaries={canPaySalaries} items={data.recurringItems} management={recurringManagement} month={month} salaryRequestIds={salaryRequestIds} salarySettlements={salarySettlements} today={today} />
               {data.contractItems?.map((item) => (
                 <a className="flex items-center justify-between gap-4 rounded-xl border border-[color:var(--border)] px-4 py-3" href={item.href} key={item.installmentId}>
                   <div>

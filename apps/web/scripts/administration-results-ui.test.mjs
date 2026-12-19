@@ -219,6 +219,40 @@ test("Results keeps an inactive recurring cost visible so it can be reactivated"
   assert.match(html, /Activar desde diciembre/);
 });
 
+test("Results pays current salaries inline and greys each one only after that month is paid", () => {
+  const substitutes = new Map([
+    ["../obligations/salary-payment-panel", { SalaryPaymentPanel: ({ beneficiary }) => createElement("button", null, `Pagar sueldo de ${beneficiary}`) }],
+    ["../obligations/payment-panel", { PaymentPanel: ({ row }) => createElement("button", null, `Completar sueldo de ${row.beneficiary}`) }],
+  ]);
+  const { RecurringCostsPanel } = loadWebModule(
+    resolve(webRoot, "src/app/administration/results/recurring-costs-panel"),
+    substitutes,
+  );
+  const base = {
+    items: [{ id: "salary:7", name: "Matías", source: "salary", sourceLabel: "Sueldos", totalCents: 80000000, status: "included" }],
+    management: null,
+    accounts: [{ id: "1", name: "Santander", currency: "ARS" }],
+    canPaySalaries: true,
+    month: "2026-12",
+    today: "2026-12-18",
+    salaryRequestIds: { "salary:7": "11111111-1111-4111-8111-111111111111" },
+  };
+  const pending = renderToStaticMarkup(createElement(RecurringCostsPanel, {
+    ...base,
+    salarySettlements: { "salary:7": { status: "pending", beneficiary: "Matías", period: "2026-12", original: 800000, paid: 0, balance: 800000 } },
+  }));
+  assert.match(pending, /Pagar sueldo de Matías/);
+  assert.doesNotMatch(pending, /Sueldo pagado/);
+
+  const paid = renderToStaticMarkup(createElement(RecurringCostsPanel, {
+    ...base,
+    salarySettlements: { "salary:7": { status: "paid", beneficiary: "Matías", period: "2026-12", original: 800000, paid: 800000, balance: 0 } },
+  }));
+  assert.match(paid, /Sueldo pagado/);
+  assert.match(paid, /bg-slate-100/);
+  assert.doesNotMatch(paid, /Pagar sueldo de Matías/);
+});
+
 test("Results identifies interest separately and keeps foreign installments out of the peso total", () => {
   const { ResultsWorkspace } = loadWebModule(resolve(webRoot, "src/app/administration/results/results-workspace"));
   const html = renderToStaticMarkup(createElement(ResultsWorkspace, {

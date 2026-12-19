@@ -85,7 +85,7 @@ test("milestones follow Buenos Aires dates, target separate active writers and l
   assert.deepEqual(due.map(row => [row.eventKey, row.userId, row.href]).sort(), [
     ["administration:1:echeq:91:due:2026-12-01", treasury, "/administration/treasury?echeq=91#echeq-91"],
     [`administration:1:installment:${contractId}:1:due:2026-12-01`, actor, "/administration/contracts?contract=" + contractId],
-    [`administration:1:salary:${salary}:due:2026-12-01`, actor, "/administration/obligations#obligation-" + salary],
+    [`administration:1:salary:${salary}:due:2026-12-01`, actor, "/administration/results?month=2026-11"],
   ]);
   assert.doesNotMatch(JSON.stringify(due), /Luz Ruiz|Premio especial|98543/);
   assert.deepEqual(await push(), due);
@@ -130,7 +130,7 @@ test("agenda, month grid and Inicio open derived activities directly without lif
   for (const [component, mode] of [[CalendarWorkspace, "agenda"], [CalendarWorkspace, "month"], [HomeMonthCalendar, "month"]]) {
     const html = renderToStaticMarkup(createElement(component, { ...props, mode }));
     assert.ok(html.includes('href="/administration/contracts?contract=' + contractId + '"'));
-    assert.ok(html.includes('href="/administration/obligations#obligation-' + salary + '"'));
+    assert.ok(html.includes('href="/administration/results?month=2026-11"'));
     assert.doesNotMatch(html, /data-calendar-command|activity=administration/);
   }
 });

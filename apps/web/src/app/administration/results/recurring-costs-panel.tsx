@@ -3,6 +3,8 @@
 import { useActionState, useState } from "react";
 import { Button, Input, StatusBadge } from "@/components/ui";
 import { formatCurrency } from "@/lib/format";
+import { PaymentPanel } from "../obligations/payment-panel";
+import { SalaryPaymentPanel } from "../obligations/salary-payment-panel";
 import { manageRecurringCostAction } from "./actions";
 import { initialRecurringCostState } from "./state";
 
@@ -36,6 +38,19 @@ export type RecurringCostDisplay = {
   status: CostStatus;
 };
 
+export type SalarySettlement = {
+  status: "pending" | "open" | "paid";
+  beneficiary: string;
+  period: string;
+  original: number;
+  paid: number;
+  balance: number;
+  obligationId?: string;
+  source?: string;
+  accountId?: string | null;
+  currency?: string | null;
+};
+
 function monthName(month: string) {
   return new Intl.DateTimeFormat("es-AR", { month: "long", timeZone: "UTC" }).format(new Date(`${month}-01T12:00:00Z`));
 }
@@ -48,7 +63,18 @@ const statusLabels: Record<CostStatus, string> = {
   included: "Incluido", pending: "Por confirmar", suspended: "Suspendido", inactive: "Eliminado", expired: "Fuera de vigencia",
 };
 
-export function RecurringCostsPanel({ items, management }: { items: RecurringCostDisplay[]; management: RecurringCostManagement | null }) {
+export function RecurringCostsPanel({
+  accounts = [], canPaySalaries = false, items, management, month = "", salaryRequestIds = {}, salarySettlements = {}, today = "",
+}: {
+  accounts?: Array<{ id: string; name: string; currency: string }>;
+  canPaySalaries?: boolean;
+  items: RecurringCostDisplay[];
+  management: RecurringCostManagement | null;
+  month?: string;
+  salaryRequestIds?: Record<string, string>;
+  salarySettlements?: Record<string, SalarySettlement>;
+  today?: string;
+}) {
   const [editing, setEditing] = useState<string | null>(null);
   const [state, action, pending] = useActionState(manageRecurringCostAction, initialRecurringCostState);
   const selectedLabel = management ? monthName(management.selectedMonth) : "el período";
@@ -91,16 +117,18 @@ export function RecurringCostsPanel({ items, management }: { items: RecurringCos
       {!visibleItems.length ? <p className="text-sm text-[color:var(--muted)]">No hay gastos recurrentes registrados para el período.</p> : null}
       {visibleItems.map((item) => {
         const control = controls.get(item.id);
+        const salary = item.source === "salary" ? salarySettlements[item.id] : undefined;
+        const salaryPaid = salary?.status === "paid";
         const mayEdit = Boolean(management?.initialized && control?.editable && item.status !== "expired");
         const mayDecide = Boolean(mayEdit && item.status !== "inactive" && !management?.locked && control?.source === "expense" && control.durationMonths === null);
         const displayedAmount = control?.amountCents ?? item.totalCents;
         return (
-          <div className={`rounded-xl border border-[color:var(--border)] p-4 ${item.status === "inactive" ? "bg-slate-50 text-slate-500" : ""}`} key={item.id}>
+          <div className={`rounded-xl border border-[color:var(--border)] p-4 ${item.status === "inactive" ? "bg-slate-50 text-slate-500" : ""} ${salaryPaid ? "bg-slate-100 text-slate-500 opacity-75" : ""}`} key={item.id}>
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <strong>{item.name}</strong>
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[color:var(--muted)]">
-                  <StatusBadge tone={item.status === "included" ? "success" : item.status === "pending" ? "warning" : "neutral"}>{statusLabels[item.status]}</StatusBadge>
+                  <StatusBadge tone={salaryPaid ? "neutral" : item.status === "included" ? "success" : item.status === "pending" ? "warning" : "neutral"}>{salaryPaid ? "Pagado" : statusLabels[item.status]}</StatusBadge>
                   <span>{item.sourceLabel}</span>
                 </div>
               </div>
@@ -130,6 +158,28 @@ export function RecurringCostsPanel({ items, management }: { items: RecurringCos
                 ) : null}
               </div>
             </div>
+            {salary ? <div className="mt-3 border-t border-[color:var(--border)] pt-3">
+              {salary.status === "paid" ? <p className="text-sm font-bold">Sueldo pagado · {formatCurrency(salary.paid)}</p>
+                : canPaySalaries && month && today && salaryRequestIds[item.id] ? salary.status === "open" && salary.obligationId ? <PaymentPanel
+                    accounts={accounts}
+                    buttonLabel="Pagar sueldo"
+                    month={month}
+                    requestId={salaryRequestIds[item.id]}
+                    row={{ id: salary.obligationId, source: salary.source ?? "costo_mensual", beneficiary: salary.beneficiary, balance: salary.balance, paid: salary.paid, accountId: salary.accountId ?? null, currency: salary.currency ?? "ARS", salaryPeriod: salary.period }}
+                    today={today}
+                  /> : <SalaryPaymentPanel
+                    accounts={accounts}
+                    baseAmount={salary.original}
+                    beneficiary={salary.beneficiary}
+                    canPay
+                    payOnly
+                    period={salary.period}
+                    periodLabel={monthName(salary.period)}
+                    requestId={salaryRequestIds[item.id]}
+                    salaryCostId={item.id}
+                    today={today}
+                  /> : <p className="text-sm text-[color:var(--muted)]">Pendiente de pago en este período.</p>}
+            </div> : null}
             {editing === item.id && control && management ? (
               <form action={action} className="mt-3 grid gap-3 rounded-xl bg-[color:var(--background)] p-3 sm:grid-cols-2">
                 <input name="selectedMonth" type="hidden" value={management.selectedMonth} />

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { requireStaffSession } from "@/lib/auth";
-import { readManagerialResults } from "@/lib/administration-daily-read";
+import { readManagerialResults, readUnifiedObligations } from "@/lib/administration-daily-read";
 import { currentMonth } from "@/lib/month-range";
 import { readMonthlyCostLedger } from "@/lib/monthly-cost-ledger";
 import { readCostMonth } from "@/lib/monthly-costs";
@@ -40,14 +40,16 @@ export default async function AdministrationResultsPage({ searchParams }: { sear
     sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION]),
   ]);
   const today = localDateIso();
-  const [data, accounts, costLedger] = await Promise.all([
+  const [data, accounts, costLedger, salaryObligations] = await Promise.all([
     readManagerialResults(session.companyId, month, {
       today,
       includeContracts: canReadContracts,
       materializeAs: canLeavePending && month === today.slice(0, 7) ? session.userId : undefined,
     }),
-    canCreateExpense && canPayNow ? readTreasuryAccounts(session.companyId, today, false) : [],
+    canPayNow && (canCreateExpense || canReadSalaries && canInitializeCosts && canLeavePending)
+      ? readTreasuryAccounts(session.companyId, today, false) : [],
     canCreateExpense ? readMonthlyCostLedger(session.companyId) : null,
+    canReadSalaries ? readUnifiedObligations(session.companyId, today, { includeSalaries: true }) : null,
   ]);
   const costDetail = costLedger && month >= costLedger.state.baselineMonth
     ? readCostMonth(costLedger.state, month)
@@ -84,6 +86,20 @@ export default async function AdministrationResultsPage({ searchParams }: { sear
     locked: false,
     items: [],
   } : null;
+  const salaryRows = salaryObligations?.rows.filter((row) => row.kind === "salary" && row.salaryPeriod === month) ?? [];
+  const salarySettlements = Object.fromEntries(data.recurringItems.filter((item) => item.source === "salary").map((item) => {
+    const row = salaryRows.find((candidate) => candidate.costId === item.id);
+    if (!row) return [item.id, {
+      status: "pending" as const, beneficiary: item.name, period: month,
+      original: item.totalCents / 100, paid: 0, balance: item.totalCents / 100,
+    }];
+    return [item.id, {
+      status: row.bucket === "closed" || (row.balance ?? 0) <= 0.005 ? "paid" as const : "open" as const,
+      beneficiary: row.beneficiary, period: month, original: row.original ?? item.totalCents / 100,
+      paid: row.paid, balance: row.balance ?? 0, obligationId: row.id, source: row.source,
+      accountId: row.accountId, currency: row.currency,
+    }];
+  }));
   return (
     <ResultsWorkspace
       accounts={accounts.filter((account) => account.currency === "ARS").map((account) => ({
@@ -94,6 +110,7 @@ export default async function AdministrationResultsPage({ searchParams }: { sear
       canCreateExpense={canCreateExpense}
       canLeavePending={canLeavePending}
       canPayNow={canPayNow}
+      canPaySalaries={canLeavePending && canPayNow && canInitializeCosts && month === today.slice(0, 7)}
       data={canReadSalaries ? data : {
         ...data,
         recurringItems: data.recurringItems.filter((item) => item.source !== "salary"),
@@ -102,6 +119,8 @@ export default async function AdministrationResultsPage({ searchParams }: { sear
       notice={typeof params.notice === "string" ? params.notice : undefined}
       requestId={randomUUID()}
       recurringManagement={recurringManagement}
+      salaryRequestIds={Object.fromEntries(data.recurringItems.filter((item) => item.source === "salary").map((item) => [item.id, randomUUID()]))}
+      salarySettlements={salarySettlements}
       today={today}
     />
   );

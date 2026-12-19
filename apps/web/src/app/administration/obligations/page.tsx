@@ -7,8 +7,6 @@ import { requirePagePermission } from "@/lib/page-auth";
 import {
   ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION,
   ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION,
-  ADMIN_SALARIES_READ_PERMISSION,
-  ADMIN_SALARIES_WRITE_PERMISSION,
   ADMIN_TREASURY_WRITE_PERMISSION,
   sessionAllows,
 } from "@/lib/route-auth";
@@ -24,30 +22,28 @@ export default async function AdministrationObligationsPage({ searchParams }: { 
   const month = validAdministrationMonth(params.month ?? params.period) ?? currentMonth();
   const session = await requireStaffSession();
   await requirePagePermission(session, [ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION]);
-  const [canWritePayables, canWriteTreasury, canReadSalaries, canWriteSalaries] = await Promise.all([
+  const [canWritePayables, canWriteTreasury] = await Promise.all([
     sessionAllows(session, [ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION]),
     sessionAllows(session, [ADMIN_TREASURY_WRITE_PERMISSION]),
-    sessionAllows(session, [ADMIN_SALARIES_READ_PERMISSION]),
-    sessionAllows(session, [ADMIN_SALARIES_WRITE_PERMISSION]),
   ]);
   const today = localDateIso();
   const isCurrentMonth = month === today.slice(0, 7);
   const canWrite = canWritePayables && canWriteTreasury && isCurrentMonth;
   const [data, rawAccounts, echeqs] = await Promise.all([
     readUnifiedObligations(session.companyId, today, {
-      includeSalaries: canReadSalaries,
+      includeSalaries: false,
       materializeAs: isCurrentMonth && canWritePayables ? session.userId : undefined,
     }),
     canWriteTreasury && isCurrentMonth ? readTreasuryAccounts(session.companyId, today, true) : [],
-    readOutgoingEcheqs(session.companyId, canReadSalaries, true),
+    readOutgoingEcheqs(session.companyId, false, true),
   ]);
   const accounts = rawAccounts.map((account) => ({ id: account.account_id, name: account.account, currency: account.currency, accountType: account.account_type }));
   return <ObligationsWorkspace
     accounts={accounts}
     canDebit={canWriteTreasury && isCurrentMonth}
     canWrite={canWrite}
-    canWriteSalaries={canWriteSalaries}
-    canConfirmSalaries={canWritePayables && canWriteSalaries && isCurrentMonth}
+    canWriteSalaries={false}
+    canConfirmSalaries={false}
     data={data}
     echeqs={echeqs}
     echeqRequestIds={Object.fromEntries(echeqs.map((instrument) => [instrument.id, randomUUID()]))}

@@ -56,7 +56,7 @@ export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = fa
     {notice ? <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900" role="status">{notice}</p> : null}
     {readOnlyReason === "historical" ? <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950" role="status">Este período anterior es sólo de consulta. La agenda se calcula al día de hoy y los pagos se registran únicamente desde el mes actual.</p> : null}
     <div className="flex flex-wrap items-end justify-between gap-4">
-      <div><StatusBadge tone="accent">Agenda de pagos</StatusBadge><h2 className="mt-3 text-2xl font-black tracking-[-0.03em]">Obligaciones</h2><p className="mt-1 text-sm text-[color:var(--muted)]">Sueldos, proveedores, gastos y E-cheqs en una sola lista operativa.</p></div>
+      <div><StatusBadge tone="accent">Agenda de pagos</StatusBadge><h2 className="mt-3 text-2xl font-black tracking-[-0.03em]">Obligaciones</h2><p className="mt-1 text-sm text-[color:var(--muted)]">Cuotas bancarias, proveedores, contratos, impuestos y E-cheqs en una sola lista operativa.</p></div>
       <form action={administrationPaths.obligations} className="flex items-end gap-2"><label className="grid gap-1 text-sm font-bold">Período<input className="h-10 rounded-lg border border-[color:var(--border)] bg-[color:var(--panel)] px-3" defaultValue={month} name="month" type="month" /></label><button className="h-10 rounded-lg bg-[color:var(--accent)] px-4 text-sm font-bold text-white" type="submit">Ver</button></form>
     </div>
 
