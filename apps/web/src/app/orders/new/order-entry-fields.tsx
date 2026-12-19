@@ -574,8 +574,8 @@ export function OrderEntryFields({
                 </div>
               ) : null}
             </div>
-            <div className="grid gap-3 xl:grid-cols-[minmax(280px,1fr)_120px_120px] xl:items-end 2xl:grid-cols-[minmax(320px,1fr)_120px_120px_130px_130px_auto]">
-              <Field className="min-w-0" htmlFor="order-product-draft" label="Producto">
+            <div data-order-line-composer className="grid grid-cols-2 gap-3 xl:grid-cols-[minmax(280px,1fr)_120px_120px] xl:items-end 2xl:grid-cols-[minmax(320px,1fr)_120px_120px_130px_130px_auto]">
+              <Field className="col-span-2 min-w-0 xl:col-span-1" htmlFor="order-product-draft" label="Producto">
                 <SearchableSelect
                   className="w-full"
                   id="order-product-draft"
@@ -628,7 +628,7 @@ export function OrderEntryFields({
                   {formatCurrency(draftSubtotal)}
                 </div>
               </div>
-              <Button className="w-full whitespace-nowrap xl:w-auto" disabled={!canAddLine} type="button" onClick={addDraftLine}>
+              <Button className="col-span-2 w-full whitespace-nowrap xl:col-span-1 xl:w-auto" disabled={!canAddLine} type="button" onClick={addDraftLine}>
                 Agregar
               </Button>
             </div>
@@ -676,6 +676,45 @@ export function OrderEntryFields({
             ) : null}
           </div>
 
+          <div data-mobile-order-lines className="grid gap-3 sm:hidden">
+            {calculatedLines.length === 0 && calculatedOccasionalLines.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-[color:var(--border)] px-4 py-7 text-center text-sm font-semibold text-[color:var(--muted)]">Sin productos</div>
+            ) : null}
+            {calculatedLines.map((line, index) => (
+              <article className="grid gap-3 rounded-xl border border-[color:var(--border)] bg-white p-4 shadow-sm" key={line.id}>
+                <div className="min-w-0">
+                  <h3 className="font-bold leading-snug text-[color:var(--foreground)]">{line.product.name}</h3>
+                  <p className="mt-1 text-xs text-[color:var(--muted)]">{line.product.code || "-"} · Presentación {line.product.presentationUnits} u. · Disponible {formatNumber(line.product.available)}</p>
+                  {line.presentationPricing.appliesImprovedPrice ? <p className="mt-1 text-xs font-semibold text-emerald-700">{line.presentationPricing.improvedQuantity} u. a L1{line.presentationPricing.regularQuantity > 0 ? ` + ${line.presentationPricing.regularQuantity} u. a L2` : ""}</p> : null}
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Cantidad"><Input aria-label={`Cantidad ${line.product.name}`} className="w-full text-right" inputMode="numeric" min="1" step="1" type="number" value={line.quantity} onChange={(event) => { if (isWholeQuantityInput(event.target.value)) updateLine(index, { quantity: event.target.value }); }} /></Field>
+                  <Field label="Descuento %"><Input aria-label={`Descuento ${line.product.name}`} className="w-full text-right" max="100" min="0" step="0.01" type="number" value={line.discount} onChange={(event) => updateLine(index, { discount: event.target.value })} /></Field>
+                </div>
+                <div className="grid grid-cols-2 gap-3 rounded-lg bg-[color:var(--panel-subtle)] p-3">
+                  <div><p className="erp-text-caption font-semibold text-[color:var(--muted)]">Unitario neto</p><p className="mt-1 font-mono text-sm font-bold">{formatCurrency(line.unitPrice)}</p></div>
+                  <div className="text-right"><p className="erp-text-caption font-semibold text-[color:var(--muted)]">Subtotal neto</p><p className="mt-1 font-mono text-sm font-black">{formatCurrency(line.subtotal)}</p></div>
+                </div>
+                <Button className="w-full" size="sm" type="button" variant="secondary" onClick={() => removeLine(index)}>Quitar artículo</Button>
+              </article>
+            ))}
+            {calculatedOccasionalLines.map((line, index) => (
+              <article className="grid gap-3 rounded-xl border border-amber-200 bg-white p-4 shadow-sm" key={line.id}>
+                <div><h3 className="font-bold leading-snug">{line.description}</h3><p className="mt-1 text-xs font-semibold text-amber-700">Artículo ocasional · sin catálogo ni stock</p></div>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Cantidad"><Input aria-label={`Cantidad ${line.description}`} className="w-full text-right" inputMode="numeric" min="1" step="1" type="number" value={line.quantity} onChange={(event) => { if (isWholeQuantityInput(event.target.value)) setOccasionalLines((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, quantity: event.target.value } : item)); }} /></Field>
+                  <Field label="Descuento %"><Input aria-label={`Descuento ${line.description}`} className="w-full text-right" max="100" min="0" step="0.01" type="number" value={line.discount} onChange={(event) => setOccasionalLines((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, discount: event.target.value } : item))} /></Field>
+                </div>
+                <div className="grid grid-cols-2 gap-3 rounded-lg bg-amber-50 p-3">
+                  <div><p className="erp-text-caption font-semibold text-amber-800">Unitario neto</p><p className="mt-1 font-mono text-sm font-bold">{formatCurrency(line.unitPrice)}</p></div>
+                  <div className="text-right"><p className="erp-text-caption font-semibold text-amber-800">Subtotal neto</p><p className="mt-1 font-mono text-sm font-black">{formatCurrency(line.subtotal)}</p></div>
+                </div>
+                <Button className="w-full" size="sm" type="button" variant="secondary" onClick={() => setOccasionalLines((current) => current.filter((_, itemIndex) => itemIndex !== index))}>Quitar artículo</Button>
+              </article>
+            ))}
+          </div>
+
+          <div className="hidden sm:block">
           <DataTable caption="Productos del pedido" minWidth="760px" tableLabel="Productos del pedido">
             <DataTableHeader>
               <DataTableRow className="hover:bg-transparent">
@@ -795,6 +834,7 @@ export function OrderEntryFields({
                 )}
             </DataTableBody>
           </DataTable>
+          </div>
           {presentationOpportunity ? (
             <div className="rounded-lg border border-emerald-300 bg-emerald-50 p-4 text-emerald-950" role="status">
               <div className="font-black">Ahorro por presentaciones</div>

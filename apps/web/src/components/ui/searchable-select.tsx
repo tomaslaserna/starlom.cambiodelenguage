@@ -136,7 +136,7 @@ export function SearchableSelect({
       {open ? (
         <div
           className={cn(
-            "absolute z-50 mt-1.5 w-full min-w-[280px] overflow-y-auto rounded-[10px] border border-[color:var(--border)] bg-white p-1.5 shadow-[var(--shadow-md)]",
+            "absolute left-0 z-50 mt-1.5 w-full min-w-0 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-[10px] border border-[color:var(--border)] bg-white p-1.5 shadow-[var(--shadow-md)] sm:min-w-[280px]",
             compactOptions ? "max-h-[min(24rem,50vh)]" : "max-h-72",
           )}
           id={listboxId}

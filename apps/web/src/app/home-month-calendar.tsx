@@ -19,6 +19,13 @@ const monthFormatter = new Intl.DateTimeFormat("es-AR", {
   year: "numeric",
 });
 
+const mobileDateFormatter = new Intl.DateTimeFormat("es-AR", {
+  timeZone: "UTC",
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+});
+
 function effectiveTime(activity: CalendarActivity) {
   return activity.dueAt || activity.remindAt || activity.startsAt;
 }
@@ -36,6 +43,10 @@ function monthHref(anchor: string) {
   return `/?month=${anchor}`;
 }
 
+function mobileDateLabel(date: string) {
+  return mobileDateFormatter.format(new Date(`${date}T12:00:00Z`));
+}
+
 export function HomeMonthCalendar({ activities, anchor, today }: {
   activities: CalendarActivity[];
   anchor: string;
@@ -48,6 +59,7 @@ export function HomeMonthCalendar({ activities, anchor, today }: {
     const date = activityDate(activity);
     if (date) byDate.set(date, [...(byDate.get(date) ?? []), activity]);
   }
+  const mobileAgendaDates = period.dates.filter((date) => date.startsWith(activeMonth) && (byDate.get(date)?.length ?? 0) > 0);
 
   return (
     <Card className="overflow-hidden p-0">
@@ -66,7 +78,67 @@ export function HomeMonthCalendar({ activities, anchor, today }: {
         </nav>
       </div>
 
-      <div className="overflow-x-auto">
+      <div className="sm:hidden">
+        <div data-mobile-month-grid>
+          <div className="grid grid-cols-7 border-b border-[#d9e2ef] bg-[#f8fafc]">
+            {WEEKDAYS.map((day) => (
+              <div className="py-2 text-center text-[10px] font-black uppercase text-[#64748b]" key={day}>{day.slice(0, 1)}</div>
+            ))}
+          </div>
+          <div className="grid grid-cols-7 gap-px bg-[#d9e2ef]">
+            {period.dates.map((date) => {
+              const rows = byDate.get(date) ?? [];
+              const outsideMonth = !date.startsWith(activeMonth);
+              const isToday = date === today;
+              return (
+                <Link
+                  aria-label={`${mobileDateLabel(date)}${rows.length ? `, ${rows.length} actividades` : ""}`}
+                  className={cn(
+                    "relative flex min-h-12 items-center justify-center bg-white p-1 text-sm font-black",
+                    outsideMonth && "bg-[#f8fafc] text-[#b5c0cf]",
+                    isToday && "bg-[#eef4ff] text-[#1d4ed8]",
+                  )}
+                  href={`/calendar?view=upcoming&mode=agenda&from=${date}T00%3A00%3A00-03%3A00&to=${date}T23%3A59%3A59-03%3A00`}
+                  key={date}
+                >
+                  <span className={cn("flex h-7 w-7 items-center justify-center rounded-full", isToday && "bg-[#2563eb] text-white")}>{Number(date.slice(8, 10))}</span>
+                  {rows.length ? <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#f59e0b] px-1 text-[9px] text-white">{rows.length}</span> : null}
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+
+        <div data-mobile-month-agenda className="grid gap-3 border-t border-[#d9e2ef] p-3">
+          {mobileAgendaDates.length ? mobileAgendaDates.map((date) => (
+            <section className="rounded-xl border border-[#e5ebf4] bg-white p-3" key={date}>
+              <h3 className="mb-2 capitalize text-sm font-black text-[#334155]">{mobileDateLabel(date)}</h3>
+              <div className="grid gap-2">
+                {(byDate.get(date) ?? []).map((row) => (
+                  <Link
+                    className={cn(
+                      "rounded-lg px-3 py-2 text-sm font-bold",
+                      row.timingState === "overdue"
+                        ? "bg-[#fff1f0] text-[#b42318]"
+                        : row.priority === "urgent"
+                          ? "bg-[#fff7ed] text-[#b54708]"
+                          : "bg-[#eef4ff] text-[#1d4ed8]",
+                    )}
+                    href={row.href ?? `/calendar?activity=${row.id}`}
+                    key={row.id}
+                  >
+                    {row.title}
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )) : (
+            <p className="py-4 text-center text-sm font-semibold text-[#64748b]">No hay tareas cargadas para este mes.</p>
+          )}
+        </div>
+      </div>
+
+      <div className="hidden overflow-x-auto sm:block">
         <div className="min-w-[760px]">
           <div className="grid grid-cols-7 border-b border-[#d9e2ef] bg-[#f8fafc]">
             {WEEKDAYS.map((day) => (

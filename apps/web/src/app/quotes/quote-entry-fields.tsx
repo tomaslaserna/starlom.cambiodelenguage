@@ -408,8 +408,8 @@ export function QuoteEntryFields({
 
       <div className="grid gap-4 rounded-lg border border-[color:var(--border)] bg-white p-4">
         <div className="grid gap-3 rounded-md border border-[color:var(--border)] bg-white p-4">
-          <div className="grid gap-3 xl:grid-cols-[minmax(320px,1fr)_120px_120px_130px_130px_auto] xl:items-end">
-            <Field className="min-w-0" htmlFor="quote-product-draft" label="Producto">
+          <div data-quote-line-composer className="grid grid-cols-2 gap-3 xl:grid-cols-[minmax(320px,1fr)_120px_120px_130px_130px_auto] xl:items-end">
+            <Field className="col-span-2 min-w-0 xl:col-span-1" htmlFor="quote-product-draft" label="Producto">
               <SearchableSelect
                 className="w-full"
                 id="quote-product-draft"
@@ -459,7 +459,7 @@ export function QuoteEntryFields({
                 {formatCurrency(draftSubtotal)}
               </div>
             </div>
-            <Button className="w-full whitespace-nowrap xl:w-auto" disabled={!canAddLine} type="button" onClick={addDraftLine}>
+            <Button className="col-span-2 w-full whitespace-nowrap xl:col-span-1 xl:w-auto" disabled={!canAddLine} type="button" onClick={addDraftLine}>
               Agregar
             </Button>
           </div>
@@ -469,6 +469,69 @@ export function QuoteEntryFields({
           </div>
         </div>
 
+        <div data-mobile-quote-lines className="grid gap-3 sm:hidden">
+          {calculatedLines.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-[color:var(--border)] px-4 py-7 text-center text-sm font-semibold text-[color:var(--muted)]">
+              Sin productos
+            </div>
+          ) : calculatedLines.map((line, index) => (
+            <article className="grid gap-3 rounded-xl border border-[color:var(--border)] bg-white p-4 shadow-sm" key={line.id}>
+              <div className="min-w-0">
+                <h3 className="font-bold leading-snug text-[color:var(--foreground)]">{line.product.name}</h3>
+                <p className="mt-1 text-xs text-[color:var(--muted)]">
+                  {line.product.id
+                    ? `${line.product.code || "-"} · Disponible ${formatNumber(line.product.available)}`
+                    : "Artículo ocasional · sin control de stock"}
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Cantidad">
+                  <Input
+                    aria-label={`Cantidad ${line.product.name}`}
+                    className="w-full text-right"
+                    inputMode="numeric"
+                    min="1"
+                    step="1"
+                    type="number"
+                    value={line.quantity}
+                    onChange={(event) => {
+                      if (isWholeQuantityInput(event.target.value)) {
+                        updateLine(index, { quantity: event.target.value });
+                      }
+                    }}
+                  />
+                </Field>
+                <Field label="Descuento %">
+                  <Input
+                    aria-label={`Descuento ${line.product.name}`}
+                    className="w-full text-right"
+                    max="100"
+                    min="0"
+                    step="0.01"
+                    type="number"
+                    value={line.discount}
+                    onChange={(event) => updateLine(index, { discount: event.target.value })}
+                  />
+                </Field>
+              </div>
+              <div className="grid grid-cols-2 gap-3 rounded-lg bg-[color:var(--panel-subtle)] p-3">
+                <div>
+                  <p className="erp-text-caption font-semibold text-[color:var(--muted)]">Unitario neto</p>
+                  <p className="mt-1 font-mono text-sm font-bold">{formatCurrency(line.unitPrice)}</p>
+                </div>
+                <div className="text-right">
+                  <p className="erp-text-caption font-semibold text-[color:var(--muted)]">Subtotal neto</p>
+                  <p className="mt-1 font-mono text-sm font-black">{formatCurrency(line.subtotal)}</p>
+                </div>
+              </div>
+              <Button className="w-full" size="sm" type="button" variant="secondary" onClick={() => removeLine(index)}>
+                Quitar artículo
+              </Button>
+            </article>
+          ))}
+        </div>
+
+        <div className="hidden sm:block">
         <DataTable caption="Productos del presupuesto" minWidth="760px" tableLabel="Productos del presupuesto">
           <DataTableHeader>
             <DataTableRow className="hover:bg-transparent">
@@ -542,6 +605,7 @@ export function QuoteEntryFields({
               )}
           </DataTableBody>
         </DataTable>
+        </div>
       </div>
 
       <div className="grid gap-4 xl:grid-cols-[minmax(260px,1fr)_320px]">

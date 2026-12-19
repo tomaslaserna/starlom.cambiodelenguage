@@ -26,6 +26,8 @@ test("Inicio prioriza métricas, calendario mensual y detalle operativo", () => 
   assert.match(calendar, /shiftCalendarAnchor\("month", anchor, 1\)/);
   assert.match(calendar, /grid-cols-7/);
   assert.match(calendar, /overflow-x-auto/);
+  assert.match(calendar, /data-mobile-month-grid/);
+  assert.match(calendar, /data-mobile-month-agenda/);
   assert.match(calendar, /rows\.slice\(0, 3\)/);
   assert.match(calendar, /\+\{rows\.length - 3\} más/);
   assert.match(calendar, /\/calendar\?activity=/);
