@@ -85,7 +85,7 @@ test("contexto de pagos usa una instantánea única y no escribe ni fuerza la co
   assert.equal(queries.length, 1);
   assert.deepEqual(queries[0].params, [1, "client"]);
   assert.equal(queries[0].options.cache, false);
-  assert.equal(result.data[0].outstanding, 529.42);
+  assert.equal(result.data[0].outstanding, 529.36);
   assert.equal(result.credits[0].amount, 0.06);
   assert.equal(result.reconciliation.needsReview, false);
   assert.doesNotMatch(queries[0].sql, /\b(INSERT|UPDATE|DELETE)\b/);
@@ -371,6 +371,7 @@ for (const approval of [false, true]) {
           queries.push({ sql, params });
           if (/FROM payments p/.test(sql)) return { rows: [{ id: "p1", client_id: "c1", amount: "150", payment_date: "2026-10-19", method: "efectivo", entity_name: "Cliente", treasury_account_id: "1", cheque_due_date: "", reference: "", notes: "" }] };
           if (/FROM customer_payment_allocation_requests/.test(sql)) return { rows: selection.map((a) => ({ sale_id: a.saleId, amount: String(a.amount) })) };
+          if (/AS account_balance/.test(sql)) return { rows: [{ account_balance: "180" }] };
           if (/FROM sales s/.test(sql)) return { rows: [{ id: "s1", outstanding: "100", receipt_number: 1 }, { id: "s2", outstanding: "80", receipt_number: 2 }] };
           if (/SELECT COALESCE\(display_name/.test(sql)) return { rows: [{ name: "Cliente", tax_id: "" }] };
           if (/FROM admin_treasury_accounts/.test(sql)) return { rows: [{ id: "1", name: "Caja", account_type: "cash" }] };
@@ -459,6 +460,20 @@ test("la registracion conserva la imputacion elegida para pagos pendientes", () 
   assert.match(source, /customer_payment_allocation_requests/);
   assert.match(source, /requested_amount/);
   assert.match(source, /validateExplicitAllocations/);
+});
+
+test("los remitos cobrables quedan limitados por la deuda global activa", () => {
+  const contextSource = source.slice(
+    source.indexOf("export async function getCustomerPaymentContext"),
+    source.indexOf("type CustomerCreditPaymentSource"),
+  );
+  const paymentSource = source.slice(
+    source.indexOf("async function postAllocatedCustomerPayment"),
+    source.indexOf("type PaymentTreasuryTarget"),
+  );
+  assert.match(contextSource, /capOpenSalesToAccountBalance/);
+  assert.match(paymentSource, /capOpenSalesToAccountBalance/);
+  assert.match(paymentSource, /visibleAccountMovementWhereSql/);
 });
 
 test("el formulario permite elegir remitos e importes parciales", () => {

@@ -559,21 +559,7 @@ const OPEN_SALES_FOR_ALLOCATION_SQL = `
 `;
 
 export async function listOpenCustomerRemittances(companyId: number, clientId: string): Promise<OpenCustomerRemittance[]> {
-  const rows = await queryWithCompanyContext<OpenSaleForAllocation & {
-      sale_number: string; sale_date: string; total: string;
-    }>(
-      companyId,
-      `${OPEN_SALES_FOR_ALLOCATION_SQL} ORDER BY s.sale_date ASC, s.created_at ASC, s.id ASC`,
-      [companyId, clientId],
-      { cache: false },
-    );
-  return rows.rows.map((row) => ({
-    saleId: row.id,
-    number: row.sale_number,
-    date: row.sale_date,
-    total: Number(row.total),
-    outstanding: Number(row.outstanding),
-  }));
+  return (await getCustomerPaymentContext(companyId, clientId)).data;
 }
 
 export function allocatePaymentAmount(
@@ -685,12 +671,16 @@ export async function getCustomerPaymentContext(companyId: number, clientId: str
   `, [companyId, clientId], { cache: false });
   const row = result.rows[0];
   if (!row) throw new ApiError(404, "Cliente no encontrado");
-  const data: OpenCustomerRemittance[] = row.remittances.map((r) => ({
+  const rawData: OpenCustomerRemittance[] = row.remittances.map((r) => ({
     saleId: r.id, number: r.sale_number, date: r.sale_date, total: Number(r.total), outstanding: Number(r.outstanding),
   }));
+  // Una cuenta puede contener ajustes o créditos históricos asociados a otro
+  // remito. Sólo la deuda neta activa es cobrable, aunque un remito aislado
+  // conserve un saldo técnico positivo.
+  const data = capOpenSalesToAccountBalance(rawData, Number(row.account_balance));
   const credits: CustomerAvailableCredit[] = row.credits.map((c) => ({ sourceId: c.source_id, label: c.label, amount: Number(c.amount) }));
   return { data, credits, reconciliation: reconcileCustomerAccount(Number(row.account_balance),
-    money(data.reduce((sum, r) => sum + r.outstanding, 0)), money(credits.reduce((sum, c) => sum + c.amount, 0))) };
+    money(rawData.reduce((sum, r) => sum + r.outstanding, 0)), money(credits.reduce((sum, c) => sum + c.amount, 0))) };
 }
 
 type CustomerCreditPaymentSource = { paymentId: string; availableAmount: number };
@@ -849,7 +839,19 @@ async function postAllocatedCustomerPayment(
       FOR UPDATE OF s`,
     [companyId, input.clientId],
   );
-  const effectiveSales = sales.rows.map((sale) => ({ ...sale, outstanding: Number(sale.outstanding) }));
+  const accountBalanceResult = await client.query<{ account_balance: string }>(
+    `SELECT COALESCE(SUM(m.debit - m.credit), 0)::text AS account_balance
+       FROM current_account_movements m
+       LEFT JOIN sales s ON s.id = m.sale_id AND s.empresa_id = m.empresa_id
+      WHERE m.empresa_id = $1 AND m.client_id = $2::uuid
+        AND ${activeAccountMovementWhereSql("m", "s")}
+        AND ${visibleAccountMovementWhereSql("m")}`,
+    [companyId, input.clientId],
+  );
+  const effectiveSales = capOpenSalesToAccountBalance(
+    sales.rows.map((sale) => ({ ...sale, outstanding: Number(sale.outstanding) })),
+    Number(accountBalanceResult.rows[0]?.account_balance ?? 0),
+  );
   const requestedIds = new Set(input.allocations.map((item) => item.saleId));
   const payableSales = effectiveSales.filter((sale) => requestedIds.has(sale.id));
   // Una selección vacía es explícita: todo queda a favor. Nunca distribuir por FIFO.
