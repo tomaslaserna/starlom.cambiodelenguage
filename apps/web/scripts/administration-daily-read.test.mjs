@@ -19,7 +19,7 @@ test("USD contract debt stays separate in both obligation readers and the paymen
   t.after(() => db.close());
   await contractFixture(db);
   const session = { companyId: 1, userId: actor };
-  const grants = new Set(["payables.write", "treasury.write"]);
+  const grants = new Set(["payables.write", "treasury.write", "salary.read", "salary.write"]);
   const api = readers(db, new Map([
     ["next/cache", { revalidatePath() {} }],
     ["@/lib/auth", { requireStaffSession: async () => session }],
@@ -30,6 +30,8 @@ test("USD contract debt stays separate in both obligation readers and the paymen
     ["@/lib/route-auth", {
       ADMIN_ACCOUNTS_PAYABLE_READ_PERMISSION: "payables.read",
       ADMIN_ACCOUNTS_PAYABLE_WRITE_PERMISSION: "payables.write",
+      ADMIN_SALARIES_READ_PERMISSION: "salary.read",
+      ADMIN_SALARIES_WRITE_PERMISSION: "salary.write",
       ADMIN_TREASURY_WRITE_PERMISSION: "treasury.write",
       sessionAllows: async (_, [permission]) => grants.has(permission),
       requireApiSession: async () => session, requireSessionPermission: async () => {},
@@ -603,7 +605,7 @@ test("daily readers reconcile real payments, costs, currencies and due dates in 
   });
   await t.test("due buckets and partial payments use an instrument only once", async () => {
     const debts = await api.readUnifiedObligations(1, today);
-    assert.deepEqual([debts.total, debts.overdue, debts.dueToday, debts.dueSevenDays], [212, 100, 20, 92]);
+    assert.deepEqual([debts.total, debts.overdue, debts.dueToday, debts.dueSevenDays], [262, 100, 20, 92]);
     const expense = debts.rows.find((r) => r.kind === "occasional");
     assert.deepEqual(
       [expense.original, expense.paid, expense.balance, expense.bucket],
@@ -629,7 +631,7 @@ test("daily readers reconcile real payments, costs, currencies and due dates in 
         overview.patrimony,
         overview.result,
       ],
-      [1008, 300, 40, 212, 1136, 129],
+      [1008, 300, 40, 262, 1086, 129],
     );
     assert.deepEqual(
       overview.foreignPositions.map((g) => [g.currency, g.assets, g.obligations, g.net]),
@@ -671,10 +673,10 @@ test("daily readers reconcile real payments, costs, currencies and due dates in 
     "cleared cheques discharge the source and cancelled or returned cheques release it",
     async () => {
       for (const [status, expected, originalBalance] of [
-        ["accepted", 212, 0],
-        ["cleared", 132, 0],
-        ["cancelled", 212, 80],
-        ["returned", 212, 80],
+        ["accepted", 262, 0],
+        ["cleared", 182, 0],
+        ["cancelled", 262, 80],
+        ["returned", 262, 80],
       ]) {
         await db.query(
           "UPDATE admin_outgoing_echeqs SET status=$1,cleared_on=CASE WHEN $1='cleared' THEN DATE '2026-11-24' END WHERE id=$2",
@@ -733,7 +735,7 @@ test("daily readers reconcile real payments, costs, currencies and due dates in 
     const original = debts.rows.find((r) => r.id === link.sourceObligationId);
     assert.deepEqual(
       [original?.status, original?.bucket, original?.balance, debts.total],
-      ["cancelled", "closed", 0, 132],
+      ["cancelled", "closed", 0, 182],
     );
   });
   for (const [companyId, scenario] of [
@@ -852,7 +854,7 @@ test("daily readers reconcile real payments, costs, currencies and due dates in 
 });
 
 
-test("projected salaries count toward estimated amounts until confirmation creates the only debt", async (t) => {
+test("projected salaries count as debt before confirmation and retain paid monthly rows without moving Treasury", async (t) => {
   const db = new PGlite();
   t.after(() => db.close());
   await fixture(db);
@@ -862,7 +864,30 @@ test("projected salaries count toward estimated amounts until confirmation creat
   const beforeOverview = await api.readAdministrationOverview(1, month, today);
   const [estimate] = before.rows.filter((row) => row.kind === "salary");
   assert.deepEqual([estimate.source, estimate.estimated, estimate.balance, estimate.bucket, estimate.dueDate], ["sueldo", true, 50, "estimate", "2026-12-01"]);
-  assert.deepEqual([before.total, before.dueSevenDays, before.estimated, beforeOverview.patrimony], [212, 92, 62, 1136]);
+  assert.deepEqual([before.total, before.dueSevenDays, before.estimated, beforeOverview.patrimony], [262, 92, 62, 1086]);
+  const treasuryMovementCount = (await db.query("SELECT COUNT(*)::int AS count FROM admin_treasury_movements")).rows[0].count;
+
+  await db.exec(`RESET ROLE;
+    INSERT INTO admin_sueldo_movimientos(empresa_id,profile_id,periodo,tipo,monto)
+      VALUES (1,'${actor}','2026-11-01','pago',20);
+    SET ROLE starlim_app;`);
+  const partial = await api.readUnifiedObligations(1, today);
+  const partialSalary = partial.rows.find((row) => row.kind === "salary");
+  assert.deepEqual([partialSalary.paid, partialSalary.balance, partial.total], [20, 30, 242]);
+  assert.equal((await db.query("SELECT COUNT(*)::int AS count FROM admin_treasury_movements")).rows[0].count, treasuryMovementCount);
+
+  await db.exec(`RESET ROLE;
+    INSERT INTO admin_sueldo_movimientos(empresa_id,profile_id,periodo,tipo,monto)
+      VALUES (1,'${actor}','2026-11-01','pago',30);
+    SET ROLE starlim_app;`);
+  const reconciled = await api.readUnifiedObligations(1, today);
+  const paidSalary = reconciled.rows.find((row) => row.kind === "salary");
+  assert.deepEqual([paidSalary.paid, paidSalary.balance, paidSalary.bucket, reconciled.total], [50, 0, "closed", 212]);
+  assert.equal((await db.query("SELECT COUNT(*)::int AS count FROM admin_treasury_movements")).rows[0].count, treasuryMovementCount);
+
+  await db.exec(`RESET ROLE;
+    DELETE FROM admin_sueldo_movimientos WHERE empresa_id=1 AND profile_id='${actor}' AND periodo='2026-11-01';
+    SET ROLE starlim_app;`);
 
   const { obligationId } = await db.transaction((tx) => confirmSalaryObligation(tx, 1, actor, {
     salaryCostId: "salary:9", period: month, amountCents: 5500,
@@ -889,6 +914,37 @@ test("projected salaries count toward estimated amounts until confirmation creat
   assert.equal(allowed.meta.total, 1);
   assert.match(allowed.data[0].detail, /Liquidación revisada/);
   assert.equal((await api.audit.listAuditActions(1, { includeSalaries: true })).some((item) => item.value === action), true);
+});
+
+test("a profile-linked advance reconciles a newly created ledger salary by employee name", async (t) => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await fixture(db);
+  const api = readers(db);
+  const ledger = await api.legacyCostLedger.readMonthlyCostLedger(1);
+  const next = applyMonthlyCostCommand(ledger.state, {
+    intent: "create", source: "salary", name: "Matias Ferrer", month,
+    amountCents: 80000000, costType: "fijo", durationMonths: null,
+    bonus: false, chargesPercent: 0, expectedRevision: ledger.state.revision,
+  }, actor);
+  const matias = next.costs.find((cost) => cost.name === "Matias Ferrer");
+  await db.query("UPDATE admin_monthly_cost_ledger SET state=$1 WHERE empresa_id=1", [JSON.stringify(next)]);
+  await db.exec(`RESET ROLE;
+    INSERT INTO profiles(id,full_name) VALUES('22222222-2222-4222-8222-222222222222','Matias Ferrer');
+    INSERT INTO admin_sueldo_movimientos(empresa_id,profile_id,periodo,tipo,monto)
+      VALUES(1,'22222222-2222-4222-8222-222222222222','2026-11-01','pago',300000);
+    SET ROLE starlim_app;`);
+  const debts = await api.readUnifiedObligations(1, today);
+  const row = debts.rows.find((candidate) => candidate.beneficiary === "Matias Ferrer");
+  assert.deepEqual([row.beneficiary, row.original, row.paid, row.balance], ["Matias Ferrer", 800000, 300000, 500000]);
+  const treasuryCount = (await db.query("SELECT COUNT(*)::int AS count FROM admin_treasury_movements")).rows[0].count;
+  const { obligationId } = await db.transaction((tx) => confirmSalaryObligation(tx, 1, actor, {
+    salaryCostId: matias.id, period: month, amountCents: 50000000, expectedBaseCents: 80000000,
+    note: "Saldo luego del adelanto conciliado", requestId: crypto.randomUUID(),
+  }, today));
+  const confirmed = (await api.readUnifiedObligations(1, today)).rows.find((candidate) => candidate.id === obligationId);
+  assert.deepEqual([confirmed.original, confirmed.paid, confirmed.balance], [800000, 300000, 500000]);
+  assert.equal((await db.query("SELECT COUNT(*)::int AS count FROM admin_treasury_movements")).rows[0].count, treasuryCount);
 });
 
 
@@ -929,7 +985,7 @@ test("movement register filters salary audit payloads before counting and pagina
   assert.match(contracts.data[0].notes, /Contrato confidencial/);
 });
 
-test("closure and the shared payables reader count only confirmed salary in peso debt", async (t) => {
+test("closure and the shared payables reader count projected or confirmed salary in peso debt exactly once", async (t) => {
   const db = new PGlite();
   t.after(() => db.close());
   await fixture(db);
@@ -956,8 +1012,8 @@ test("closure and the shared payables reader count only confirmed salary in peso
   const before = await api.metrics.getAccountsPayable(1, today);
   const beforeClosure = (await api.closure.getAdministrationClosePreview(1, month)).snapshot.position;
   assert.ok(before.data.some((row) => row.source === "sueldo" && row.balance === 50));
-  assert.deepEqual(before.meta.byCurrency, [{ currency: "ARS", balance: 212 }, { currency: "USD", balance: 30 }]);
-  assert.deepEqual([beforeClosure.payables, beforeClosure.observableEquity], [212, 1136]);
+  assert.deepEqual(before.meta.byCurrency, [{ currency: "ARS", balance: 262 }, { currency: "USD", balance: 30 }]);
+  assert.deepEqual([beforeClosure.payables, beforeClosure.observableEquity], [262, 1086]);
 
   const { obligationId } = await db.transaction((tx) => confirmSalaryObligation(tx, 1, actor, {
     salaryCostId: "salary:9", period: month, amountCents: 5500, expectedBaseCents: 5000,

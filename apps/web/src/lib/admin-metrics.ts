@@ -821,9 +821,11 @@ export async function getAccountsPayable(
   const data: PayableSourceRow[] = [
     ...(dailyCosts ? costs : expenseObligations.filter(o => o.balanceCents > 0)).map(o => {
       const link = contracts.get(o.id);
+      const totalCents = o.salarySensitive ? Math.max(o.sourceTotalCents ?? o.amountCents, o.amountCents) : o.amountCents;
+      const paidCents = o.salarySensitive ? Math.max(0, totalCents - o.balanceCents) : o.paidCents;
       return {
         id: o.id, provider: link?.counterparty || o.concept, concept: link?.counterparty ? o.concept : `Costo de ${o.month}`,
-        total: o.amountCents / 100, paid: o.paidCents / 100, balance: o.balanceCents / 100, date: o.dueDate,
+        total: totalCents / 100, paid: paidCents / 100, balance: o.balanceCents / 100, date: o.dueDate,
         status: o.cancelled ? "cancelled" : o.instrumented ? "instrumented" : o.balanceCents === 0 ? "paid" : o.paidCents ? "partial" : "pendiente",
         costId: o.costId, currency: o.currency, scheduledAmount: 0, scheduledDate: null,
         source: link ? "contrato" : "costo_mensual", accountId: link?.plannedAccountId ?? undefined,
@@ -877,7 +879,7 @@ export async function getAccountsPayable(
           source: "sueldo",
         };
       })
-      .filter((row) => row.balance > 0),
+      .filter((row) => row.balance > 0 || dailyCosts !== undefined),
     ...taxes.rows.map((row) => ({
       id: row.id,
       provider: row.provider,
@@ -909,7 +911,6 @@ export async function getAccountsPayable(
 
   const balanceByCurrency = new Map<string, number>([["ARS", 0]]);
   for (const item of data) {
-    if (item.source === "sueldo") continue;
     const currency = ["echeq", "costo_mensual", "contrato"].includes(item.source) ? item.currency : "ARS";
     if (!currency) continue;
     balanceByCurrency.set(currency, (balanceByCurrency.get(currency) ?? 0) + Math.round(item.balance * 100));

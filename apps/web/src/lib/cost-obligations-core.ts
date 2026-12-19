@@ -29,6 +29,7 @@ export type PayObligation = {
   accountId: string;
   date: string;
   amountCents: number;
+  sourceTotalCents?: number;
   expectedPaidCents: number;
   existingMovementId?: string;
   earlyPaymentConfirmed?: boolean;
@@ -43,6 +44,7 @@ export type CostObligation = {
   month: string;
   concept: string;
   amountCents: number;
+  sourceTotalCents?: number;
   paidCents: number;
   balanceCents: number;
   dueDate: string;
@@ -132,8 +134,24 @@ export async function createCostObligation(
       throw Error("Confirmá el importe del sueldo a pagar, sin provisiones ni cargas");
     if (input.payableCents !== row.amountCents && (!input.salaryNote || input.salaryNote.trim().length < 5))
       throw Error("Indicá el motivo de la diferencia con el sueldo base");
-    const legacy = await tx.query(`SELECT m.monto FROM admin_sueldo_movimientos m JOIN admin_sueldos_config c ON c.empresa_id=m.empresa_id AND c.profile_id=m.profile_id WHERE c.empresa_id=$1 AND 'salary:'||c.id::text=$2 AND m.periodo>=($3||'-01')::date AND m.periodo<($3||'-01')::date+INTERVAL '1 month' AND m.tipo IN ('pago','retiro') AND m.monto<>0`,[companyId,row.id,input.month]);
-    if(legacy.rows.length) throw Error("Hay pagos salariales anteriores: conciliar antes de programar para no duplicar");
+    const legacy = await tx.query<{id:string;employee:string;paid:string}>(`WITH monthly_movements AS (
+      SELECT * FROM admin_sueldo_movimientos
+      WHERE empresa_id=$1 AND periodo>=($2||'-01')::date AND periodo<($2||'-01')::date+INTERVAL '1 month'
+        AND tipo IN ('pago','retiro')
+    ) SELECT COALESCE(c.id::text,'') AS id,
+      COALESCE(NULLIF(BTRIM(MAX(to_jsonb(p)->>'full_name')),''),NULLIF(BTRIM(MAX(to_jsonb(p)->>'username')),''),
+        NULLIF(BTRIM(MAX(to_jsonb(c)->>'employee_name')),''),'Empleado #'||c.id::text) AS employee,
+      COALESCE(SUM(m.monto),0)::text AS paid
+      FROM admin_sueldos_config c
+      FULL JOIN monthly_movements m ON m.empresa_id=c.empresa_id AND c.profile_id IS NOT NULL AND m.profile_id=c.profile_id
+      LEFT JOIN profiles p ON p.id=COALESCE(c.profile_id,m.profile_id)
+      WHERE COALESCE(c.empresa_id,m.empresa_id)=$1 GROUP BY c.id,p.id`,[companyId,input.month]);
+    const normalize=(value:string)=>value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLocaleLowerCase('es');
+    const legacyPaid=legacy.rows.find(item=>`salary:${item.id}`===row.id)?.paid
+      ??legacy.rows.find(item=>normalize(item.employee)===normalize(row.name))?.paid??'0';
+    const remaining=Math.max(0,row.amountCents-Math.round(Number(legacyPaid)*100));
+    if(Number(legacyPaid)>0 && input.payableCents!==remaining)
+      throw Error("El importe debe coincidir con el saldo luego de adelantos conciliados");
     payableCents = input.payableCents!;
   }
 
@@ -440,13 +458,15 @@ export async function readCostObligations(
     month: string;
     concept: string;
     amount_cents: string;
+    source_total_cents: string;
     paid_cents: string;
     due_date: string;
     cancelled: boolean;
     instrumented: boolean;
     salary: boolean;
   }>(
-    `SELECT o.id, o.cost_id, ${salary} AS salary, ${currency} AS currency, o.month, o.concept, o.amount_cents::text, o.due_date::text,
+    `SELECT o.id, o.cost_id, ${salary} AS salary, ${currency} AS currency, o.month, o.concept, o.amount_cents::text,
+            COALESCE(o.source_total_cents,o.amount_cents)::text AS source_total_cents, o.due_date::text,
             (o.cancelled_at IS NOT NULL) AS cancelled,
             ${hasInstrumentLinks ? instrumentForObligation : "false"} AS instrumented,
             COALESCE(SUM(p.amount_cents) FILTER (WHERE r.payment_id IS NULL),0)::text AS paid_cents
@@ -465,6 +485,7 @@ export async function readCostObligations(
     month: o.month,
     concept: o.concept,
     amountCents: Number(o.amount_cents),
+    sourceTotalCents: Number(o.source_total_cents),
     paidCents: Number(o.paid_cents),
     balanceCents: o.cancelled || o.instrumented ? 0 : Number(o.amount_cents) - Number(o.paid_cents),
     dueDate: o.due_date,

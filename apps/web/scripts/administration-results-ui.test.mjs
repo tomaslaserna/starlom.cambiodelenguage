@@ -585,3 +585,54 @@ test("recurring expense management initializes the authoritative ledger inline w
   assert.deepEqual(state, { status: "success", message: "Gestión mensual iniciada" });
   assert.deepEqual(initialized, [{ companyId: 1, userId: "22222222-2222-4222-8222-222222222222", month: "2026-11" }]);
 });
+
+test("Obligations groups the current payroll into one monthly summary and keeps paid salaries out of the ordinary agenda", () => {
+  const { ObligationsWorkspace } = loadWebModule(resolve(webRoot, "src/app/administration/obligations/obligations-workspace"));
+  const salary = (id, beneficiary, original, paid, balance, bucket) => ({
+    key: `sueldo:${id}`, id, kind: "salary", costId: `salary:${id}`, salaryPeriod: "2026-12",
+    source: "sueldo", sourceLabel: "Sueldos", concept: "Sueldo base estimado · pendiente de confirmar",
+    beneficiary, original, paid, balance, currency: "ARS", dueDate: "2027-01-01", bucket,
+    status: balance ? "sueldo" : "paid", accountId: null, instrumentId: null, sourceObligationId: null,
+    estimated: true, scheduledAmount: 0, scheduledDate: null, href: "#",
+  });
+  const supplier = {
+    key: "compra:7", id: "7", kind: "supplier", costId: null, salaryPeriod: null,
+    source: "compra", sourceLabel: "Proveedores", concept: "Compra mensual", beneficiary: "Proveedor visible",
+    original: 100, paid: 0, balance: 100, currency: "ARS", dueDate: "2026-12-20", bucket: "later",
+    status: "pendiente", accountId: null, instrumentId: null, sourceObligationId: null, estimated: false,
+    scheduledAmount: 0, scheduledDate: null, href: "#",
+  };
+  const rows = [
+    salary("1", "Augusto Finocchietti", 2000000, 2000000, 0, "closed"),
+    salary("2", "Francisco Valdes", 800000, 800000, 0, "closed"),
+    salary("6", "Rodrigo Valerio", 1000000, 1000000, 0, "closed"),
+    salary("matias", "Matias Ferrer", 800000, 300000, 500000, "estimate"),
+    supplier,
+  ];
+  const html = renderToStaticMarkup(createElement(ObligationsWorkspace, {
+    accounts: [], canWrite: false, canWriteSalaries: false, canConfirmSalaries: false,
+    data: {
+      today: "2026-12-19", rows, qualityIssues: [], canInstrument: true, total: 600000,
+      estimated: 500000, overdue: 0, dueToday: 0, dueSevenDays: 0, byCurrency: [{ currency: "ARS", balance: 600000 }],
+      next: supplier, sourceLabel: "Obligaciones pendientes", href: "#",
+    },
+    echeqs: [], echeqRequestIds: {}, month: "2026-12", requestIds: {}, today: "2026-12-19",
+  }));
+  assert.match(html, /Sueldos del mes/);
+  assert.match(html, /3 de 4 pagados/);
+  assert.match(html, /Pendiente[^<]*<\/[^>]+>[^$]*\$[^5]*500\.000/);
+  assert.match(html, /Matias Ferrer/);
+  assert.match(html, /Adelantado|Pagado[^$]*\$[^3]*300\.000/);
+  assert.match(html, /Proveedor visible/);
+  assert.equal((html.match(/Augusto Finocchietti/g) ?? []).length, 1);
+  assert.match(html, /opacity-75/);
+});
+
+test("the salary payment form defaults to the remainder after a reconciled advance", () => {
+  const { salaryConfirmationDefaults } = loadWebModule(resolve(webRoot, "src/app/administration/obligations/salary-payment-panel"));
+  assert.deepEqual(salaryConfirmationDefaults(800000, 300000), {
+    amount: "500000,00",
+    note: "Saldo luego de adelantos conciliados",
+  });
+  assert.deepEqual(salaryConfirmationDefaults(800000, 0), { amount: "800000,00", note: "" });
+});

@@ -172,6 +172,7 @@ export function RecurringCostsPanel({
                     baseAmount={salary.original}
                     beneficiary={salary.beneficiary}
                     canPay
+                    paidAmount={salary.paid}
                     payOnly
                     period={salary.period}
                     periodLabel={monthName(salary.period)}

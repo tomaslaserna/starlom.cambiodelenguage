@@ -87,16 +87,21 @@ export default async function AdministrationResultsPage({ searchParams }: { sear
     items: [],
   } : null;
   const salaryRows = salaryObligations?.rows.filter((row) => row.kind === "salary" && row.salaryPeriod === month) ?? [];
+  const salaryKey = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLocaleLowerCase("es");
   const salarySettlements = Object.fromEntries(data.recurringItems.filter((item) => item.source === "salary").map((item) => {
-    const row = salaryRows.find((candidate) => candidate.costId === item.id);
+    const row = salaryRows.find((candidate) => candidate.costId === item.id
+      || `salary:${candidate.id}` === item.id
+      || salaryKey(candidate.beneficiary) === salaryKey(item.name));
     if (!row) return [item.id, {
       status: "pending" as const, beneficiary: item.name, period: month,
       original: item.totalCents / 100, paid: 0, balance: item.totalCents / 100,
     }];
     return [item.id, {
-      status: row.bucket === "closed" || (row.balance ?? 0) <= 0.005 ? "paid" as const : "open" as const,
+      status: row.bucket === "closed" || (row.balance ?? 0) <= 0.005 ? "paid" as const
+        : row.source === "sueldo" ? "pending" as const : "open" as const,
       beneficiary: row.beneficiary, period: month, original: row.original ?? item.totalCents / 100,
-      paid: row.paid, balance: row.balance ?? 0, obligationId: row.id, source: row.source,
+      paid: row.paid, balance: row.balance ?? 0,
+      obligationId: row.source === "sueldo" ? undefined : row.id, source: row.source,
       accountId: row.accountId, currency: row.currency,
     }];
   }));

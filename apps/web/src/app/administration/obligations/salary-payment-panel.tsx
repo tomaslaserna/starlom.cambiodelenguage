@@ -16,6 +16,7 @@ type SalaryPaymentProps = {
   canPay: boolean;
   period: string;
   periodLabel: string;
+  paidAmount?: number;
   requestId: string;
   salaryCostId: string;
   today: string;
@@ -26,6 +27,13 @@ const labels = { confirm: "Confirmar como obligación", pay: "Confirmar y pagar"
 const primary = "min-h-10 rounded-lg bg-[color:var(--accent)] px-4 py-2 text-sm font-black text-white disabled:opacity-50";
 const secondary = "min-h-10 rounded-lg border border-[color:var(--border)] px-4 py-2 text-sm font-black";
 const field = "min-h-10 w-full min-w-0 rounded-lg border border-[color:var(--border)] px-3";
+
+export function salaryConfirmationDefaults(baseAmount: number, paidAmount = 0) {
+  return {
+    amount: Math.max(0, baseAmount - paidAmount).toFixed(2).replace(".", ","),
+    note: paidAmount > 0 ? "Saldo luego de adelantos conciliados" : "",
+  };
+}
 
 export function SalaryPaymentPanel(props: SalaryPaymentProps) {
   const [open, setOpen] = useState(false);
@@ -52,11 +60,12 @@ export function SalaryPaymentPanel(props: SalaryPaymentProps) {
 }
 
 function SalaryConfirmationForm({
-  accounts, baseAmount, intent, onClose, period, periodLabel, requestId, salaryCostId, today,
+  accounts, baseAmount, intent, onClose, paidAmount = 0, period, periodLabel, requestId, salaryCostId, today,
 }: SalaryPaymentProps & { intent: Intent; onClose: () => void }) {
   const [state, action, pending] = useActionState(confirmSalaryAction, initialSalaryConfirmationState);
-  const [amount, setAmount] = useState(baseAmount.toFixed(2).replace(".", ","));
-  const [note, setNote] = useState("");
+  const defaults = salaryConfirmationDefaults(baseAmount, paidAmount);
+  const [amount, setAmount] = useState(defaults.amount);
+  const [note, setNote] = useState(defaults.note);
   const [paymentAmount, setPaymentAmount] = useState<string | null>(null);
   const [date, setDate] = useState(today);
   const [earlyConfirmed, setEarlyConfirmed] = useState(false);

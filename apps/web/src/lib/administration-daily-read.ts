@@ -417,7 +417,9 @@ async function unifiedObligations(
       if (r.source !== "echeq" && costId?.startsWith("expense:occasional:")) kind = "occasional";
       const id = String(r.id);
       const balance = r.amountUnknown ? null : cents(r.balance) / 100;
-      const bucket = r.source === "sueldo" ? "estimate" as const : dueBucket(r.date, balance === null || balance > 0, today, limit);
+      const bucket = r.source === "sueldo"
+        ? balance !== null && balance <= 0 ? "closed" as const : "estimate" as const
+        : dueBucket(r.date, balance === null || balance > 0, today, limit);
       const status = balance !== null && balance > 0 && r.paid > 0 ? "partial" : r.status;
       const currency = ["echeq", "costo_mensual", "contrato"].includes(r.source) ? (r.currency ?? null) : "ARS";
       const key = r.source + ":" + id;
@@ -451,7 +453,7 @@ async function unifiedObligations(
       };
     })
     .sort((a, b) => (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999") || a.key.localeCompare(b.key));
-  const debtRows = rows.filter((row) => row.source !== "sueldo");
+  const debtRows = rows;
   function totalFor(currency: string, bucket?: DueBucket, estimatesOnly = false) {
     if (!schema.costs) return null;
     const group = (estimatesOnly ? rows : debtRows).filter(
@@ -519,7 +521,7 @@ export async function readAdministrationOverview(
     const obligations = debts.total;
     const salaryComplete = includeSalaries;
     const missingObligationRegister = debts.qualityIssues.some((issue) => issue.kind === "costObligations");
-    const openDebtRows = debts.rows.filter((row) => row.bucket !== "closed" && row.source !== "sueldo");
+    const openDebtRows = debts.rows.filter((row) => row.bucket !== "closed");
     const availability = {
       available: !arsTreasury
         ? ("no-ars-account" as const)

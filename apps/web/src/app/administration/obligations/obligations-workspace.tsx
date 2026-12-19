@@ -35,12 +35,21 @@ export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = fa
   today: string;
 }) {
   const monthLabel = new Intl.DateTimeFormat("es-AR", { month: "long", year: "numeric", timeZone: "UTC" });
-  const rows = data.rows.filter((row) =>
+  const filteredRows = data.rows.filter((row) =>
     (!filters.type || row.kind === filters.type) &&
     (!filters.due || row.bucket === filters.due) &&
     (!filters.beneficiary || `${row.beneficiary} ${row.concept}`.toLocaleLowerCase("es").includes(filters.beneficiary.toLocaleLowerCase("es"))) &&
     (!filters.account || row.accountId === filters.account),
   );
+  const salaryRows = filteredRows.filter((row) => row.kind === "salary" && row.salaryPeriod === month);
+  const priorSalaryRows = filteredRows.filter((row) => row.kind === "salary" && row.salaryPeriod !== month && (row.balance ?? 0) > 0);
+  const rows = filteredRows.filter((row) => row.kind !== "salary");
+  const salaryTotals = salaryRows.reduce((summary, row) => ({
+    original: summary.original + (row.original ?? 0),
+    paid: summary.paid + row.paid,
+    balance: summary.balance + (row.balance ?? 0),
+    paidCount: summary.paidCount + ((row.balance ?? 0) <= 0.005 ? 1 : 0),
+  }), { original: 0, paid: 0, balance: 0, paidCount: 0 });
   const supported = (row: UnifiedObligationsData["rows"][number]) =>
     row.bucket !== "closed" && row.balance !== null && row.balance > 0
     && (data.canInstrument !== false || !["costo_mensual", "contrato"].includes(row.source))
@@ -56,7 +65,7 @@ export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = fa
     {notice ? <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900" role="status">{notice}</p> : null}
     {readOnlyReason === "historical" ? <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950" role="status">Este período anterior es sólo de consulta. La agenda se calcula al día de hoy y los pagos se registran únicamente desde el mes actual.</p> : null}
     <div className="flex flex-wrap items-end justify-between gap-4">
-      <div><StatusBadge tone="accent">Agenda de pagos</StatusBadge><h2 className="mt-3 text-2xl font-black tracking-[-0.03em]">Obligaciones</h2><p className="mt-1 text-sm text-[color:var(--muted)]">Cuotas bancarias, proveedores, contratos, impuestos y E-cheqs en una sola lista operativa.</p></div>
+      <div><StatusBadge tone="accent">Agenda de pagos</StatusBadge><h2 className="mt-3 text-2xl font-black tracking-[-0.03em]">Obligaciones</h2><p className="mt-1 text-sm text-[color:var(--muted)]">Cuotas bancarias, proveedores, contratos, impuestos, E-cheqs y el saldo consolidado de sueldos.</p></div>
       <form action={administrationPaths.obligations} className="flex items-end gap-2"><label className="grid gap-1 text-sm font-bold">Período<input className="h-10 rounded-lg border border-[color:var(--border)] bg-[color:var(--panel)] px-3" defaultValue={month} name="month" type="month" /></label><button className="h-10 rounded-lg bg-[color:var(--accent)] px-4 text-sm font-bold text-white" type="submit">Ver</button></form>
     </div>
 
@@ -69,6 +78,23 @@ export function ObligationsWorkspace({ accounts, canWrite, canWriteSalaries = fa
     {data.qualityIssues.map((issue) => <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950" key={`${issue.kind}:${issue.href}`}>
       {issue.label} {issue.kind === "contractBlocked" ? <a className="font-bold underline" href={issue.href}>Revisar contrato</a> : null}
     </p>)}
+
+    {salaryRows.length ? <Card><CardHeader><div className="flex flex-wrap items-start justify-between gap-3"><div><CardTitle>Sueldos del mes</CardTitle><p className="mt-1 text-sm text-[color:var(--muted)]">{monthLabel.format(new Date(`${month}-01T00:00:00Z`))} · {salaryTotals.paidCount} de {salaryRows.length} pagados</p></div><StatusBadge tone={salaryTotals.balance > 0.005 ? "warning" : "success"}>{salaryTotals.balance > 0.005 ? "Pago pendiente" : "Nómina pagada"}</StatusBadge></div></CardHeader><CardContent className="grid gap-4">
+      <dl className="grid gap-3 sm:grid-cols-3"><div className="rounded-xl bg-slate-50 p-3"><dt className="text-xs font-bold uppercase text-[color:var(--muted)]">Total del mes</dt><dd className="mt-1 text-lg font-black tabular-nums">{money(salaryTotals.original)}</dd></div><div className="rounded-xl bg-slate-50 p-3"><dt className="text-xs font-bold uppercase text-[color:var(--muted)]">Pagado</dt><dd className="mt-1 text-lg font-black tabular-nums">{money(salaryTotals.paid)}</dd></div><div className="rounded-xl bg-slate-50 p-3"><dt className="text-xs font-bold uppercase text-[color:var(--muted)]">Pendiente</dt><dd className="mt-1 text-lg font-black tabular-nums">{money(salaryTotals.balance)}</dd></div></dl>
+      <div className="grid gap-3">{salaryRows.map((row) => {
+        const paid = (row.balance ?? 0) <= 0.005;
+        const projected = row.source === "sueldo" && row.estimated;
+        const salaryBase = row.original ?? 0;
+        const salaryPeriod = row.salaryPeriod ?? month;
+        const canConfirm = projected && canConfirmSalaries && data.canInstrument !== false && !readOnlyReason
+          && salaryPeriod <= month && month === today.slice(0, 7) && salaryBase > 0;
+        return <article className={`grid gap-3 rounded-xl border border-[color:var(--border)] p-4 lg:grid-cols-[minmax(0,1fr)_20rem] ${paid ? "bg-slate-100 text-slate-500 opacity-75" : "bg-white"}`} key={row.key}>
+          <div><div className="flex flex-wrap items-center gap-2"><h3 className="font-black">{row.beneficiary}</h3><StatusBadge tone={paid ? "neutral" : row.paid > 0 ? "warning" : "accent"}>{paid ? "Pagado" : row.paid > 0 ? "Pago parcial" : "Pendiente"}</StatusBadge></div><dl className="mt-3 grid grid-cols-3 gap-3 text-sm"><div><dt className="text-xs text-[color:var(--muted)]">Sueldo</dt><dd className="font-bold tabular-nums">{money(row.original)}</dd></div><div><dt className="text-xs text-[color:var(--muted)]">Pagado / adelantado</dt><dd className="font-bold tabular-nums">{money(row.paid)}</dd></div><div><dt className="text-xs text-[color:var(--muted)]">Pendiente</dt><dd className="font-bold tabular-nums">{money(row.balance)}</dd></div></dl></div>
+          <div>{paid ? <p className="text-sm font-bold">No requiere otro pago este mes.</p> : canConfirm ? <SalaryPaymentPanel accounts={accounts} baseAmount={salaryBase} beneficiary={row.beneficiary} canPay={canWrite && canWriteSalaries} paidAmount={row.paid} period={salaryPeriod} periodLabel={monthLabel.format(new Date(`${salaryPeriod}-01T00:00:00Z`))} requestId={requestIds[row.key]} salaryCostId={row.costId ?? `salary:${row.id}`} today={today} payOnly /> : canWrite && canWriteSalaries && supported(row) ? <PaymentPanel accounts={accounts} month={month} requestId={requestIds[row.key]} row={row} today={today} /> : <p className="text-sm text-[color:var(--muted)]">Sólo lectura.</p>}</div>
+        </article>;
+      })}</div>
+      {priorSalaryRows.length ? <details className="rounded-xl border border-amber-200 bg-amber-50 p-3"><summary className="cursor-pointer text-sm font-black text-amber-950">Saldos salariales anteriores · {money(priorSalaryRows.reduce((sum, row) => sum + (row.balance ?? 0), 0))}</summary>{priorSalaryRows.map((row) => <p className="mt-2 text-sm" key={row.key}>{row.beneficiary} · {row.salaryPeriod} · <strong>{money(row.balance)}</strong></p>)}</details> : null}
+    </CardContent></Card> : null}
 
     <Card><CardHeader><CardTitle>Buscar y ordenar la agenda</CardTitle></CardHeader><CardContent>
       <form action={administrationPaths.obligations} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">

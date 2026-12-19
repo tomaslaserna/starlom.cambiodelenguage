@@ -196,7 +196,7 @@ function financialReads() {
         return {
           today: "2026-11-24", total: 0, estimated: 0, overdue: 0, dueToday: 0, dueSevenDays: 0,
           byCurrency: [], next: null, qualityIssues: [], sourceLabel: "Obligaciones pendientes", href: "/administration/obligations?month=2026-11",
-          rows: includeSalaries ? [{ key: "sueldo:74", id: "74", kind: "salary", source: "sueldo", sourceLabel: "Sueldos", concept: "Sueldo", beneficiary: "Empleado reservado", original: 1234, paid: 0, balance: 1234, currency: "ARS", dueDate: "2026-11-27", bucket: "sevenDays", status: "sueldo", accountId: null, instrumentId: null, sourceObligationId: null, estimated: true, scheduledAmount: 0, scheduledDate: null, href: "#" }] : [],
+          rows: includeSalaries ? [{ key: "sueldo:reserved", id: "reserved", kind: "salary", costId: null, salaryPeriod: "2026-11", source: "sueldo", sourceLabel: "Sueldos", concept: "Sueldo", beneficiary: "Sueldo Persona Reservada", original: 1234, paid: 300, balance: 934, currency: "ARS", dueDate: "2026-12-01", bucket: "estimate", status: "sueldo", accountId: null, instrumentId: null, sourceObligationId: null, estimated: true, scheduledAmount: 0, scheduledDate: null, href: "#" }] : [],
         };
       },
     }],
@@ -253,7 +253,7 @@ test("Overview totals never open the detailed Treasury workspace reader", async 
   assert.deepEqual(calls, ["daily overview"]);
 });
 
-test("Obligations never fetches salaries because payroll is operated from Results", async () => {
+test("Obligations includes the shared salary debt only for users allowed to read payroll", async () => {
   for (const canReadSalaries of [false, true]) {
     const { substitutes } = financialReads();
     const permissions = ["admin.cuentas_por_pagar.ver"];
@@ -273,7 +273,7 @@ test("Obligations never fetches salaries because payroll is operated from Result
     });
     const page = loadPage("obligations/page.tsx", permissions, substitutes);
     await page({ searchParams: Promise.resolve({ month: "2026-11" }) });
-    assert.deepEqual(selected, [false, false]);
+    assert.deepEqual(selected, [canReadSalaries, canReadSalaries]);
   }
 });
 
@@ -347,6 +347,17 @@ test("Results keeps individual salary rows hidden without the salary read permis
     const output = await page({ searchParams: Promise.resolve({ month: "2026-11" }) });
     assert.equal(output.props.data.recurringItems.some(({ name }) => name.includes("Persona Reservada")), canReadSalaries);
   }
+});
+
+test("Results keeps a reconciled advance on a newly created salary without requiring a legacy cost id", async () => {
+  const { substitutes } = financialReads();
+  const page = loadPage("results/page.tsx", ["admin.metricas.ver", "admin.sueldos.ver"], substitutes);
+  const output = await page({ searchParams: Promise.resolve({ month: "2026-11" }) });
+  assert.deepEqual(output.props.salarySettlements["salary:reserved"], {
+    status: "pending", beneficiary: "Sueldo Persona Reservada", period: "2026-11",
+    original: 1234, paid: 300, balance: 934, obligationId: undefined, source: "sueldo",
+    accountId: null, currency: "ARS",
+  });
 });
 
 test("the scoped metrics readers query only their section's source tables", async () => {

@@ -121,17 +121,30 @@ export async function monthlyCostTotals(companyId:number,month:string) {
 export async function monthlyPayrollPayables(companyId:number,month:string,knownObligations?:CostObligation[]) {
  const ledger=await readMonthlyCostLedger(companyId);
  if(!ledger||month<ledger.state.baselineMonth)return null;
- const paid=await queryWithCompanyContext<{id:string;paid:string}>(companyId,`
-  SELECT c.id::text, COALESCE(SUM(m.monto),0)::text AS paid
-  FROM admin_sueldos_config c LEFT JOIN admin_sueldo_movimientos m
+ const paid=await queryWithCompanyContext<{id:string;employee:string;paid:string}>(companyId,`
+  WITH monthly_movements AS (
+   SELECT * FROM admin_sueldo_movimientos
+   WHERE empresa_id=$1 AND periodo>=($2||'-01')::date AND periodo<($2||'-01')::date+INTERVAL '1 month'
+     AND tipo IN ('pago','retiro')
+  )
+  SELECT COALESCE(c.id::text,'') AS id,
+         COALESCE(NULLIF(BTRIM(MAX(to_jsonb(p)->>'full_name')),''), NULLIF(BTRIM(MAX(to_jsonb(p)->>'username')),''),
+                  NULLIF(BTRIM(MAX(to_jsonb(c)->>'employee_name')),''), 'Empleado #'||c.id::text) AS employee,
+         COALESCE(SUM(m.monto),0)::text AS paid
+  FROM admin_sueldos_config c FULL JOIN monthly_movements m
    ON m.empresa_id=c.empresa_id AND c.profile_id IS NOT NULL AND m.profile_id=c.profile_id
-   AND m.periodo>=($2||'-01')::date AND m.periodo<($2||'-01')::date+INTERVAL '1 month'
-   AND m.tipo IN ('pago','retiro')
-  WHERE c.empresa_id=$1 GROUP BY c.id`,[companyId,month],{cache:false});
+  LEFT JOIN profiles p ON p.id=COALESCE(c.profile_id,m.profile_id)
+  WHERE COALESCE(c.empresa_id,m.empresa_id)=$1 GROUP BY c.id,p.id`,[companyId,month],{cache:false});
  const obligations=knownObligations ?? await readMonthlyExpenseObligations(companyId);
  const payments=new Map(paid.rows.map(r=>[`salary:${r.id}`,Number(r.paid)]));
+ const normalized=(value:string)=>value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLocaleLowerCase('es');
+ const paymentsByEmployee=new Map<string,number>();
+ for(const row of paid.rows) {
+  const key=normalized(row.employee),amount=Number(row.paid);
+  paymentsByEmployee.set(key,Math.max(paymentsByEmployee.get(key)??0,amount));
+ }
  return readCostMonth(ledger.state,month).rows.filter(r=>r.source==='salary' && r.status==='included' && !obligations.some(o=>canonicalSalaryCostId(ledger.state,o.costId)===r.id&&o.month===month)).map(r=>{
-  const total=r.amountCents/100,payment=payments.get(r.id)??0;
+  const total=r.amountCents/100,payment=payments.get(r.id)??paymentsByEmployee.get(normalized(r.name))??0;
   return {id:r.id.slice(7),employee:r.name,total,paid:payment,balance:Math.max(0,Math.round((total-payment)*100)/100)};
  });
 }
