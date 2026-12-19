@@ -35,7 +35,7 @@ export async function buildAdministrationReportSnapshot(companyId: number, from:
   const salesResult = await queryWithCompanyContext<SalesRow>(companyId, `
     SELECT s.id::text, s.sale_date::text AS date,
       COALESCE(c.display_name, s.client_name, 'Sin cliente') AS customer,
-      s.client_id::text, COALESCE(NULLIF(c.seller_name,''), NULLIF(s.seller,''), 'Sin vendedor') AS seller,
+      s.client_id::text, COALESCE(NULLIF(s.seller_name,''), NULLIF(c.seller_name,''), 'Sin vendedor') AS seller,
       COALESCE(s.total_amount,0)::text AS gross,
       COALESCE(s.source_net_amount, ${netSalesAmountSql("s.total_amount", "s")})::text AS net,
       COALESCE(s.source_cost_amount, lines.cost,0)::text AS cost,
