@@ -349,7 +349,10 @@ export async function searchSupervisorCustomers(
   const term = search.trim();
   if (term.length < 2) return [];
   const safeLimit = Math.min(Math.max(Math.trunc(limit), 1), 20);
-  const scope = await sellerScope(session, "c", 4);
+  const allowed = await customerAccessIds(session);
+  if (allowed?.length === 0) return [];
+  const scope = await sellerScope(session, "c", 5);
+  const normalized = (sql: string) => `translate(lower(${sql}), 'áéíóúü', 'aeiouu')`;
   const result = await queryWithCompanyContext<{
     id: string;
     display_name: string;
@@ -365,17 +368,18 @@ export async function searchSupervisorCustomers(
         FROM clients c
        WHERE c.empresa_id = $1
          AND (
-           c.display_name ILIKE '%' || $2 || '%'
-           OR COALESCE(c.legal_name, '') ILIKE '%' || $2 || '%'
-           OR COALESCE(c.tax_id, '') ILIKE '%' || $2 || '%'
+           strpos(${normalized("c.display_name")}, ${normalized("$2::text")}) > 0
+           OR strpos(${normalized("c.legal_name")}, ${normalized("$2::text")}) > 0
+           OR strpos(c.tax_id, $2) > 0
          )
+         AND ($4::uuid[] IS NULL OR c.id = ANY($4::uuid[]))
          ${scope.sql}
        ORDER BY
-         CASE WHEN UPPER(c.display_name) = UPPER($2) THEN 0 ELSE 1 END,
+         CASE WHEN ${normalized("c.display_name")} = ${normalized("$2::text")} THEN 0 ELSE 1 END,
          c.display_name ASC
        LIMIT $3
     `,
-    [session.companyId, term, safeLimit, ...scope.params],
+    [session.companyId, term, safeLimit, allowed, ...scope.params],
     { cache: false },
   );
 

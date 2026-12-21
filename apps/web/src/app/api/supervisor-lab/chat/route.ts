@@ -79,7 +79,10 @@ export async function POST(request: Request) {
       parseSupervisorRequestBody(body) as StarlimSupervisorMessage[],
     );
     console.info(JSON.stringify({ level: "info", event: "Supervisor request started", requestId, messageCount: uiMessages.length }));
-    await saveSupervisorChatMemory(session, uiMessages);
+    // Previous turns from the browser are truncated for model context only.
+    const question = uiMessages.at(-1);
+    if (question?.role !== "user") throw new ApiError(400, "Falta la consulta actual");
+    await saveSupervisorChatMemory(session, [question]);
     const role = normalizeRole(session.role);
     const summary = {
       mode: role === "vendedor" ? "sales" as const : "administrative" as const,
@@ -133,8 +136,8 @@ export async function POST(request: Request) {
           },
         })));
       },
-      onEnd: async ({ messages }) => {
-        await saveSupervisorChatMemory(session, messages);
+      onEnd: async ({ responseMessage, isAborted }) => {
+        if (!isAborted && !request.signal.aborted) await saveSupervisorChatMemory(session, [responseMessage]);
         console.info(JSON.stringify({ level: "info", event: "Supervisor request completed", requestId, durationMs: Date.now() - startedAt }));
       },
       onError: logSupervisorStreamError,

@@ -38,3 +38,20 @@ export function productMarginCodeExpression(alias = "p") {
     ELSE 'CAT' || UPPER(SUBSTRING(MD5(COALESCE(${alias}.category, 'Sin categoria')) FROM 1 FOR 7))
   END`;
 }
+
+/** Active prices for the order form and read-only previews. Requires products alias p. */
+export function orderPriceMapJoin() {
+  return `LEFT JOIN LATERAL (
+      SELECT jsonb_object_agg(
+        lp.nombre,
+        ${dynamicPriceSqlExpression("1", "ml").trim()}
+      ) AS list_prices
+      FROM listas_precio lp
+      LEFT JOIN margenes_listas ml
+        ON ml.empresa_id = lp.empresa_id
+       AND ml.lista_id = lp.id
+       AND ml.codigo = ${productMarginCodeExpression("p")}
+      WHERE lp.empresa_id = p.empresa_id AND lp.activa = 1
+        AND (lp.blocked_until IS NULL OR lp.blocked_until < CURRENT_DATE)
+    ) price_map ON true`;
+}

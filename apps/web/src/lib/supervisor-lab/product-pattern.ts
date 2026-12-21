@@ -14,10 +14,10 @@ export function selectUnambiguousCustomerMatch<T extends { customerName: string 
   matches: T[],
   search: string,
 ): T | null {
-  const normalized = search.trim().replace(/\s+/g, " ").toLocaleLowerCase("es");
-  const exact = matches.filter((match) =>
-    match.customerName.trim().replace(/\s+/g, " ").toLocaleLowerCase("es") === normalized,
-  );
+  const normalize = (name: string) => name.trim().replace(/\s+/g, " ").toLocaleLowerCase("es")
+    .normalize("NFD").replace(/[\u0301\u0308]/g, "");
+  const normalized = normalize(search);
+  const exact = matches.filter((match) => normalize(match.customerName) === normalized);
   if (exact.length === 1) return exact[0];
   if (exact.length > 1) return null;
   return matches.length === 1 ? matches[0] : null;

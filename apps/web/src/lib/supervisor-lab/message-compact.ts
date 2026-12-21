@@ -2,6 +2,14 @@ import type { UIMessage } from "ai";
 
 export const SUPERVISOR_CHAT_CONTEXT_MAX_MESSAGES = 12;
 export const SUPERVISOR_CHAT_MESSAGE_MAX_CHARACTERS = 2_500;
+const STORED_ANSWER_MAX_CHARACTERS = 16_000;
+
+function boundedText(message: UIMessage, limit: number) {
+  const text = messageText(message);
+  if (text.length <= limit || message.role !== "assistant") return text.slice(0, limit);
+  const marker = "\n[… respuesta recortada por extensión …]";
+  return text.slice(0, limit - marker.length) + marker;
+}
 
 function messageText(message: UIMessage) {
   const textParts: string[] = [];
@@ -51,7 +59,7 @@ export function compactSupervisorMessages<T extends UIMessage>(
   return messages
     .slice(-maxMessages)
     .map((message) => {
-      const text = messageText(message).slice(0, SUPERVISOR_CHAT_MESSAGE_MAX_CHARACTERS);
+      const text = boundedText(message, SUPERVISOR_CHAT_MESSAGE_MAX_CHARACTERS);
       if (!text) return null;
       return {
         id: message.id,
@@ -69,7 +77,7 @@ export function compactSupervisorMemoryMessages<T extends UIMessage>(
   return messages
     .slice(-maxMessages)
     .map((message) => {
-      const text = messageText(message).slice(0, SUPERVISOR_CHAT_MESSAGE_MAX_CHARACTERS);
+      const text = boundedText(message, message.role === "assistant" ? STORED_ANSWER_MAX_CHARACTERS : SUPERVISOR_CHAT_MESSAGE_MAX_CHARACTERS);
       const parts: unknown[] = text ? [{ type: "text", text }] : [];
       for (const part of message.parts) {
         const action = safeActionPart(part);

@@ -109,7 +109,7 @@ test("la conversación se conserva 48 horas por empresa y operador", () => {
   assert.match(route, /export async function GET/);
   assert.match(route, /export async function DELETE/);
   assert.match(route, /originalMessages: uiMessages/);
-  assert.match(route, /onEnd: async \(\{ messages \}\)/);
+  assert.match(route, /onEnd: async \(\{ responseMessage, isAborted \}\)/);
   assert.match(memory, /SUPERVISOR_MEMORY_HOURS = 48/);
   assert.match(memory, /SUPERVISOR_MEMORY_MAX_MESSAGES = 200/);
   assert.match(memory, /empresa_id = \$1/);

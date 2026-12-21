@@ -15,7 +15,7 @@ import {
 } from "@/lib/order-pricing";
 import { presentationPriceForLine } from "@/lib/presentation-pricing";
 import { parsePagination } from "@/lib/pagination";
-import { dynamicPriceSqlExpression, productMarginCodeExpression } from "@/lib/product-pricing-sql";
+import { dynamicPriceSqlExpression, orderPriceMapJoin, productMarginCodeExpression } from "@/lib/product-pricing-sql";
 import { listPriceLists } from "@/lib/pricing";
 import {
   type OrderStatus,
@@ -1045,19 +1045,7 @@ export async function getOrderFormData(
       LEFT JOIN margenes m
         ON m.empresa_id = p.empresa_id
        AND m.codigo = ${productMarginCodeExpression("p")}
-      LEFT JOIN LATERAL (
-        SELECT jsonb_object_agg(
-          lp.nombre,
-          ${dynamicPriceSqlExpression("1", "ml").trim()}
-        ) AS list_prices
-        FROM listas_precio lp
-        LEFT JOIN margenes_listas ml
-          ON ml.empresa_id = lp.empresa_id
-         AND ml.lista_id = lp.id
-         AND ml.codigo = ${productMarginCodeExpression("p")}
-        WHERE lp.empresa_id = p.empresa_id AND lp.activa = 1
-          AND (lp.blocked_until IS NULL OR lp.blocked_until < CURRENT_DATE)
-      ) price_map ON true
+      ${orderPriceMapJoin()}
       ${orderStockJoins()}
       WHERE p.empresa_id = $1 AND ($3::boolean OR p.active = true)
       ORDER BY p.active DESC, p.name ASC, p.id ASC

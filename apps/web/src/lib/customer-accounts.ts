@@ -34,7 +34,12 @@ export type StatementMovement = {
 export type AccountMovementRow = StatementMovement & { paymentId?: string | null };
 export type StatementLine = StatementMovement & { balance: number };
 export type CustomerStatement = { openingBalance: number; lines: StatementLine[]; finalBalance: number };
-export type OpenCustomerAccount = { clientId: string; name: string; sellerName: string; taxId: string; lastMovementDate: string | null; balance: number; aging: AgingBuckets; overdueDays: number; paymentTermDays: number | null };
+export type OpenCustomerAccount = {
+  clientId: string; name: string; sellerName: string; taxId: string;
+  lastMovementDate: string | null; balance: number; aging: AgingBuckets;
+  overdueDays: number; paymentTermDays: number | null;
+  openDebits?: AgingDebit[];
+};
 export type CustomerStatementResult = {
   customer: { id: string; name: string; taxId: string; sellerName: string };
   statement: CustomerStatement;
@@ -135,7 +140,8 @@ export function computeAgingBuckets(debits: AgingDebit[], creditTotal: number, a
   return computeAccountAging(debits, creditTotal, asOf).aging;
 }
 
-function computeAccountAging(debits: AgingDebit[], creditTotal: number, asOf: string) {
+function computeAccountAging(debits: AgingDebit[], creditTotal: number, asOf: string, includeOpenDebits = false) {
+  const openDebits: AgingDebit[] = [];
   let oldest = 0;
   const buckets: AgingBuckets = { current: 0, d7: 0, d15: 0, d30: 0, d30Plus: 0, overdueTotal: 0 };
   let remainingCredit = Math.max(0, money(creditTotal));
@@ -150,6 +156,7 @@ function computeAccountAging(debits: AgingDebit[], creditTotal: number, asOf: st
     }
     if (outstanding <= 0.005) continue;
 
+    if (includeOpenDebits) openDebits.push({ ...debit, amount: outstanding });
     const overdueDays = daysBetween(debit.dueDate ?? debit.date, asOf);
     if (overdueDays <= 0) {
       buckets.current = money(buckets.current + outstanding);
@@ -162,7 +169,7 @@ function computeAccountAging(debits: AgingDebit[], creditTotal: number, asOf: st
       buckets.overdueTotal = money(buckets.overdueTotal + outstanding);
     }
   }
-  return { aging: buckets, overdueDays: oldest };
+  return { aging: buckets, overdueDays: oldest, ...(includeOpenDebits ? { openDebits } : {}) };
 }
 
 export function buildCustomerStatement(
@@ -229,7 +236,7 @@ const OPEN_SALES_FOR_AGING_SQL = `
 
 export async function listOpenCustomerAccounts(
   companyId: number,
-  options: { query?: string | null; sellerNames?: string[] | null; customerIds?: string[] | null; includeSettled?: boolean } = {},
+  options: { query?: string | null; sellerNames?: string[] | null; customerIds?: string[] | null; includeSettled?: boolean; includeOpenDebits?: boolean } = {},
 ): Promise<{ accounts: OpenCustomerAccount[]; totals: { debit: number; credit: number } }> {
   const params: unknown[] = [companyId];
   const filters = [
@@ -273,7 +280,8 @@ export async function listOpenCustomerAccounts(
                MAX(c.payment_term_days) AS payment_term_days,
                COALESCE(SUM(m.debit), 0) AS total_debit,
                COALESCE(SUM(m.credit), 0) AS total_credit,
-               COALESCE(JSON_AGG(JSON_BUILD_OBJECT('amount', m.debit, 'date', m.movement_date::text, 'due', ${DUE_DATE_SQL}))
+               COALESCE(JSON_AGG(JSON_BUILD_OBJECT('amount', m.debit, 'date', m.movement_date::text, 'due', ${DUE_DATE_SQL})
+                 ORDER BY m.movement_date, m.id)
                  FILTER (WHERE m.debit > 0), '[]'::json) AS debits
         FROM current_account_movements m
         LEFT JOIN sales s ON s.id = m.sale_id AND s.empresa_id = m.empresa_id
@@ -333,7 +341,7 @@ export async function listOpenCustomerAccounts(
       lastMovementDate: row.last_movement,
       balance,
       paymentTermDays: row.payment_term_days ?? null,
-      ...computeAccountAging(saleDebits ?? debits, saleDebits ? 0 : Number(row.total_credit), today),
+      ...computeAccountAging(saleDebits ?? debits, saleDebits ? 0 : Number(row.total_credit), today, options.includeOpenDebits),
     };
   });
 

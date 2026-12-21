@@ -17,6 +17,7 @@ function toolLabel(toolName: string) {
     getCustomerInvoices: "Buscando facturas", getInvoiceByNumber: "Buscando comprobante fiscal",
     getCustomerProductPattern: "Analizando patrón de compra", getOperationalSnapshot: "Revisando pendientes",
     getWorkPriorities: "Preparando tus prioridades", getSalesMetrics: "Calculando ventas",
+    getReceivables: "Calculando saldos y vencimientos", getCustomerOrderPrices: "Cotizando con la lista del cliente",
     getErpGuide: "Buscando la pantalla correcta", searchCompanyManual: "Consultando el manual Starlim",
     getCleaningAdvice: "Analizando la solución de limpieza", proposeReminder: "Preparando recordatorio",
     proposeProspect: "Preparando prospecto",
