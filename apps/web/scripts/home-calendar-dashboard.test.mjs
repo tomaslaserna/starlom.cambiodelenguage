@@ -16,8 +16,10 @@ test("Inicio prioriza métricas, calendario mensual y detalle operativo", () => 
   assert.match(home, /<HomeMonthCalendar/);
   assert.match(home, /listCalendarActivities/);
   assert.match(home, /view: "overdue"/);
-  assert.match(home, /scheduledTodayActivities/);
+  assert.match(home, /todayVisible/);
   assert.match(home, /activity\.dueAt \|\| activity\.remindAt \|\| activity\.startsAt/);
+  assert.match(home, /HomeCalendarRail/);
+  assert.match(home, /DetailedAgenda/);
   assert.match(home, /searchParams/);
   assert.doesNotMatch(home, /Accesos rápidos|ButtonLink|sessionAllows|Pizarr[oó]n|boardNotes|listBoardNotes/);
 
@@ -30,7 +32,8 @@ test("Inicio prioriza métricas, calendario mensual y detalle operativo", () => 
   assert.match(calendar, /data-mobile-month-agenda/);
   assert.match(calendar, /rows\.slice\(0, 3\)/);
   assert.match(calendar, /\+\{rows\.length - 3\} más/);
-  assert.match(calendar, /\/calendar\?activity=/);
+  assert.match(calendar, /calendarView=/);
+  assert.doesNotMatch(calendar, /\/calendar\?/);
 });
 test("Pizarrón queda retirado del código activo sin tocar migraciones históricas", () => {
   for (const path of [

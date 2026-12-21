@@ -459,8 +459,9 @@ test("orders lifecycle delivers loaded orders directly and opens collection only
   assert.match(ordersPage, /href="\/orders\/new"[\s\S]*Cargar pedido/);
 
   const homePage = read("apps/web/src/app/page.tsx");
-  assert.match(homePage, /listTasks/);
-  assert.match(homePage, /Recordatorios y tareas/);
+  assert.match(homePage, /listCalendarActivities/);
+  assert.match(homePage, /HomeCalendarRail/);
+  assert.match(homePage, /Tu agenda operativa, prioridades y tareas del equipo/);
   assert.match(homePage, /Pendientes para vos/);
   assert.doesNotMatch(homePage, /getAdminMetrics|ShortcutList|Panel ERP|commercialShortcuts|financeShortcuts|dataShortcuts/);
 
@@ -762,8 +763,9 @@ test("Escritorio is listed first in the Inicio menu and links to the home page",
   assert.match(navigation, /href: "\/",\s*label: "Escritorio",\s*active: "home",/);
   assert.match(
     navigation,
-    /label: "Inicio"[\s\S]*groups: \[[\s\S]*groupByLabel\("Escritorio"\)[\s\S]*groupByLabel\("LA TIRRA ia\.1\.1"\)[\s\S]*groupByLabel\("Calendario"\)[\s\S]*groupByLabel\("Banco"\)[\s\S]*\]/,
+    /label: "Inicio"[\s\S]*groups: \[[\s\S]*groupByLabel\("Escritorio"\)[\s\S]*groupByLabel\("LA TIRRA ia\.1\.1"\)[\s\S]*groupByLabel\("Banco"\)[\s\S]*\]/,
   );
+  assert.doesNotMatch(navigation, /href: "\/calendar", label: "Calendario"/);
 });
 
 test("Caja is unified into the Treasury view without deleting the rollback screen", () => {
@@ -843,7 +845,6 @@ test("form controls tolerate browser extension attributes during hydration", () 
     "apps/web/src/app/orders/page.tsx",
     "apps/web/src/app/orders/new/order-confirmation-preview.tsx",
     "apps/web/src/app/orders/new/order-entry-fields.tsx",
-    "apps/web/src/app/page.tsx",
     "apps/web/src/app/pricing/offers/page.tsx",
     "apps/web/src/app/purchases/page.tsx",
     "apps/web/src/app/treasury/movements/page.tsx",
@@ -861,11 +862,11 @@ test("Mensajería interna queda retirada de la experiencia visible", () => {
   assert.doesNotMatch(navigation, /href: "\/messages"|label: "Mensajes"|badge: "messages"/);
   assert.doesNotMatch(modulePage, /MessageNotifier|MessageNotifications/);
   assert.doesNotMatch(presence, /href=\{`\/messages/);
-  assert.match(home, /InicioTabs/);
-  assert.match(home, /label: "Delegadas"/);
+  assert.match(home, /HomeCalendarRail/);
+  assert.match(home, /label="Delegadas abiertas"/);
   assert.match(home, /label="Para hoy"/);
   assert.doesNotMatch(home, /Pizarr[oó]n|boardNotes/);
-  assert.match(home, /Delegada a \$\{task\.assignedTo\}/);
+  assert.match(home, /delegatedOpen/);
 });
 
 test("Pedidos concentra carga y registro en un único módulo visible", () => {
@@ -901,7 +902,7 @@ test("reported ERP controls keep consistent spacing, dates, menus, and whole qua
   const salesPage = read("apps/web/src/app/sales/page.tsx");
 
   assert.doesNotMatch(home, /eyebrow="Inicio"/);
-  assert.match(home, /formatDateTime\(task\.deadline\)/);
+  assert.match(home, /formatDateTime\(time\)/);
   assert.match(calendar, /America\/Argentina\/Cordoba/);
   assert.match(calendar, /localTime\(time\)/);
   assert.doesNotMatch(calendar, /min-w-\[820px\]/);

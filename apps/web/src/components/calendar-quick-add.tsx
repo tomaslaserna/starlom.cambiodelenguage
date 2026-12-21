@@ -273,7 +273,7 @@ export function CalendarQuickAdd() {
               </form>
             ) : null}
 
-            {state === "success" ? <div className="mt-8 rounded-2xl border border-emerald-200 bg-emerald-50 p-5"><h3 className="text-lg font-black text-emerald-900">Listo, quedó agendado</h3><p className="mt-1 text-sm font-medium text-emerald-800">Podés verlo y administrarlo desde Calendario.</p><Button className="mt-4" onClick={closeDrawer} type="button">Cerrar</Button></div> : null}
+            {state === "success" ? <div className="mt-8 rounded-2xl border border-emerald-200 bg-emerald-50 p-5"><h3 className="text-lg font-black text-emerald-900">Listo, quedó agendado</h3><p className="mt-1 text-sm font-medium text-emerald-800">Podés verlo y administrarlo desde Inicio.</p><Button className="mt-4" onClick={closeDrawer} type="button">Cerrar</Button></div> : null}
             <p aria-live="polite" className="mt-4 min-h-5 text-sm font-bold text-[#475569]">{message}</p>
           </section>
         </div>

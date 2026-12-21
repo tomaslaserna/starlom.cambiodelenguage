@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { calendarPeriod, shiftCalendarAnchor } from "@/app/calendar/calendar-period";
 import { Card, cn } from "@/components/ui";
-import type { CalendarActivity } from "@/lib/calendar-activities";
+import type { CalendarActivity, CalendarActivityView } from "@/lib/calendar-activities";
 import { BUSINESS_TIME_ZONE } from "@/lib/timezone";
 
 const WEEKDAYS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
@@ -39,17 +39,27 @@ function monthLabel(anchor: string) {
   return monthFormatter.format(new Date(`${anchor.slice(0, 7)}-01T12:00:00Z`));
 }
 
-function monthHref(anchor: string) {
-  return `/?month=${anchor}`;
+function monthHref(anchor: string, calendarView: CalendarActivityView) {
+  return `/?month=${anchor}&calendarView=${calendarView}`;
+}
+
+function dayHref(date: string, anchor: string) {
+  return `/?month=${anchor}&calendarView=upcoming&day=${date}`;
+}
+
+function activityHref(activity: CalendarActivity, anchor: string, calendarView: CalendarActivityView) {
+  return activity.href ?? `/?month=${anchor}&calendarView=${calendarView}&activity=${activity.id}`;
 }
 
 function mobileDateLabel(date: string) {
   return mobileDateFormatter.format(new Date(`${date}T12:00:00Z`));
 }
 
-export function HomeMonthCalendar({ activities, anchor, today }: {
+export function HomeMonthCalendar({ activities, anchor, calendarView, selectedDay, today }: {
   activities: CalendarActivity[];
   anchor: string;
+  calendarView: CalendarActivityView;
+  selectedDay?: string;
   today: string;
 }) {
   const period = calendarPeriod("month", anchor);
@@ -69,10 +79,10 @@ export function HomeMonthCalendar({ activities, anchor, today }: {
           <h2 className="mt-1 capitalize text-xl font-black text-[#0f172a]">{monthLabel(anchor)}</h2>
         </div>
         <nav aria-label="Navegar meses" className="flex items-center gap-2">
-          <Link className="rounded-lg border border-[#d9e2ef] bg-white px-3 py-2 text-sm font-black text-[#475569] hover:border-[#2563eb] hover:text-[#1d4ed8]" href={monthHref(shiftCalendarAnchor("month", anchor, -1))}>
+          <Link className="rounded-lg border border-[#d9e2ef] bg-white px-3 py-2 text-sm font-black text-[#475569] hover:border-[#2563eb] hover:text-[#1d4ed8]" href={monthHref(shiftCalendarAnchor("month", anchor, -1), calendarView)}>
             Anterior
           </Link>
-          <Link className="rounded-lg border border-[#d9e2ef] bg-white px-3 py-2 text-sm font-black text-[#475569] hover:border-[#2563eb] hover:text-[#1d4ed8]" href={monthHref(shiftCalendarAnchor("month", anchor, 1))}>
+          <Link className="rounded-lg border border-[#d9e2ef] bg-white px-3 py-2 text-sm font-black text-[#475569] hover:border-[#2563eb] hover:text-[#1d4ed8]" href={monthHref(shiftCalendarAnchor("month", anchor, 1), calendarView)}>
             Siguiente
           </Link>
         </nav>
@@ -90,6 +100,7 @@ export function HomeMonthCalendar({ activities, anchor, today }: {
               const rows = byDate.get(date) ?? [];
               const outsideMonth = !date.startsWith(activeMonth);
               const isToday = date === today;
+              const isSelected = date === selectedDay;
               return (
                 <Link
                   aria-label={`${mobileDateLabel(date)}${rows.length ? `, ${rows.length} actividades` : ""}`}
@@ -97,8 +108,9 @@ export function HomeMonthCalendar({ activities, anchor, today }: {
                     "relative flex min-h-12 items-center justify-center bg-white p-1 text-sm font-black",
                     outsideMonth && "bg-[#f8fafc] text-[#b5c0cf]",
                     isToday && "bg-[#eef4ff] text-[#1d4ed8]",
+                    isSelected && "z-10 ring-2 ring-inset ring-[#1769e8]",
                   )}
-                  href={`/calendar?view=upcoming&mode=agenda&from=${date}T00%3A00%3A00-03%3A00&to=${date}T23%3A59%3A59-03%3A00`}
+                  href={dayHref(date, anchor)}
                   key={date}
                 >
                   <span className={cn("flex h-7 w-7 items-center justify-center rounded-full", isToday && "bg-[#2563eb] text-white")}>{Number(date.slice(8, 10))}</span>
@@ -124,7 +136,7 @@ export function HomeMonthCalendar({ activities, anchor, today }: {
                           ? "bg-[#fff7ed] text-[#b54708]"
                           : "bg-[#eef4ff] text-[#1d4ed8]",
                     )}
-                    href={row.href ?? `/calendar?activity=${row.id}`}
+                    href={activityHref(row, anchor, calendarView)}
                     key={row.id}
                   >
                     {row.title}
@@ -150,13 +162,14 @@ export function HomeMonthCalendar({ activities, anchor, today }: {
               const rows = byDate.get(date) ?? [];
               const outsideMonth = !date.startsWith(activeMonth);
               const isToday = date === today;
+              const isSelected = date === selectedDay;
               return (
-                <section className={cn("min-h-32 bg-white p-2.5", outsideMonth && "bg-[#f8fafc]")} key={date}>
+                <section className={cn("min-h-24 bg-white p-2", outsideMonth && "bg-[#f8fafc]", isSelected && "relative z-10 ring-2 ring-inset ring-[#1769e8]")} key={date}>
                   <div className="flex items-center justify-between gap-2">
-                    <span className={cn(
+                    <Link className={cn(
                       "inline-flex h-7 min-w-7 items-center justify-center rounded-full px-1 text-sm font-black",
                       isToday ? "bg-[#2563eb] text-white" : outsideMonth ? "text-[#94a3b8]" : "text-[#334155]",
-                    )}>{Number(date.slice(8, 10))}</span>
+                    )} href={dayHref(date, anchor)}>{Number(date.slice(8, 10))}</Link>
                     {rows.length ? <span className="text-[11px] font-bold text-[#94a3b8]">{rows.length}</span> : null}
                   </div>
                   <div className="mt-1.5 grid gap-1">
@@ -170,7 +183,7 @@ export function HomeMonthCalendar({ activities, anchor, today }: {
                               ? "bg-[#fff7ed] text-[#b54708] hover:bg-[#ffead5]"
                               : "bg-[#eef4ff] text-[#1d4ed8] hover:bg-[#dbeafe]",
                         )}
-                        href={row.href ?? `/calendar?activity=${row.id}`}
+                        href={activityHref(row, anchor, calendarView)}
                         key={row.id}
                         title={row.title}
                       >
@@ -178,7 +191,7 @@ export function HomeMonthCalendar({ activities, anchor, today }: {
                       </Link>
                     ))}
                     {rows.length > 3 ? (
-                      <Link className="px-2 text-xs font-black text-[#64748b] hover:text-[#1d4ed8]" href={`/calendar?view=upcoming&mode=agenda&from=${date}T00%3A00%3A00-03%3A00&to=${date}T23%3A59%3A59-03%3A00`}>
+                      <Link className="px-2 text-xs font-black text-[#64748b] hover:text-[#1d4ed8]" href={dayHref(date, anchor)}>
                         +{rows.length - 3} más
                       </Link>
                     ) : null}

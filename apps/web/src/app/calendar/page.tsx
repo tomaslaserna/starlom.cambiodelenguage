@@ -1,6 +1,7 @@
 import { CalendarWorkspace } from "@/app/calendar/calendar-workspace";
 import { calendarPeriod } from "@/app/calendar/calendar-period";
 import { ModulePage } from "@/components/module-page";
+import { redirect } from "next/navigation";
 import { normalizeRole, requireStaffSession } from "@/lib/auth";
 import {
   listCalendarActivities,
@@ -33,6 +34,21 @@ export default async function CalendarPage({
 }) {
   const session = await requireStaffSession();
   const params = await searchParams;
+  if (!crmMode) {
+    const legacy = new URLSearchParams();
+    const calendarView = single(params.view) ?? "today";
+    legacy.set("calendarView", VIEWS.has(calendarView as CalendarActivityView) ? calendarView : "today");
+    const anchor = single(params.anchor);
+    if (anchor) legacy.set("month", anchor);
+    const from = single(params.from);
+    const day = from?.match(/^(\d{4}-\d{2}-\d{2})/)?.[1];
+    if (day) legacy.set("day", day);
+    for (const key of ["activity", "search", "assignee"] as const) {
+      const value = single(params[key]);
+      if (value) legacy.set(key, value);
+    }
+    redirect(`/?${legacy.toString()}`);
+  }
   const requestedView = single(params.view) as CalendarActivityView | undefined;
   const canViewTeam = ["administrador", "jefe"].includes(normalizeRole(session.role));
   const view = VIEWS.has(requestedView ?? "today") && (requestedView !== "team" || canViewTeam)

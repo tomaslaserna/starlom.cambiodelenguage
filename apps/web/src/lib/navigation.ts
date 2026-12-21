@@ -221,7 +221,6 @@ export const navigationGroups: NavigationGroup[] = [
     active: "employees",
     permission: EMPLOYEES_READ_PERMISSION,
   },
-  { href: "/calendar", label: "Calendario", active: "calendar", badge: "tasks" },
   { href: "/bank", label: "Banco", active: "bank" },
   { href: "/supervisor-lab", label: "LA TIRRA ia.1.1", active: "supervisor-lab", permission: CRM_READ_PERMISSION },
   {
@@ -255,7 +254,6 @@ export const navigationSections: NavigationSection[] = [
     groups: [
       groupByLabel("Escritorio"),
       groupByLabel("LA TIRRA ia.1.1"),
-      groupByLabel("Calendario"),
       groupByLabel("Banco"),
     ],
   },

@@ -1,140 +1,16 @@
-import { ModulePage } from "@/components/module-page";
-import { PwaInstallCard } from "@/components/pwa-install-card";
-import {
-  AppIcon,
-  Button,
-  Card,
-  EmptyState,
-  StatCard,
-  StatusBadge,
-  type StatusBadgeTone,
-} from "@/components/ui";
-import { completeCalendarTaskAction } from "@/app/calendar/actions";
+import Link from "next/link";
+import { HomeCalendarRail } from "@/app/home-calendar-rail";
 import { calendarPeriod } from "@/app/calendar/calendar-period";
 import { HomeMonthCalendar } from "@/app/home-month-calendar";
-import { InicioTabs } from "@/app/inicio-tabs";
-import { requireStaffSession } from "@/lib/auth";
-import { listCalendarActivities } from "@/lib/calendar-activities";
+import { ModulePage } from "@/components/module-page";
+import { PwaInstallCard } from "@/components/pwa-install-card";
+import { AppIcon, Card, StatCard, StatusBadge } from "@/components/ui";
+import { normalizeRole, requireStaffSession } from "@/lib/auth";
+import { listCalendarActivities, type CalendarActivity, type CalendarActivityView } from "@/lib/calendar-activities";
 import { formatDateTime } from "@/lib/format";
-import { listTasks } from "@/lib/tasks";
 import { localDateIso } from "@/lib/timezone";
 
-type TaskList = Awaited<ReturnType<typeof listTasks>>;
-type PendingTask = TaskList["personal"][number] | TaskList["received"][number];
-type AssignedTask = TaskList["assigned"][number];
-
-function statusTone(status: string): StatusBadgeTone {
-  const normalized = status.toLowerCase();
-  if (normalized.includes("venc")) return "danger";
-  if (normalized.includes("urgent")) return "danger";
-  if (normalized.includes("alta")) return "warning";
-  if (normalized.includes("complet")) return "success";
-  return "neutral";
-}
-
-function priorityTone(priority: string): StatusBadgeTone {
-  const normalized = priority.toLowerCase();
-  if (normalized === "urgente") return "danger";
-  if (normalized === "alta") return "warning";
-  return "neutral";
-}
-
-// Vencidos primero, luego urgente, alta y el resto.
-function urgencyRank(task: PendingTask): number {
-  if (task.status.toLowerCase().includes("venc")) return 0;
-  const priority = task.priority.toLowerCase();
-  if (priority === "urgente") return 1;
-  if (priority === "alta") return 2;
-  return 3;
-}
-
-function TaskCompletionForm({ id }: { id: string }) {
-  return (
-    <form action={completeCalendarTaskAction} className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
-      <input name="id" type="hidden" value={id} />
-      <input
-        className="min-h-10 min-w-0 rounded-[8px] border border-[#d9e2ef] bg-white px-3 text-sm font-medium text-[#0f172a] shadow-[var(--shadow-xs)] outline-none transition-colors placeholder:text-[#94a3b8] focus:border-[#2563eb]"
-        name="message"
-        placeholder="Nota de cierre"
-        suppressHydrationWarning
-      />
-      <Button size="sm" type="submit">
-        Completar
-      </Button>
-    </form>
-  );
-}
-
-function PendingTaskCard({ task, type }: { task: PendingTask; type: "recordatorio" | "tarea" }) {
-  const assignedBy = "assignedBy" in task ? task.assignedBy : "";
-
-  return (
-    <article className="rounded-[10px] border border-[#d9e2ef] bg-white p-4 shadow-[0_8px_22px_rgba(15,23,42,0.045)]">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <StatusBadge tone={type === "tarea" ? "accent" : "info"}>{type === "tarea" ? "Tarea" : "Recordatorio"}</StatusBadge>
-            <StatusBadge tone={priorityTone(task.priority)}>{task.priority}</StatusBadge>
-            <StatusBadge tone={statusTone(task.status)}>{task.status}</StatusBadge>
-          </div>
-          <h2 className="erp-text-title-sm mt-3 font-black text-[#0f172a]">{task.title}</h2>
-          {task.description ? (
-            <p className="erp-text-body-sm mt-1 font-medium text-[#475569]">{task.description}</p>
-          ) : null}
-        </div>
-        <div className="shrink-0 text-right">
-          <div className="erp-text-caption font-black uppercase text-[#64748b]">Vence</div>
-          <div className="erp-text-body-sm mt-1 whitespace-nowrap font-black text-[#0f172a]">
-            {formatDateTime(task.deadline)}
-          </div>
-        </div>
-      </div>
-
-      {assignedBy ? (
-        <p className="erp-text-caption mt-3 font-semibold text-[#64748b]">Asignada por {assignedBy}</p>
-      ) : null}
-
-      <details className="group/complete mt-3">
-        <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-sm font-bold text-[#2563eb] hover:underline">
-          <span className="transition-transform group-open/complete:rotate-90">›</span> Completar
-        </summary>
-        <TaskCompletionForm id={task.id} />
-      </details>
-    </article>
-  );
-}
-
-function AssignedTaskRow({ task }: { task: AssignedTask }) {
-  return (
-    <li className="border-t border-[#e5ebf4] px-5 py-4 first:border-t-0">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="erp-text-body-sm break-words font-black text-[#0f172a]">{task.title}</div>
-          {task.description ? (
-            <p className="erp-text-caption mt-1 whitespace-pre-wrap break-words font-medium text-[#475569]">
-              {task.description}
-            </p>
-          ) : null}
-        </div>
-        <div className="flex shrink-0 flex-wrap gap-2">
-          <StatusBadge tone={priorityTone(task.priority)}>{task.priority}</StatusBadge>
-          <StatusBadge tone={statusTone(task.status)}>{task.status}</StatusBadge>
-        </div>
-      </div>
-      <div className="erp-text-caption mt-3 flex flex-wrap gap-x-5 gap-y-1 font-semibold text-[#64748b]">
-        <span>{task.assignedTo ? `Delegada a ${task.assignedTo}` : "Sin asignacion"}</span>
-        <span>Vence: {formatDateTime(task.deadline)}</span>
-        <span>Creada: {formatDateTime(task.createdAt)}</span>
-      </div>
-      {task.completionMessage ? (
-        <div className="erp-text-caption mt-2 rounded-md bg-[#f1f5f9] px-3 py-2 font-medium text-[#475569]">
-          Respuesta: {task.completionMessage}
-        </div>
-      ) : null}
-    </li>
-  );
-}
-
+const CALENDAR_VIEWS = new Set<CalendarActivityView>(["today", "upcoming", "team", "overdue", "history"]);
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 function single(value: string | string[] | undefined) {
@@ -145,84 +21,111 @@ function monthAnchor(value: string | undefined, today: string) {
   return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : today;
 }
 
+function viewFrom(value: string | undefined, canViewTeam: boolean): CalendarActivityView {
+  const requested = (value || "today") as CalendarActivityView;
+  if (!CALENDAR_VIEWS.has(requested)) return "today";
+  return requested === "team" && !canViewTeam ? "today" : requested;
+}
+
+function activityTime(activity: CalendarActivity) {
+  return activity.dueAt || activity.remindAt || activity.startsAt;
+}
+
+function agendaTone(activity: CalendarActivity) {
+  if (activity.timingState === "overdue") return "danger" as const;
+  if (activity.priority === "urgent") return "warning" as const;
+  if (activity.kind === "system") return "info" as const;
+  return "accent" as const;
+}
+
+function DetailedAgenda({ activities }: { activities: CalendarActivity[] }) {
+  const visible = activities.filter(activityTime).slice(0, 12);
+  return (
+    <Card className="overflow-hidden p-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e5ebf4] px-4 py-4 sm:px-5">
+        <div>
+          <p className="erp-text-caption font-bold uppercase tracking-wide text-[#64748b]">Detalle de agenda</p>
+          <h2 className="mt-1 text-xl font-black text-[#0f172a]">Próximos compromisos</h2>
+        </div>
+        <Link className="text-sm font-black text-[#1769e8] hover:underline" href="/?calendarView=upcoming">Ver todos</Link>
+      </div>
+      {visible.length ? (
+        <div className="divide-y divide-[#e8edf4]">
+          {visible.map((activity) => {
+            const time = activityTime(activity)!;
+            return (
+              <article className="grid gap-3 px-4 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:px-5" key={activity.id}>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StatusBadge tone={agendaTone(activity)}>{activity.kind === "system" ? "Sistema" : activity.assigneeProfileId ? "Delegada" : "Personal"}</StatusBadge>
+                    <Link className="truncate font-black text-[#13213a] hover:text-[#1769e8]" href={activity.href ?? `/?calendarView=upcoming&activity=${activity.id}`}>{activity.title}</Link>
+                  </div>
+                  {activity.description ? <p className="mt-1 line-clamp-1 text-sm font-medium text-[#64748b]">{activity.description}</p> : null}
+                </div>
+                <div className="text-sm font-black text-[#33445f] sm:text-right">
+                  {formatDateTime(time)}
+                  <span className="mt-0.5 block text-xs font-semibold text-[#7b8799]">{activity.assigneeName || activity.ownerName || "Sin responsable"}</span>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      ) : <div className="px-5 py-10 text-center text-sm font-semibold text-[#64748b]">No hay compromisos próximos.</div>}
+    </Card>
+  );
+}
+
 export default async function Home({ searchParams = Promise.resolve({}) }: { searchParams?: SearchParams }) {
   const session = await requireStaffSession();
   const params = await searchParams;
   const today = localDateIso();
   const anchor = monthAnchor(single(params.month), today);
+  const selectedDay = single(params.day);
   const period = calendarPeriod("month", anchor);
-  const [tasks, monthActivities, todayActivities, overdueActivities] = await Promise.all([
-    listTasks(session),
-    listCalendarActivities(session, {
-      view: "upcoming",
-      from: `${period.start}T00:00:00-03:00`,
-      to: `${period.end}T23:59:59-03:00`,
-      limit: 250,
-    }),
+  const canViewTeam = ["administrador", "jefe"].includes(normalizeRole(session.role));
+  const view = viewFrom(single(params.calendarView), canViewTeam);
+  const selectedFilters = {
+    view,
+    activityId: single(params.activity),
+    search: single(params.search),
+    assigneeProfileId: single(params.assignee),
+    ...(selectedDay && /^\d{4}-\d{2}-\d{2}$/.test(selectedDay)
+      ? { from: `${selectedDay}T00:00:00-03:00`, to: `${selectedDay}T23:59:59-03:00` }
+      : {}),
+    limit: 250,
+  };
+
+  const [monthActivities, todayActivities, overdueActivities, upcomingActivities, selectedActivities] = await Promise.all([
+    listCalendarActivities(session, { view: "upcoming", from: `${period.start}T00:00:00-03:00`, to: `${period.end}T23:59:59-03:00`, limit: 250 }),
     listCalendarActivities(session, { view: "today", limit: 250 }),
     listCalendarActivities(session, { view: "overdue", limit: 250 }),
+    listCalendarActivities(session, { view: "upcoming", limit: 250 }),
+    listCalendarActivities(session, selectedFilters),
   ]);
-  const pendingTasks = [...tasks.personal, ...tasks.received].sort((a, b) => urgencyRank(a) - urgencyRank(b));
-  const openAssignedTasks = tasks.assigned;
-  const scheduledTodayActivities = todayActivities.filter((activity) => activity.dueAt || activity.remindAt || activity.startsAt);
+
+  const todayVisible = todayActivities.filter(activityTime);
+  const pendingMine = [...overdueActivities, ...upcomingActivities]
+    .filter((activity, index, rows) => rows.findIndex((candidate) => candidate.id === activity.id) === index);
+  const delegatedOpen = pendingMine.filter((activity) =>
+    activity.creatorProfileId === session.userId && activity.assigneeProfileId && activity.assigneeProfileId !== session.userId,
+  );
 
   return (
-    <ModulePage
-      active="home"
-      description="Recordatorios y tareas pendientes."
-      session={session}
-      title="Inicio"
-    >
+    <ModulePage active="home" description="Tu agenda operativa, prioridades y tareas del equipo en un solo lugar." session={session} title="Inicio">
       <div className="grid gap-4">
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard icon={<AppIcon className="h-5 w-5" name="calendar" />} label="Para hoy" tone="success" value={scheduledTodayActivities.length} />
-          <StatCard icon={<AppIcon className="h-5 w-5" name="warning" />} label="Vencidas" tone="danger" value={overdueActivities.length} />
-          <StatCard icon={<AppIcon className="h-5 w-5" name="clock" />} label="Pendientes para vos" tone="accent" value={pendingTasks.length} />
-          <StatCard icon={<AppIcon className="h-5 w-5" name="units" />} label="Delegadas abiertas" tone="info" value={openAssignedTasks.length} />
+          <StatCard className="!min-h-[6rem]" icon={<AppIcon className="h-5 w-5" name="calendar" />} label="Para hoy" tone="success" value={todayVisible.length} />
+          <StatCard className="!min-h-[6rem]" icon={<AppIcon className="h-5 w-5" name="warning" />} label="Vencidas" tone="danger" value={overdueActivities.length} />
+          <StatCard className="!min-h-[6rem]" icon={<AppIcon className="h-5 w-5" name="clock" />} label="Pendientes para vos" tone="accent" value={pendingMine.length} />
+          <StatCard className="!min-h-[6rem]" icon={<AppIcon className="h-5 w-5" name="units" />} label="Delegadas abiertas" tone="info" value={delegatedOpen.length} />
         </section>
 
-        <HomeMonthCalendar activities={monthActivities} anchor={anchor} today={today} />
+        <section className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)] xl:items-start">
+          <HomeMonthCalendar activities={monthActivities} anchor={anchor} calendarView={view} selectedDay={selectedDay} today={today} />
+          <HomeCalendarRail activities={selectedActivities} canViewTeam={canViewTeam} month={anchor} view={view} />
+        </section>
 
-        <InicioTabs
-          tabs={[
-            {
-              key: "vos",
-              label: "Para vos",
-              count: pendingTasks.length,
-              content:
-                pendingTasks.length === 0 ? (
-                  <EmptyState title="Sin pendientes" description="No hay recordatorios ni tareas abiertas para tu usuario." />
-                ) : (
-                  <div className="grid gap-3 lg:grid-cols-2">
-                    {pendingTasks.map((task) => (
-                      <PendingTaskCard
-                        key={`${"assignedBy" in task ? "tarea" : "recordatorio"}-${task.id}`}
-                        task={task}
-                        type={"assignedBy" in task ? "tarea" : "recordatorio"}
-                      />
-                    ))}
-                  </div>
-                ),
-            },
-            {
-              key: "delegadas",
-              label: "Delegadas",
-              count: openAssignedTasks.length,
-              content:
-                openAssignedTasks.length === 0 ? (
-                  <EmptyState title="Sin tareas delegadas abiertas" description="No hay tareas pendientes asignadas por tu usuario." />
-                ) : (
-                  <Card className="overflow-hidden">
-                    <ul>
-                      {openAssignedTasks.map((task) => (
-                        <AssignedTaskRow key={`delegada-${task.id}`} task={task} />
-                      ))}
-                    </ul>
-                  </Card>
-                ),
-            },
-          ]}
-        />
+        <DetailedAgenda activities={upcomingActivities} />
         <PwaInstallCard />
       </div>
     </ModulePage>
