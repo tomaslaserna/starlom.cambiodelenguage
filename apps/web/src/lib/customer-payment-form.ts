@@ -20,7 +20,7 @@ export async function registerCustomerPaymentFromForm(session: AuthSession, form
     folder: "recibos", namePrefix: `recibo_${session.companyId}_pago`, maxBytes: 3 * 1024 * 1024,
   }) : null;
   try {
-    await registerCustomerPayment(session, { ...input, receiptUrl: uploaded?.url, receiptHash });
+    return await registerCustomerPayment(session, { ...input, receiptUrl: uploaded?.url, receiptHash });
   } catch (error) {
     if (uploaded) {
       // Do not delete evidence if a commit succeeded but its acknowledgement failed.

@@ -266,7 +266,14 @@ export class StarlimPdf {
       const detailTop = boxedTitle && input.title.length > 18 ? 70 : 60;
       this.doc.text(`Nro. ${input.number}`, rightX, top + detailTop, { width: 218, align: "right" });
       this.doc.text(`Fecha ${input.date}`, rightX, top + detailTop + 14, { width: 218, align: "right" });
-      input.extra?.slice(0, 2).forEach((line, index) => {
+      const paymentReceipt = input.code === "X" && input.title.startsWith("Recibo de pago");
+      if (paymentReceipt) {
+        this.doc.font("Helvetica-Bold").fontSize(28).fillColor(COLORS.body);
+        this.doc.text("X", PAGE.width / 2 - 15, top + 6, { width: 30, align: "center" });
+        this.doc.font("Helvetica-Bold").fontSize(9);
+        this.doc.text("DOCUMENTO NO VALIDO COMO FACTURA", PAGE.marginX, top + 105, { width: PAGE.width - PAGE.marginX * 2, align: "center" });
+      }
+      (paymentReceipt ? [] : input.extra)?.slice(0, 2).forEach((line, index) => {
         this.doc.text(line, rightX, top + detailTop + 28 + index * 12, { width: 218, align: "right" });
       });
     }

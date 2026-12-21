@@ -842,6 +842,7 @@ export async function buildPaymentRecordPdf(companyId: number, paymentId: string
   const record = recordResult.rows[0];
   if (!record) throw new ApiError(404, "Registro no encontrado");
 
+  if (["cliente", "cobro"].includes(record.tipo)) return (await import("@/lib/customer-payment-receipt")).buildCustomerPaymentReceiptPdf(companyId, paymentId);
   const isCollection = record.tipo === "cobro";
   const filename = `registro_pago_${paymentId}.pdf`;
   const paymentNumber = `${isCollection ? "RP" : "PG"}-${paymentId.slice(0, 8).toUpperCase()}`;

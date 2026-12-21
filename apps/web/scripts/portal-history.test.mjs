@@ -67,7 +67,7 @@ test("complete source histories are not silently limited and checkout uses unfil
   const source = readFileSync(new URL("../src/app/api/portal/summary/route.ts", import.meta.url), "utf8");
   const ui = readFileSync(new URL("../src/app/portal/portal-app.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(source, /sales\.rows\.reverse\(\)\.slice/);
-  const paymentQuery = source.split("payment_id::text")[1].split("queryWithCompanyContext")[0];
+  const paymentQuery = source.split("p.id::text payment_id")[1].split("queryWithCompanyContext")[0];
   assert.doesNotMatch(paymentQuery, /LIMIT/);
   assert.match(ui, /const payableSales = sales\.filter/);
   assert.match(ui, /complete \? sales : currentOrders/); assert.match(ui, /complete \? payments : currentPayments/);

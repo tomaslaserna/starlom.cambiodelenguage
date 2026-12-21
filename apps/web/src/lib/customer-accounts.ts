@@ -29,6 +29,7 @@ export type StatementMovement = {
   fiscalDocumentId?: string | null;
   fiscalDocumentNumber?: number | null;
   paymentReceiptId?: string | null;
+  paymentId?: string | null;
 };
 export type AccountMovementRow = StatementMovement & { paymentId?: string | null };
 export type StatementLine = StatementMovement & { balance: number };
@@ -499,6 +500,7 @@ export type CustomerPaymentInput = {
   allocations: CustomerPaymentAllocation[];
   receiptUrl?: string;
   receiptHash?: string;
+  payerAccount?: string;
 };
 
 export type CustomerPaymentAllocation = { saleId: string; amount: number };
@@ -1055,7 +1057,9 @@ export function customerPaymentFromBody(body: RequestBody, evidence: { hasValida
     throw new ApiError(400, "El total imputado a los remitos no puede superar el monto recibido");
   }
 
-  return { clientId, amount, date, method, treasuryAccountId, operation, chequeDueDate, notes, allocations };
+  const payerAccount = textField(body, "payerAccount").trim();
+  if (payerAccount.length > 240) throw new ApiError(400, "La cuenta de origen admite hasta 240 caracteres");
+  return { clientId, amount, date, method, treasuryAccountId, operation, chequeDueDate, notes, allocations, payerAccount };
 }
 
 export async function registerCustomerPayment(session: AuthSession, input: CustomerPaymentInput) {
@@ -1094,10 +1098,10 @@ export async function registerCustomerPayment(session: AuthSession, input: Custo
         INSERT INTO payments (
           client_id, payment_date, amount, method, reference, status,
           registered_by, entity_type, entity_name, concept, notes, empresa_id,
-          treasury_account_id, treasury_reference, cheque_due_date, receipt_url
+          treasury_account_id, treasury_reference, cheque_due_date, receipt_url, payer_account
         )
         VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::uuid, 'cliente', $8, $9, $10, $11,
-                $12::bigint, $13, $14::date, $15)
+                $12::bigint, $13, $14::date, $15, $16)
         RETURNING id::text AS id
       `,
       [
@@ -1106,6 +1110,7 @@ export async function registerCustomerPayment(session: AuthSession, input: Custo
         treasuryTarget?.accountId ?? null, input.operation, input.chequeDueDate || null,
         // Legacy payments.receipt_url is NOT NULL DEFAULT ''; no attachment is empty text.
         input.receiptUrl || "",
+        input.payerAccount || "",
       ],
     );
     const paymentId = payment.rows[0].id as string;

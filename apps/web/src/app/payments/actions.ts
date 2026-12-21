@@ -22,16 +22,16 @@ function revalidatePaymentsFlow() {
 }
 
 export type RegisterCustomerPaymentResult =
-  | { ok: true }
+  | { ok: true; receiptUrl?: string }
   | { ok: false; error: string };
 
 export async function registerCustomerPaymentAction(formData: FormData): Promise<RegisterCustomerPaymentResult> {
   try {
     const session = await requireApiSession([COLLECTIONS_CREATE_PERMISSION]);
-    await registerCustomerPaymentFromForm(session, formData);
+    const payment = await registerCustomerPaymentFromForm(session, formData);
     revalidatePaymentsFlow();
     revalidatePath(`/payments/accounts/${String(formData.get("clientId") ?? "")}`);
-    return { ok: true };
+    return { ok: true, ...(payment?.status === "registrado" ? { receiptUrl: `/api/pdfs/payment-records/${payment.id}` } : {}) };
   } catch (error) {
     if (error instanceof ApiError) return { ok: false, error: error.message };
     console.error("[payments] customer payment registration failed", { error });

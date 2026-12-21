@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "test:segment-guide": "node --test scripts/segment-guide.test.mjs",
+    "test:segment-guide": "node --test scripts/customer-payment-receipt.test.mjs scripts/segment-guide.test.mjs",
     "start": "next start",
     "pretest": "npm run test:administration-report && npm run test:sales-pending-delivery && npm run test:quote-pdf-download && npm run test:quote-edit-pricing",
     "lint": "eslint",

@@ -31,6 +31,7 @@ export function RegisterPaymentDialog({ action, customers, treasuryAccounts, def
   const panel = useRef<HTMLDivElement>(null);
   const submitting = useRef(false);
   const [open, setOpen] = useState(false);
+  const [receiptUrl, setReceiptUrl] = useState("");
   const [clientId, setClientId] = useState(defaultCustomerId ?? "");
   const [method, setMethod] = useState<string>(COLLECTION_METHODS[0]);
   const [amount, setAmount] = useState("");
@@ -114,12 +115,14 @@ export function RegisterPaymentDialog({ action, customers, treasuryAccounts, def
         setError(result.error);
         return;
       }
+      setReceiptUrl(result.receiptUrl || "");
       setOpen(false);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "No se pudo guardar. Revisá la cuenta antes de reintentar."); }
     finally { submitting.current = false; setPending(false); }
   }
 
   return <>
+    {receiptUrl ? <a className="inline-flex min-h-10 items-center px-3 text-sm font-bold text-blue-700" href={receiptUrl} target="_blank" rel="noreferrer">Recibo del pago registrado ↗</a> : null}
     <Button className={triggerClassName} onClick={() => { clearSelection(defaultCustomerId ?? ""); setOpen(true); }} size="sm" type="button">{triggerLabel}</Button>
     {open ? <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-5">
       <button type="button" aria-label="Cerrar panel de registro" className="absolute inset-0 cursor-default bg-slate-950/40 backdrop-blur-[2px]" onClick={close} disabled={pending} />
@@ -195,6 +198,7 @@ export function RegisterPaymentDialog({ action, customers, treasuryAccounts, def
                   })}</div>
                   {!loading && selected.length === 0 && clientId ? <p className="mt-3 rounded-lg bg-emerald-50 px-3 py-2.5 text-xs leading-relaxed text-emerald-800">Sin remitos seleccionados: el importe completo quedará como saldo a favor.</p> : null}
                 </section>
+                {method !== "efectivo" ? <Field htmlFor={`${id}-payer-account`} label="Cuenta de origen del cliente (opcional)"><Input id={`${id}-payer-account`} name="payerAccount" maxLength={240} placeholder="Banco / alias y titular, si se conoce" /></Field> : null}
                 <details className="border-t border-slate-100 pt-5"><summary className="cursor-pointer text-xs font-medium text-slate-500">Agregar una nota o aclaración (opcional)</summary><label className="sr-only" htmlFor={`${id}-notes`}>Notas</label><textarea id={`${id}-notes`} name="notes" rows={2} className="mt-3 w-full rounded-xl border border-slate-200 p-3 text-sm" placeholder="Detalle adicional del pago…" /></details>
               </div>
               <aside aria-label="Resumen del pago" className="border-t border-slate-100 bg-slate-50/60 p-5 sm:p-7 lg:border-l lg:border-t-0 lg:p-5"><div className="lg:sticky lg:top-5">

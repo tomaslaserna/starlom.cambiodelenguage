@@ -43,12 +43,12 @@ export function PortalAccountStatement({ clientId, accessToken, updatedAt, onHis
 
   useEffect(() => () => { downloadRequest.current?.abort(); }, []);
 
-  async function download(full: boolean) {
+  async function download(full: boolean, paymentId?: string, attachment = false) {
     if (downloadRequest.current) return;
     const controller = new AbortController(); downloadRequest.current = controller;
     setDownloading(true); setDownloadError("");
     try {
-      const response = await fetch(`/api/portal/documents/accounts/${encodeURIComponent(clientId)}${full ? "?history=completo" : ""}`, {
+      const response = await fetch(paymentId ? `/api/portal/documents/payments/${encodeURIComponent(paymentId)}${attachment ? "?attachment=1" : ""}` : `/api/portal/documents/accounts/${encodeURIComponent(clientId)}${full ? "?history=completo" : ""}`, {
         headers: { authorization: `Bearer ${accessToken}` }, cache: "no-store", signal: controller.signal,
       });
       if (!response.ok) {
@@ -59,7 +59,7 @@ export function PortalAccountStatement({ clientId, accessToken, updatedAt, onHis
       if (controller.signal.aborted) return;
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a"); anchor.href = url;
-      anchor.download = `estado_cuenta_${clientId}_${full ? "completo" : "actual"}.pdf`;
+      anchor.download = paymentId ? `${attachment ? "comprobante" : "recibo_pago"}_${paymentId}${attachment ? "" : ".pdf"}` : `estado_cuenta_${clientId}_${full ? "completo" : "actual"}.pdf`;
       anchor.click(); window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
     } catch (cause) {
       if (!controller.signal.aborted) setDownloadError(cause instanceof Error ? cause.message : "No pudimos descargar el PDF");
@@ -95,7 +95,7 @@ export function PortalAccountStatement({ clientId, accessToken, updatedAt, onHis
             const display = statementMovementPresentation(item);
             return <DataTableRow key={item.id}>
               <DataTableCell className="whitespace-nowrap text-xs text-[#64748b]">{formatDate(item.date)}</DataTableCell>
-              <DataTableCell><span className="font-bold">{display.title}</span><details className="mt-1 text-xs text-[#64748b]"><summary className="cursor-pointer">Ver detalle</summary><p className="mt-2 max-w-lg whitespace-pre-wrap break-words">{item.description}</p></details></DataTableCell>
+              <DataTableCell><span className="font-bold">{display.title}</span><details className="mt-1 text-xs text-[#64748b]"><summary className="cursor-pointer">Ver detalle</summary><p className="mt-2 max-w-lg whitespace-pre-wrap break-words">{item.description}</p>{item.paymentId && item.credit > 0 ? <div className="mt-2 flex gap-2"><button type="button" className={buttonClass} disabled={downloading} onClick={() => void download(false,item.paymentId!)}>Recibo PDF</button>{item.paymentReceiptId ? <button type="button" className={buttonClass} disabled={downloading} onClick={() => void download(false,item.paymentId!,true)}>Comprobante bancario</button> : null}</div> : null}</details></DataTableCell>
               <DataTableCell align="right" className={`whitespace-nowrap font-semibold tabular-nums ${display.amount < 0 ? "text-emerald-700" : ""}`}>{display.amount < 0 ? "- " : display.amount > 0 ? "+ " : ""}{formatCurrency(Math.abs(display.amount))}</DataTableCell>
               <DataTableCell align="right" className="whitespace-nowrap font-bold tabular-nums">{formatCurrency(item.balance)}{item.balance < 0 ? <span className="block text-xs font-normal text-emerald-700">a favor</span> : null}</DataTableCell>
             </DataTableRow>;

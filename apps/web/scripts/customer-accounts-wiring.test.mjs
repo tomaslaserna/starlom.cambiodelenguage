@@ -231,7 +231,7 @@ for (const method of ["efectivo", "transferencia", "echeck"]) {
           if (/FROM admin_treasury_accounts/.test(sql)) return { rows: [{ id: "2", name: "Destino", account_type: method === "efectivo" ? "cash" : "bank" }] };
           if (/INSERT INTO payments/.test(sql)) {
             // Simulate the production NOT NULL constraint, without touching a real database.
-            assert.equal(typeof params.at(-1), "string", "receipt_url no puede ser NULL");
+            assert.equal(typeof params[14], "string", "receipt_url no puede ser NULL");
             return { rows: [{ id: "p1" }] };
           }
           return { rows: [] };
@@ -245,7 +245,7 @@ for (const method of ["efectivo", "transferencia", "echeck"]) {
     assert.equal(result.status, canApprove ? "registrado" : "pendiente_aprobacion");
     const inserts = queries.filter((q) => /INSERT INTO payments/.test(q.sql));
     assert.equal(inserts.length, 1);
-    assert.equal(inserts[0].params.at(-1), "");
+    assert.equal(inserts[0].params[14], "");
     assert.equal(queries.filter((q) => /INSERT INTO current_account_movements/.test(q.sql)).length, canApprove ? 1 : 0);
     assert.equal(queries.some((q) => /UPDATE sales/.test(q.sql)), false);
     assert.equal(queries.filter((q) => /INSERT INTO admin_treasury_movements/.test(q.sql)).length, canApprove && method !== "echeck" ? 1 : 0);
@@ -270,7 +270,7 @@ for (const canApprove of [true, false]) test(`comprobante persistido con pago ${
   });
   assert.equal(result.status, canApprove ? "registrado" : "pendiente_aprobacion");
   const insert = queries.find((q) => /INSERT INTO payments/.test(q.sql));
-  assert.match(insert.sql, /receipt_url/); assert.equal(insert.params.at(-1), receiptUrl);
+  assert.match(insert.sql, /receipt_url/); assert.equal(insert.params[14], receiptUrl);
   assert.equal(queries.filter((q) => /INSERT INTO admin_treasury_movements/.test(q.sql)).length, canApprove ? 1 : 0);
 });
 
