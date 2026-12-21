@@ -211,7 +211,7 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
                 {CUSTOMER_BUSINESS_SEGMENTS.map((segment) => <option key={segment} value={segment}>{segment}</option>)}
               </Select>
             </Field>
-            <Button type="submit">Buscar</Button>
+            <Button className="w-full lg:w-auto" type="submit">Buscar</Button>
           </form>
         </Toolbar>
 
@@ -241,6 +241,7 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
             caption="Listado paginado de clientes"
             className="rounded-none border-0 shadow-none"
             minWidth="1120px"
+            mobileCards
             tableLabel="Clientes"
           >
             <DataTableHeader>
@@ -260,7 +261,7 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
             <DataTableBody>
               {result.data.length === 0 ? (
                 <DataTableRow className="hover:bg-transparent">
-                  <DataTableCell colSpan={10}>
+                  <DataTableCell colSpan={10} data-mobile-empty>
                     <EmptyState
                       description={
                         result.meta.query
@@ -274,10 +275,10 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
               ) : (
                 result.data.map((customer) => (
                   <DataTableRow key={customer.id}>
-                    <DataTableCell className="w-24 whitespace-nowrap">
+                    <DataTableCell className="w-24 whitespace-nowrap" data-label="Reputación">
                       <CustomerReputation value={reputations[customer.id]} compact />
                     </DataTableCell>
-                    <DataTableCell>
+                    <DataTableCell data-label="Cliente" data-mobile-primary>
                       <Link
                         className="max-w-[260px] break-words font-medium text-[color:var(--accent)] hover:underline"
                         href={crmMode ? `/crm/clientes/${customer.id}` : `/customers/${customer.id}`}
@@ -288,26 +289,26 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
                         {customer.businessName || customer.code || `ID ${customer.id}`}
                       </div>
                     </DataTableCell>
-                    <DataTableCell className="whitespace-nowrap font-mono text-xs">
+                    <DataTableCell className="whitespace-nowrap font-mono text-xs" data-label="Identificación">
                       {customer.taxIdType || "ID"} {customer.taxId || "-"}
                     </DataTableCell>
-                    <DataTableCell className="whitespace-nowrap">
+                    <DataTableCell className="whitespace-nowrap" data-label="Contacto">
                       {customer.phone || "-"}
                     </DataTableCell>
-                    <DataTableCell className="text-[color:var(--muted)]">
+                    <DataTableCell className="text-[color:var(--muted)]" data-label="Ubicación">
                       <div className="max-w-[220px] break-words">
                         {[customer.city, customer.province].filter(Boolean).join(", ") || "-"}
                       </div>
                     </DataTableCell>
-                    <DataTableCell>{customer.businessSegment || (customer.suggestedBusinessSegment ? <span title="Clasificación automática pendiente de revisión">{customer.suggestedBusinessSegment} *</span> : "Sin clasificar")}</DataTableCell>
-                    <DataTableCell>{customer.priceList || "-"}</DataTableCell>
-                    <DataTableCell>{customer.receiptType || "Sin configurar"}</DataTableCell>
-                    <DataTableCell>
+                    <DataTableCell data-label="Rubro">{customer.businessSegment || (customer.suggestedBusinessSegment ? <span title="Clasificación automática pendiente de revisión">{customer.suggestedBusinessSegment} *</span> : "Sin clasificar")}</DataTableCell>
+                    <DataTableCell data-label="Lista">{customer.priceList || "-"}</DataTableCell>
+                    <DataTableCell data-label="Comprobante">{customer.receiptType || "Sin configurar"}</DataTableCell>
+                    <DataTableCell data-label="Estado">
                       <StatusBadge tone={customerStatusTone(customer.status)}>
                         {customer.status || "Sin estado"}
                       </StatusBadge>
                     </DataTableCell>
-                    <DataTableCell className="text-right">
+                    <DataTableCell className="text-right" data-label="Acción" data-mobile-actions>
                       <ButtonLink href={crmMode ? `/crm/clientes/${customer.id}` : `/customers/${customer.id}`} size="sm" variant="secondary">Ver ficha</ButtonLink>
                     </DataTableCell>
                   </DataTableRow>

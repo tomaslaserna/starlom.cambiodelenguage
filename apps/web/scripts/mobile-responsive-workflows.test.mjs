@@ -50,3 +50,35 @@ test("el calendario operativo usa controles y métricas adaptados al tacto", () 
   assert.match(calendar, /grid grid-cols-2 gap-2 sm:flex/);
   assert.doesNotMatch(calendar, /min-w-64/);
 });
+
+test("las tablas operativas pueden convertirse en fichas móviles sin ancho mínimo", () => {
+  const table = read("src/components/ui/data-table.tsx");
+  const styles = read("src/app/globals.css");
+
+  assert.match(table, /mobileCards\?: boolean/);
+  assert.match(table, /data-mobile-cards/);
+  assert.match(styles, /\[data-mobile-cards\]/);
+  assert.match(styles, /min-width: 0 !important/);
+  assert.match(styles, /content: attr\(data-label\)/);
+});
+
+test("pedidos presupuestos clientes y cuentas corrientes usan fichas en celular", () => {
+  for (const path of [
+    "src/app/orders/page.tsx",
+    "src/app/quotes/page.tsx",
+    "src/app/customers/page.tsx",
+    "src/app/payments/accounts/customer-accounts-table.tsx",
+  ]) {
+    const source = read(path);
+    assert.match(source, /mobileCards/, path);
+    assert.match(source, /data-label=/, path);
+  }
+});
+
+test("los filtros principales tienen acciones táctiles de ancho completo", () => {
+  const quotes = read("src/app/quotes/page.tsx");
+  const customers = read("src/app/customers/page.tsx");
+
+  assert.match(quotes, /className="w-full lg:w-auto" type="submit">Filtrar/);
+  assert.match(customers, /className="w-full lg:w-auto" type="submit">Buscar/);
+});

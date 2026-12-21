@@ -188,7 +188,7 @@ export default async function QuotesPage({ searchParams }: QuotesPageProps) {
                 ))}
               </Select>
             </Field>
-            <Button type="submit">Filtrar</Button>
+            <Button className="w-full lg:w-auto" type="submit">Filtrar</Button>
           </form>
         </Toolbar>
 
@@ -203,6 +203,7 @@ export default async function QuotesPage({ searchParams }: QuotesPageProps) {
             caption="Listado de presupuestos filtrados"
             className="rounded-none border-0 shadow-none"
             minWidth="860px"
+            mobileCards
             tableLabel="Presupuestos"
             tableProps={{ className: "table-fixed" }}
           >
@@ -220,7 +221,7 @@ export default async function QuotesPage({ searchParams }: QuotesPageProps) {
             <DataTableBody>
               {quotes.length === 0 ? (
                 <DataTableRow className="hover:bg-transparent">
-                  <DataTableCell colSpan={7}>
+                  <DataTableCell colSpan={7} data-mobile-empty>
                     <EmptyState
                       description="Ajusta la busqueda o cambia el estado para encontrar presupuestos."
                       title="No hay presupuestos para los filtros actuales"
@@ -230,14 +231,14 @@ export default async function QuotesPage({ searchParams }: QuotesPageProps) {
               ) : (
                 quotes.map((quote) => (
                   <DataTableRow key={quote.id}>
-                    <DataTableCell>
+                    <DataTableCell data-label="Presupuesto" data-mobile-primary>
                       <div className="font-mono text-xs font-black">{quote.quoteNumber}</div>
                       <div className="mt-1 text-xs text-[color:var(--muted)]">{quote.createdBy || "-"}</div>
                       <div className="mt-0.5 text-xs text-[color:var(--muted)]">
                         Asignado a: {quote.visibleToAll ? "Todos" : quote.assignedSellerName || "-"}
                       </div>
                     </DataTableCell>
-                    <DataTableCell>
+                    <DataTableCell data-label="Cliente">
                       <div className="font-medium">
                         {quote.customer.name || quote.customer.businessName || "Sin cliente"}
                       </div>
@@ -245,22 +246,22 @@ export default async function QuotesPage({ searchParams }: QuotesPageProps) {
                         {quote.customer.taxId || "-"}
                       </div>
                     </DataTableCell>
-                    <DataTableCell className="whitespace-nowrap">{formatDate(quote.issueDate)}</DataTableCell>
-                    <DataTableCell className="whitespace-nowrap">
+                    <DataTableCell className="whitespace-nowrap" data-label="Emisión">{formatDate(quote.issueDate)}</DataTableCell>
+                    <DataTableCell className="whitespace-nowrap" data-label="Vencimiento">
                       <div>{formatDate(quote.expirationDate)}</div>
                       {quote.valid === false ? (
                         <div className="mt-1 text-xs text-[color:var(--danger)]">Vencido</div>
                       ) : null}
                     </DataTableCell>
-                    <DataTableCell>
+                    <DataTableCell data-label="Estado">
                       <StatusBadge tone={quoteStatusTone(quote.status)}>
                         {statusLabel(quote.status)}
                       </StatusBadge>
                     </DataTableCell>
-                    <DataTableCell align="right" className="whitespace-nowrap font-mono text-xs">
+                    <DataTableCell align="right" className="whitespace-nowrap font-mono text-xs" data-label="Total">
                       {formatCurrency(quote.total)}
                     </DataTableCell>
-                    <DataTableCell align="center">
+                    <DataTableCell align="center" data-label="Opciones" data-mobile-actions>
                       <div className="flex justify-center">
                       <TableHoverActionMenu label={`Opciones del presupuesto ${quote.quoteNumber}`} width={270}>
                         <div className="grid gap-1.5">

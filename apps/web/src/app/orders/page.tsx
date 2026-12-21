@@ -165,6 +165,7 @@ export default async function OrdersPage({ searchParams }: OrdersPageProps) {
             caption="Listado de pedidos filtrados"
             className="rounded-none border-0 shadow-none"
             minWidth="960px"
+            mobileCards
             tableLabel="Pedidos"
             tableProps={{ className: "table-fixed" }}
           >
@@ -181,7 +182,7 @@ export default async function OrdersPage({ searchParams }: OrdersPageProps) {
             <DataTableBody>
               {result.data.length === 0 ? (
                 <DataTableRow className="hover:bg-transparent">
-                  <DataTableCell colSpan={6}>
+                  <DataTableCell colSpan={6} data-mobile-empty>
                     <EmptyState
                       description="Ajusta la busqueda o limpia los filtros para volver al listado completo."
                       title="No hay pedidos para los filtros actuales"
@@ -203,25 +204,25 @@ export default async function OrdersPage({ searchParams }: OrdersPageProps) {
 
                   return (
                     <DataTableRow key={order.id}>
-                      <DataTableCell className="px-2 py-2">
+                      <DataTableCell className="px-2 py-2" data-label="Pedido" data-mobile-primary>
                         <div className="inline-flex max-w-full truncate rounded-full bg-[#e8f0ff] px-2.5 py-1 font-mono text-xs font-black text-[#1d4ed8]">
                           #{orderNumberLabel}
                         </div>
                       </DataTableCell>
-                      <DataTableCell className="px-2 py-2">
+                      <DataTableCell className="px-2 py-2" data-label="Cliente">
                         <div className="truncate font-medium">{order.customerName || "Sin cliente"}</div>
                         <div className="mt-1 truncate font-mono text-xs text-[color:var(--muted)]">
                           {order.customerDocument || "-"}
                         </div>
                       </DataTableCell>
-                      <DataTableCell className="truncate px-2 py-2">{order.seller || "-"}</DataTableCell>
-                      <DataTableCell className="whitespace-nowrap px-2 py-2 text-xs">{formatDate(order.date)}</DataTableCell>
-                      <DataTableCell className="px-2 py-2">
+                      <DataTableCell className="truncate px-2 py-2" data-label="Vendedor">{order.seller || "-"}</DataTableCell>
+                      <DataTableCell className="whitespace-nowrap px-2 py-2 text-xs" data-label="Fecha">{formatDate(order.date)}</DataTableCell>
+                      <DataTableCell className="px-2 py-2" data-label="Estado">
                         <StatusBadge tone={orderStatusTone(order.orderStatus)}>
                           {orderStatusLabel(order.orderStatus)}
                         </StatusBadge>
                       </DataTableCell>
-                      <DataTableCell align="center" className="px-2 py-2">
+                      <DataTableCell align="center" className="px-2 py-2" data-label="Opciones" data-mobile-actions>
                         <div className="flex justify-center">
                         <TableHoverActionMenu label={`Opciones del pedido ${orderNumberLabel}`}>
                           {isOpenOrder && canEditOrders ? (

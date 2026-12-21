@@ -13,6 +13,7 @@ type DataTableProps = HTMLAttributes<HTMLDivElement> & {
   caption?: ReactNode;
   children: ReactNode;
   minWidth?: string;
+  mobileCards?: boolean;
   tableProps?: TableHTMLAttributes<HTMLTableElement>;
 };
 
@@ -21,6 +22,7 @@ export function DataTable({
   children,
   className,
   minWidth = "760px",
+  mobileCards = false,
   tableLabel,
   tableProps,
   ...props
@@ -32,10 +34,11 @@ export function DataTable({
         className,
       )}
       data-data-table
+      data-mobile-cards={mobileCards || undefined}
       {...props}
     >
       <DataTableFilters />
-      <div className="overflow-x-auto overscroll-x-contain">
+      <div className={cn("overscroll-x-contain", mobileCards ? "overflow-visible sm:overflow-x-auto" : "overflow-x-auto")}>
         <table
           {...tableProps}
           aria-label={tableLabel}
