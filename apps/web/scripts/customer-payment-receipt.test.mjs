@@ -10,6 +10,18 @@ const mocks={
   '@/lib/api-response':{ApiError:class extends Error{constructor(status,msg){super(msg);this.status=status;}}},
   '@/lib/pdf/renderer':{pdfDate:x=>x,pdfMoney:x=>String(x),createPdfFile:async(filename,fn)=>{const pdf=new Proxy({}, {get:(_,key)=> (...args)=>drawn.push({key,args})});await fn({pdf});return {filename,buffer:Buffer.from('pdf')};}}
 };
+
+test('portal descarga el recibo tras el fetch sin depender de una ventana emergente',async()=>{
+ const ui=readFileSync(new URL('../src/app/portal/portal-app.tsx',import.meta.url),'utf8');
+ const source=ui.slice(ui.indexOf('  async function openDocument('),ui.indexOf('  async function createCheckout('));
+ const js=ts.transpileModule(source+'\nexports.openDocument=openDocument;',{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+ const anchor={href:'',target:'',download:'',click(){this.clicked=true;}};const errors=[];const requests=[];let success=true;
+ const m={exports:{}};
+ Function('exports','session','setError','fetch','URL','document','window',js)(m.exports,{access_token:'test-session'},e=>errors.push(e),async(p,o)=>{requests.push({p,o});return {ok:success,json:async()=>({error:'No autorizado'}),blob:async()=>({})};},{createObjectURL:()=> 'blob:receipt',revokeObjectURL:()=>{}},{createElement:()=>anchor},{setTimeout:()=>{}});
+ const path='/api/portal/documents/payments/44fba6bb-1295-43bb-8f37-4c24d9256bc2';
+ await m.exports.openDocument(path);assert.equal(anchor.download,'recibo_pago_44fba6bb-1295-43bb-8f37-4c24d9256bc2.pdf');assert.equal(anchor.target,'');assert.equal(anchor.clicked,true);assert.equal(requests[0].o.headers.authorization,'Bearer test-session');
+ success=false;anchor.clicked=false;await m.exports.openDocument(path);assert.equal(anchor.clicked,false);assert.equal(errors.at(-1),'No autorizado');
+});
 function load(){const source=readFileSync(new URL('../src/lib/customer-payment-receipt.ts',import.meta.url),'utf8');const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;let m={exports:{}};Function('require','module','exports',compiled)(s=>{if(!mocks[s])throw Error(s);return mocks[s];},m,m.exports);return m.exports;}
 test('recibo del pago usa monto real, cuentas, imputaciones multiples y letra X',async()=>{
  const {buildCustomerPaymentReceiptPdf}=load();calls=[];drawn=[];

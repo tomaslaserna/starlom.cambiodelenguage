@@ -190,7 +190,11 @@ export function PortalApp() {
     const response = await fetch(path, { headers: { authorization: `Bearer ${session.access_token}` } });
     if (!response.ok) { const payload = await response.json().catch(() => ({})); setError(payload.error || "No pudimos abrir el comprobante"); return; }
     const url = URL.createObjectURL(await response.blob());
-    const anchor = document.createElement("a"); anchor.href = url; anchor.target = "_blank"; anchor.click();
+    const anchor = document.createElement("a"); anchor.href = url;
+    const receiptId = path.match(/^\/api\/portal\/documents\/payments\/([a-f0-9-]+)(?:\?|$)/i)?.[1];
+    if (receiptId && !path.includes("attachment=1")) anchor.download = `recibo_pago_${receiptId}.pdf`;
+    else anchor.target = "_blank";
+    anchor.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
   }
 
