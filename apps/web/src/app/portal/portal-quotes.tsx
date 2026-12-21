@@ -15,10 +15,16 @@ export function PortalQuotes({ accessToken, quotes, onChanged }: {
   const [error, setError] = useState("");
 
   async function openPdf(id: string) {
+    const preview = window.open("", "_blank");
+    if (preview) preview.document.title = "Cargando presupuesto…";
     const response = await fetch(`/api/portal/documents/quotes/${encodeURIComponent(id)}`, { headers: { authorization: `Bearer ${accessToken}` } });
-    if (!response.ok) { setError("No pudimos abrir el presupuesto"); return; }
+    if (!response.ok) { preview?.close(); setError("No pudimos abrir el presupuesto"); return; }
     const url = URL.createObjectURL(await response.blob());
-    const anchor = document.createElement("a"); anchor.href = url; anchor.target = "_blank"; anchor.click();
+    if (preview) preview.location.href = url;
+    else {
+      const anchor = document.createElement("a"); anchor.href = url; anchor.download = "presupuesto.pdf";
+      document.body.append(anchor); anchor.click(); anchor.remove();
+    }
     window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
   }
 

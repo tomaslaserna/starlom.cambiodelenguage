@@ -187,14 +187,19 @@ export function PortalApp() {
   async function openDocument(path: string) {
     if (!session) return;
     setError("");
-    const response = await fetch(path, { headers: { authorization: `Bearer ${session.access_token}` } });
-    if (!response.ok) { const payload = await response.json().catch(() => ({})); setError(payload.error || "No pudimos abrir el comprobante"); return; }
-    const url = URL.createObjectURL(await response.blob());
-    const anchor = document.createElement("a"); anchor.href = url;
     const receiptId = path.match(/^\/api\/portal\/documents\/payments\/([a-f0-9-]+)(?:\?|$)/i)?.[1];
-    if (receiptId && !path.includes("attachment=1")) anchor.download = `recibo_pago_${receiptId}.pdf`;
-    else anchor.target = "_blank";
-    anchor.click();
+    const downloadsReceipt = Boolean(receiptId && !path.includes("attachment=1"));
+    const preview = downloadsReceipt ? null : window.open("", "_blank");
+    if (preview) preview.document.title = "Cargando comprobante…";
+    const response = await fetch(path, { headers: { authorization: `Bearer ${session.access_token}` } });
+    if (!response.ok) { preview?.close(); const payload = await response.json().catch(() => ({})); setError(payload.error || "No pudimos abrir el comprobante"); return; }
+    const url = URL.createObjectURL(await response.blob());
+    if (preview) preview.location.href = url;
+    else {
+      const anchor = document.createElement("a"); anchor.href = url;
+      anchor.download = receiptId ? `recibo_pago_${receiptId}.pdf` : "comprobante.pdf";
+      document.body.append(anchor); anchor.click(); anchor.remove();
+    }
     window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
   }
 
