@@ -110,27 +110,33 @@ type CalendarActivityRow = {
   priority: CalendarPriority;
   title: string;
   description: string;
-  starts_at: string | null;
-  due_at: string | null;
-  remind_at: string | null;
+  starts_at: string | Date | null;
+  due_at: string | Date | null;
+  remind_at: string | Date | null;
   recurrence: CalendarRecurrence;
   entity_type: string | null;
   entity_id: string | null;
   requires_completion_note: boolean;
   completion_note: string | null;
-  completed_at: string | null;
+  completed_at: string | Date | null;
   cancellation_reason: string | null;
-  cancelled_at: string | null;
+  cancelled_at: string | Date | null;
   version: number;
-  created_at: string;
-  updated_at: string;
+  created_at: string | Date;
+  updated_at: string | Date;
 };
 
 function timingState(row: CalendarActivityRow): CalendarTimingState {
   if (row.workflow_status === "completed" || row.workflow_status === "cancelled") return "scheduled";
   const effective = row.due_at || row.remind_at || row.starts_at;
   if (!effective) return "pending";
-  return Date.parse(effective) < Date.now() ? "overdue" : "scheduled";
+  return new Date(effective).getTime() < Date.now() ? "overdue" : "scheduled";
+}
+
+function calendarTimestamp(value: string | Date): string;
+function calendarTimestamp(value: string | Date | null): string | null;
+function calendarTimestamp(value: string | Date | null): string | null {
+  return value instanceof Date ? value.toISOString() : value;
 }
 
 function mapActivity(row: CalendarActivityRow): CalendarActivity {
@@ -149,20 +155,20 @@ function mapActivity(row: CalendarActivityRow): CalendarActivity {
     priority: row.priority,
     title: row.title,
     description: row.description,
-    startsAt: row.starts_at,
-    dueAt: row.due_at,
-    remindAt: row.remind_at,
+    startsAt: calendarTimestamp(row.starts_at),
+    dueAt: calendarTimestamp(row.due_at),
+    remindAt: calendarTimestamp(row.remind_at),
     recurrence: row.recurrence,
     entityType: row.entity_type,
     entityId: row.entity_id,
     requiresCompletionNote: row.requires_completion_note,
     completionNote: row.completion_note,
-    completedAt: row.completed_at,
+    completedAt: calendarTimestamp(row.completed_at),
     cancellationReason: row.cancellation_reason,
-    cancelledAt: row.cancelled_at,
+    cancelledAt: calendarTimestamp(row.cancelled_at),
     version: Number(row.version),
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    createdAt: calendarTimestamp(row.created_at),
+    updatedAt: calendarTimestamp(row.updated_at),
   };
 }
 
@@ -468,7 +474,13 @@ export async function updateCalendarActivity(
        FOR UPDATE`,
       [id, session.companyId, manager, session.userId],
     );
-    const existing = current.rows[0];
+    const rawExisting = current.rows[0];
+    const existing = rawExisting && {
+      ...rawExisting,
+      starts_at: calendarTimestamp(rawExisting.starts_at),
+      due_at: calendarTimestamp(rawExisting.due_at),
+      remind_at: calendarTimestamp(rawExisting.remind_at),
+    };
     if (!existing) throw new ApiError(404, "Actividad no encontrada o no autorizada");
     if (Number(existing.version) !== expectedVersion) throw new ApiError(409, "La actividad fue modificada por otra persona. Actualiza la agenda e intenta de nuevo");
     if (existing.workflow_status === "completed" || existing.workflow_status === "cancelled") throw new ApiError(409, "La actividad ya esta cerrada");

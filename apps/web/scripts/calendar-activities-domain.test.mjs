@@ -217,3 +217,17 @@ test("calendar merges derived and personal rows before applying priority order a
   assert.deepEqual(await domain.listCalendarActivities(session, { limit: 1 }), [signal]);
   await assert.rejects(domain.updateCalendarActivity(session, signal.id, 1, { type: "start" }), { status: 400 });
 });
+
+test("database Date timestamps render in the home agenda and leave the domain as ISO strings", async () => {
+  const instant = new Date("2099-12-02T15:00:00.000Z");
+  const domain = loadDomain({ queryWithCompanyContext: async () => ({ rows: [activityRow({
+    starts_at: instant, due_at: instant, remind_at: instant,
+    completed_at: instant, cancelled_at: instant, created_at: instant, updated_at: instant,
+  })] }) });
+  const [activity] = await domain.listCalendarActivities(session);
+  const { formatDateTime } = loadTypeScriptModule("../src/lib/format.ts");
+  assert.doesNotThrow(() => formatDateTime(activity.dueAt));
+  for (const key of ["startsAt", "dueAt", "remindAt", "completedAt", "cancelledAt", "createdAt", "updatedAt"]) {
+    assert.equal(activity[key], instant.toISOString(), key);
+  }
+});
