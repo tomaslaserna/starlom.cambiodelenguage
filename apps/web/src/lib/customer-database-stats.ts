@@ -26,12 +26,14 @@ export type CustomerDatabaseActivity = {
 };
 
 export function customerActivityStatus(state: CustomerCommercialState) {
-  return state === "sin_historial" ? "sin_historial" : state === "perdido" ? "inactivo" : "activo";
+  return state === "perdido" ? "inactivo" : state === "riesgo" ? "riesgo" : "activo";
 }
+
+export const CUSTOMER_ACTIVITY_LABELS = { activo: "Activo", riesgo: "En riesgo", inactivo: "Inactivo" } as const;
 
 export function normalizeCustomerFilters(status?: string, commercial?: string) {
   return {
-    status: status === "activo" || status === "inactivo" || status === "sin_historial" ? status : undefined,
+    status: status === "activo" || status === "inactivo" || status === "riesgo" ? status : undefined,
     commercial: CUSTOMER_COMMERCIAL_STATES.includes(commercial as CustomerCommercialState)
       ? commercial as CustomerCommercialState : undefined,
   };
