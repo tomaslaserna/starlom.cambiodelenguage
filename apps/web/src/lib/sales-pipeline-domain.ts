@@ -120,6 +120,18 @@ function aliasIsUnambiguous(groups: AccountGroup[], kind: AccountAlias): boolean
   return true;
 }
 
+function uniqueAliasTarget(group: AccountGroup, kind: AccountAlias, groupsByAlias: Map<string, AccountGroup[]>): AccountGroup | undefined {
+  let target: AccountGroup | undefined;
+  for (const alias of group.aliases[kind]) {
+    for (const candidate of groupsByAlias.get(alias) ?? []) {
+      if (candidate === group || candidate === target || !aliasIsUnambiguous([group, candidate], kind)) continue;
+      if (target) return undefined;
+      target = candidate;
+    }
+  }
+  return target;
+}
+
 function mergeByAlias(groups: AccountGroup[], kind: AccountAlias): AccountGroup[] {
   const groupsByAlias = new Map<string, AccountGroup[]>();
   for (const group of groups) {
@@ -130,36 +142,34 @@ function mergeByAlias(groups: AccountGroup[], kind: AccountAlias): AccountGroup[
     }
   }
 
-  const merged: AccountGroup[] = [];
-  const visited = new Set<AccountGroup>();
+  const targets = new Map<AccountGroup, AccountGroup>();
   for (const group of groups) {
-    if (visited.has(group)) continue;
-    visited.add(group);
-    const connected = [group];
-    for (const account of connected) {
-      for (const alias of account.aliases[kind]) {
-        const matching = groupsByAlias.get(alias);
-        if (!matching) continue;
-        groupsByAlias.delete(alias);
-        if (!aliasIsUnambiguous(matching, kind)) continue;
-        for (const other of matching) {
-          if (visited.has(other)) continue;
-          visited.add(other);
-          connected.push(other);
-        }
-      }
-    }
+    if (group.key.startsWith("client:")) continue;
+    const target = uniqueAliasTarget(group, kind, groupsByAlias);
+    if (target) targets.set(group, target);
+  }
 
-    // Individually compatible aliases can still create a conflict through a bridge.
-    if (connected.length === 1 || !aliasIsUnambiguous(connected, kind)) {
-      for (const account of connected) merged.push(account);
-      continue;
-    }
+  const groupsByTarget = new Map<AccountGroup, AccountGroup[]>();
+  for (const [group, target] of targets) {
+    // Two unresolved groups must choose each other to avoid absorbing an ambiguous intermediary.
+    if (!target.key.startsWith("client:") && targets.get(target) !== group) continue;
+    if (groupsByTarget.has(group)) continue;
+    const matches = groupsByTarget.get(target);
+    if (matches) matches.push(group);
+    else groupsByTarget.set(target, [group]);
+  }
+
+  const absorbed = new Set<AccountGroup>();
+  const merged = new Map<AccountGroup, AccountGroup>();
+  for (const [group, matches] of groupsByTarget) {
+    const connected = [group, ...matches];
+    // A client lacking a stronger contact must not bridge incompatible prospects.
+    if (!aliasIsUnambiguous(connected, kind)) continue;
     const primary = connected.find(({ key }) => key.startsWith("client:"))
       ?? connected.find(({ key }) => key.startsWith("phone:"))
       ?? connected.find(({ key }) => key.startsWith("email:"))
       ?? group;
-    merged.push({
+    merged.set(group, {
       key: primary.key,
       documents: connected.flatMap(({ documents }) => documents),
       aliases: {
@@ -168,9 +178,10 @@ function mergeByAlias(groups: AccountGroup[], kind: AccountAlias): AccountGroup[
         name: new Set(connected.flatMap(({ aliases }) => [...aliases.name])),
       },
     });
+    for (const match of matches) absorbed.add(match);
   }
 
-  return merged;
+  return groups.filter((group) => !absorbed.has(group)).map((group) => merged.get(group) ?? group);
 }
 
 function accountKeys(signals: SalesPipelineSignal[]): Map<SalesPipelineSignal, string> {

@@ -443,3 +443,36 @@ test("uses email to resolve a shared phone without merging distinct clients", ()
   assert.deepEqual(opportunities.find(({ key }) => key === "client:first").related, [lead]);
   assert.deepEqual(opportunities.find(({ key }) => key === "client:second").related, []);
 });
+
+test("ignores a conflicting email match when a compatible client is unique", () => {
+  const sharedPhone = "11 1234 5678";
+  const sharedEmail = "x@example.com";
+  const first = quote("first-client", {
+    clientId: "first",
+    phone: sharedPhone,
+    email: sharedEmail,
+    amount: 100,
+  });
+  const second = quote("second-client", {
+    clientId: "second",
+    phone: sharedPhone,
+    email: "y@example.com",
+    amount: 200,
+  });
+  const unrelated = quote("unrelated", { phone: "11 8765 4321", email: sharedEmail, amount: 300 });
+  const newest = quote("newest-unowned", {
+    phone: sharedPhone,
+    email: sharedEmail,
+    amount: 400,
+    createdAt: "2026-11-21T12:00:00Z",
+  });
+  const { opportunities, metrics } = buildSalesPipeline([first, second, unrelated, newest], period);
+
+  assert.equal(metrics.openCount, 3);
+  assert.equal(metrics.openAmount, 900);
+  const firstAccount = opportunities.find(({ key }) => key === "client:first");
+  assert.equal(firstAccount.primary, newest);
+  assert.deepEqual(firstAccount.related, [first]);
+  assert.equal(opportunities.find(({ key }) => key === "client:second").primary, second);
+  assert.equal(opportunities.find(({ key }) => key === "phone:5491187654321").primary, unrelated);
+});
