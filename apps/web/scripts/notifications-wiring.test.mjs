@@ -36,7 +36,10 @@ test("both bell views receive only their employee's snapshot from one polling pr
   const pollingOptions = [];
   const imports = {
     "@/components/notification-scroll-lock": { lockNotificationBackgroundScroll: () => () => undefined },
-    "@/components/push-notification-settings": { PushNotificationSettings: () => null },
+    "@/components/push-notification-settings": { usePushNotificationSettings: () => {
+      pushInitializations++;
+      return "Preferencias del dispositivo";
+    } },
     "@/components/use-visibility-aware-polling": {
       useVisibilityAwarePolling: (_refresh, options) => pollingOptions.push(options),
     },
@@ -56,8 +59,12 @@ test("both bell views receive only their employee's snapshot from one polling pr
     return renderToStaticMarkup(createElement(exports.NotificationBellProvider, { employeeKey, initialSnapshot },
       createElement(exports.NotificationBell), createElement(exports.NotificationBell, { compact: true })));
   }
+  let pushInitializations = 0;
   const first = renderHeader("1:a", "Recordatorio de A");
+  assert.equal(pushInitializations, 1);
+  assert.equal((first.match(/Preferencias del dispositivo/g) ?? []).length, 2);
   const second = renderHeader("2:b", "Recordatorio de B");
+  assert.equal(pushInitializations, 2);
   assert.equal((first.match(/Recordatorio de A/g) ?? []).length, 2);
   assert.equal((second.match(/Recordatorio de B/g) ?? []).length, 2);
   assert.doesNotMatch(first, /Recordatorio de B/);
