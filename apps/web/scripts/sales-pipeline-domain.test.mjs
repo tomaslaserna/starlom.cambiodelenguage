@@ -271,3 +271,106 @@ test("a linked sale supplies customer identity when the accepted quote lacks it"
   assert.equal(metrics.wonCount, 1);
   assert.deepEqual(opportunities[0].related, [accepted, converted]);
 });
+
+test("joins an unambiguous contact alias to its client account and keeps the lead seller", () => {
+  const lead = signal("lead-alias", {
+    phone: "+54 9 11 1234 5678",
+    email: "compras@example.com",
+    leadSellerId: "lead-seller",
+    leadSellerName: "Vendedora lead",
+  });
+  const intermediary = quote("quote-alias", {
+    email: " COMPRAS@example.com ",
+    amount: 50,
+  });
+  const primary = quote("quote-with-client", {
+    clientId: "customer",
+    phone: "5491112345678",
+    documentSellerId: "quote-seller",
+    amount: 150,
+    createdAt: "2026-11-21",
+  });
+  const { opportunities, metrics } = buildSalesPipeline([lead, intermediary, primary], period);
+
+  assert.equal(metrics.openCount, 1);
+  assert.equal(metrics.openAmount, 150);
+  const [opportunity] = opportunities;
+  assert.equal(opportunity.key, "client:customer");
+  assert.equal(opportunity.primary, primary);
+  assert.equal(opportunity.responsibleId, "lead-seller");
+  assert.deepEqual(new Set(opportunity.related), new Set([lead, intermediary]));
+});
+
+test("keeps explicit client accounts apart when they share contact aliases", () => {
+  const phone = "5491112345678";
+  const email = "compras@example.com";
+  const lead = signal("lead-alias", { phone, email });
+  const first = quote("first", { clientId: "first-client", phone, email, amount: 150 });
+  const second = quote("second", { clientId: "second-client", phone, email, amount: 250 });
+  const { opportunities, metrics } = buildSalesPipeline([first, lead, second], period);
+
+  assert.equal(metrics.openCount, 3);
+  assert.equal(metrics.openAmount, 400);
+  assert.equal(opportunities.find(({ primary }) => primary === lead).customerId, null);
+  assert.deepEqual(new Set(opportunities.map(({ key }) => key)), new Set([
+    "client:first-client", "client:second-client", "phone:5491112345678",
+  ]));
+});
+
+test("normalizes equivalent Argentine local and international phones", () => {
+  const local = signal("local", { phone: "11 1234 5678" });
+  const international = quote("international", { phone: "+54 9 11 1234 5678" });
+
+  assert.equal(normalizeOpportunityIdentity(local), "phone:5491112345678");
+  assert.equal(normalizeOpportunityIdentity(international), "phone:5491112345678");
+  assert.equal(buildSalesPipeline([local, international], period).metrics.openCount, 1);
+});
+
+function crossPeriodSignals() {
+  const accepted = quote("december-quote", {
+    clientId: "customer",
+    quoteStatus: "aceptada",
+    amount: 500,
+    closedAt: "2026-12-31",
+  });
+  const sale = signal("january-sale", {
+    source: "sale",
+    clientId: "customer",
+    relatedQuoteId: accepted.documentId,
+    amount: 625,
+    closedAt: "2027-01-01",
+  });
+  return { accepted, sale };
+}
+
+test("counts quote conversion in the acceptance month with the pipeline win attributed to the sale month", () => {
+  const { accepted, sale } = crossPeriodSignals();
+  const converted = signal("converted-lead", {
+    leadStage: "convertido",
+    convertedClientId: "customer",
+    closedAt: "2026-12-31",
+  });
+  const { opportunities, metrics } = buildSalesPipeline([accepted, sale, converted], period);
+
+  assert.equal(metrics.quoteConversion, 1);
+  assert.equal(metrics.leadConversion, 1);
+  assert.equal(metrics.wonCount, 0);
+  assert.equal(metrics.wonAmount, 0);
+  assert.deepEqual(opportunities, []);
+});
+
+test("shows the linked sale and quote as one win in the later sale month", () => {
+  const { accepted, sale } = crossPeriodSignals();
+  const { opportunities, metrics } = buildSalesPipeline([accepted, sale], {
+    from: "2027-01-01",
+    to: "2027-01-31",
+    today: "2027-01-05",
+  });
+
+  assert.equal(metrics.quoteConversion, null);
+  assert.equal(metrics.wonCount, 1);
+  assert.equal(metrics.wonAmount, 625);
+  assert.equal(opportunities[0].primary, sale);
+  assert.equal(opportunities[0].ageDays, 4);
+  assert.deepEqual(opportunities[0].related, [accepted]);
+});
