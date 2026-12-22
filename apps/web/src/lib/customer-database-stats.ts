@@ -25,18 +25,22 @@ export type CustomerDatabaseActivity = {
   byId: Record<string, CustomerActivityRow & CustomerCommercialActivity>;
 };
 
-export function normalizeCustomerFilters(enabled?: string, commercial?: string) {
+export function customerActivityStatus(state: CustomerCommercialState) {
+  return state === "sin_historial" ? "sin_historial" : state === "perdido" ? "inactivo" : "activo";
+}
+
+export function normalizeCustomerFilters(status?: string, commercial?: string) {
   return {
-    enabled: enabled === "enabled" || enabled === "disabled" ? enabled : undefined,
+    status: status === "activo" || status === "inactivo" || status === "sin_historial" ? status : undefined,
     commercial: CUSTOMER_COMMERCIAL_STATES.includes(commercial as CustomerCommercialState)
       ? commercial as CustomerCommercialState : undefined,
   };
 }
 
-export function filterCustomerActivity(activity: CustomerDatabaseActivity, enabled?: string, commercial?: string): CustomerDatabaseActivity {
-  const filters = normalizeCustomerFilters(enabled, commercial);
+export function filterCustomerActivity(activity: CustomerDatabaseActivity, status?: string, commercial?: string): CustomerDatabaseActivity {
+  const filters = normalizeCustomerFilters(status, commercial);
   const byId = Object.fromEntries(Object.entries(activity.byId).filter(([, row]) =>
-    (!filters.enabled || row.enabled === (filters.enabled === "enabled")) &&
+    (!filters.status || customerActivityStatus(row.state) === filters.status) &&
     (!filters.commercial || row.state === filters.commercial)));
   const stats: CustomerDatabaseStats = {
     total: 0, enabled: 0, disabled: 0,

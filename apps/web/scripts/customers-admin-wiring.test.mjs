@@ -29,7 +29,7 @@ test("alta y edición de clientes usan condiciones fiscales predeterminadas", ()
 });
 
 test("el alta administrativa usa una pantalla dedicada y conserva la URL anterior", () => {
-  assert.match(customersPage, /href=\{crmMode \? "\/crm\/clientes" : "\/customers\/new"\}/);
+  assert.match(customersPage, /href=\{crmMode \? "\/crm\/clientes" : `\/customers\/new\?portfolio=\$\{portfolio\}`\}/);
   assert.match(customersPage, /\{canCreateCustomers && crmMode \? \(/);
   assert.match(newCustomerPage, /<CustomerCreateForm/);
   assert.doesNotMatch(newCustomerPage, /listPriceLists/);
