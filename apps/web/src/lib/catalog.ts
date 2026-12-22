@@ -1,3 +1,4 @@
+import { productAssortmentSql } from "@/lib/price-list-assortment";
 import { stockMovementDeltaSql } from "@/lib/stock-balance-sql";
 import { queryWithCompanyContext } from "@/lib/db";
 import { parsePagination } from "@/lib/pagination";
@@ -27,6 +28,7 @@ export type Customer = {
   priceList: string;
   receiptType: string;
   status: string;
+  enabled: boolean;
   seller: string;
   observation: string;
   salesCount: number;
@@ -83,6 +85,7 @@ type ListInput = {
   page?: string | null;
   pageSize?: string | null;
   businessSegment?: string | null;
+  portfolio?: string | null;
 };
 
 type ListResult<T> = {
@@ -173,6 +176,10 @@ export async function listCustomers(input: ListInput = {}): Promise<ListResult<C
   }
 
   const businessSegment = input.businessSegment?.trim() ?? "";
+  if (input.portfolio === "mayorista" || input.portfolio === "minorista") {
+    params.push(input.portfolio);
+    filters.push(`portfolio = $${params.length}`);
+  }
   if (businessSegment === "unclassified") {
     filters.push("NULLIF(BTRIM(business_segment), '') IS NULL");
   } else if (businessSegment) {
@@ -243,6 +250,7 @@ export async function listCustomers(input: ListInput = {}): Promise<ListResult<C
       priceList: row.price_list_name ?? "",
       receiptType: row.receipt_type ?? "",
       status: row.active ? "Activo" : "Inactivo",
+      enabled: row.active,
       seller: row.seller_name ?? "",
       observation: row.notes ?? "",
       salesCount: Number(row.sales_count ?? 0),
@@ -272,7 +280,7 @@ export async function listClientOptions(companyId: number): Promise<{ id: string
   return result.rows;
 }
 
-export async function listSalePrices(input: ListInput = {}): Promise<SalePricesResult> {
+export async function listSalePrices(input: ListInput & { assortmentProductIds?: string[] | null } = {}): Promise<SalePricesResult> {
   const companyId = input.companyId ?? DEFAULT_COMPANY_ID;
   const query = input.query?.trim() ?? "";
   const pagination = parsePagination(input);
@@ -285,7 +293,7 @@ export async function listSalePrices(input: ListInput = {}): Promise<SalePricesR
   const lists = listsResult.rows.map((row) => row.nombre);
 
   const params: unknown[] = [companyId];
-  const filters = ["p.empresa_id = $1", "p.active = true"];
+  const filters = ["p.empresa_id = $1", "p.active = true", productAssortmentSql(input.assortmentProductIds, params)];
   if (query) {
     params.push(searchPattern(query));
     filters.push(
@@ -606,14 +614,16 @@ export async function listProducts(input: ListInput = {}): Promise<ProductsResul
   };
 }
 
-export async function listProductCategories(companyId: number) {
+export async function listProductCategories(companyId: number, assortmentProductIds?: string[] | null) {
+  const params: unknown[] = [companyId];
+  const assortment = productAssortmentSql(assortmentProductIds, params);
   const result = await queryWithCompanyContext<{ category: string }>(
     companyId,
     `SELECT DISTINCT trim(category) AS category
-       FROM products
-      WHERE empresa_id = $1 AND active = true AND NULLIF(trim(category), '') IS NOT NULL
+       FROM products p
+      WHERE empresa_id = $1 AND active = true AND NULLIF(trim(category), '') IS NOT NULL AND ${assortment}
       ORDER BY category ASC`,
-    [companyId],
+    params,
   );
   return result.rows.map((row) => row.category);
 }

@@ -94,11 +94,11 @@ export async function setCustomerPortalPasswordAction(formData: FormData) {
 
 export async function createCustomerAction(formData: FormData) {
   const session = await requireApiSession([{ resource: "clientes", action: "crear" }]);
-  await createCustomer(session.companyId, await assignNewCustomer(session, customerInputFromBody(stringFieldsFromFormData(formData))));
+  const customer = await createCustomer(session.companyId, await assignNewCustomer(session, customerInputFromBody(stringFieldsFromFormData(formData))));
   revalidatePath("/customers");
   revalidatePath("/crm/clientes");
   const returnTo = String(formData.get("returnTo") ?? "");
-  redirect(returnTo.startsWith("/crm/") ? returnTo : "/customers?created=1");
+  redirect(returnTo.startsWith("/crm/") ? returnTo : `/customers?created=1&portfolio=${customer.portfolio}`);
 }
 
 export async function updateCustomerAction(formData: FormData) {
@@ -126,9 +126,13 @@ export async function updateCustomerAction(formData: FormData) {
       assignedSeller: current.assignedSeller,
       observation: current.observation,
       businessSegment: current.businessSegment,
+      portfolio: current.portfolio,
     }),
   );
   revalidatePath("/customers");
+  revalidatePath(`/customers/${id}`);
+  revalidatePath("/crm/clientes/nuevo");
+  revalidatePath(`/crm/clientes/${id}`);
 }
 
 export async function updateCustomerReceiptTypeAction(formData: FormData) {

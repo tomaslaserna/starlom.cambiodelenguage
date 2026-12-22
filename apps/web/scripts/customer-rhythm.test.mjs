@@ -1,8 +1,42 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { customerMetrics, classifyChurn } from "../src/lib/customer-rhythm.ts";
+import { customerMetrics, classifyChurn, classifyCustomerActivity } from "../src/lib/customer-rhythm.ts";
 
 const D = (iso) => Date.parse(`${iso}T00:00:00-03:00`);
+
+test("Intercountry: 141 días de atraso y perdido, sin desplazar fechas de negocio", () => {
+  const result = classifyCustomerActivity([
+    "2026-01-30", "2026-02-24", "2026-03-12", "2026-04-16",
+    "2026-05-07", "2026-06-04", "2026-07-06",
+  ], "2026-12-22");
+  assert.equal(result.state, "perdido");
+  assert.equal(result.lastPurchase, "2026-07-06");
+  assert.equal(result.averageDays, 28);
+  assert.equal(result.daysSinceLastPurchase, 169);
+  assert.equal(result.delayDays, 141);
+});
+
+test("clasificación comparte los límites de seguimiento y se actualiza al recomprar", () => {
+  const dates = ["2026-09-02", "2026-09-22", "2026-10-12"];
+  for (const [today, state] of [["2026-10-28", "al_dia"], ["2026-10-29", "contactar"],
+    ["2026-11-06", "contactar"], ["2026-11-07", "riesgo"],
+    ["2026-11-21", "riesgo"], ["2026-11-22", "perdido"]]) {
+    assert.equal(classifyCustomerActivity(dates, today).state, state, today);
+  }
+  assert.equal(classifyCustomerActivity([...dates, "2026-11-22"], "2026-11-22").state, "al_dia");
+});
+
+test("no inventa ritmo con una sola fecha, deduplica, ordena y excluye fechas futuras", () => {
+  assert.equal(classifyCustomerActivity([], "2026-12-22").state, "sin_historial");
+  const one = classifyCustomerActivity(["2026-12-20", "2026-12-20", "2027-01-01", "invalid"], "2026-12-22");
+  assert.equal(one.state, "sin_historial");
+  assert.equal(one.purchases, 1);
+  assert.equal(one.lastPurchase, "2026-12-20");
+  assert.equal(one.daysSinceLastPurchase, 2);
+  assert.equal(one.averageDays, null);
+  assert.deepEqual(classifyCustomerActivity(["2026-10-12", "2026-09-02", "2026-09-22"], "2026-11-22"),
+    classifyCustomerActivity(["2026-09-02", "2026-09-22", "2026-10-12"], "2026-11-22"));
+});
 
 test("customerMetrics: gaps regulares y caso sin gaps", () => {
   // 3 compras separadas 30 días -> promedio 30

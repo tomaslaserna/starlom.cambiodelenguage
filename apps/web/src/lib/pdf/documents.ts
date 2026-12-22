@@ -1,3 +1,4 @@
+import { productAssortmentSql } from "@/lib/price-list-assortment";
 import { stockMovementDeltaSql } from "@/lib/stock-balance-sql";
 import { ApiError } from "@/lib/api-response";
 import { documentFilename } from "@/lib/pdf/document-filename";
@@ -1374,9 +1375,9 @@ export async function buildPriceListPdf(companyId: number, options: PriceListPdf
   const requestedCategories = normalizeCategories(options.categories ?? []);
   const vigencia = options.vigencia && /^\d{4}-\d{2}-\d{2}$/.test(options.vigencia) ? options.vigencia : localDateIso();
 
-  const listRow = await queryWithCompanyContext<{ id: number; nombre: string }>(
+  const listRow = await queryWithCompanyContext<{ id: number; nombre: string; assortment_product_ids: string[] | null }>(
     companyId,
-    `SELECT id, nombre FROM listas_precio WHERE empresa_id = $1 AND activa = 1 AND (blocked_until IS NULL OR blocked_until < CURRENT_DATE) AND ($2 <= 0 OR id = $2) ORDER BY orden ASC, nombre ASC LIMIT 1`,
+    `SELECT id, nombre, assortment_product_ids FROM listas_precio WHERE empresa_id = $1 AND activa = 1 AND (blocked_until IS NULL OR blocked_until < CURRENT_DATE) AND ($2 <= 0 OR id = $2) ORDER BY orden ASC, nombre ASC LIMIT 1`,
     [companyId, Number.isInteger(options.listId) ? options.listId : 0],
   );
   const selectedList = listRow.rows[0];
@@ -1384,6 +1385,8 @@ export async function buildPriceListPdf(companyId: number, options: PriceListPdf
   const listName = selectedList.nombre;
 
   const marginCode = productMarginCodeExpression("p");
+  const productParams: unknown[] = [companyId, selectedList.id];
+  const assortment = productAssortmentSql(selectedList.assortment_product_ids, productParams);
   const result = await queryWithCompanyContext<{
     codigo: string;
     nombre: string;
@@ -1415,10 +1418,10 @@ export async function buildPriceListPdf(companyId: number, options: PriceListPdf
         FROM stock_movements sm
         WHERE sm.empresa_id = p.empresa_id AND sm.product_id = p.id
       ) stock ON true
-      WHERE p.empresa_id = $1 AND p.active = true
+      WHERE p.empresa_id = $1 AND p.active = true AND ${assortment}
       ORDER BY p.name ASC
     `,
-    [companyId, selectedList.id],
+    productParams,
   );
 
   const categories = retainAvailableCategories(requestedCategories, result.rows.map((row) => row.categoria));
@@ -1457,7 +1460,7 @@ export async function buildPriceListPdf(companyId: number, options: PriceListPdf
       code: "LP",
       number: listName,
       date: pdfDate(vigencia),
-      extra: ["Precios netos · sin IVA", categoryScopeLabel(categories), `Productos: ${rows.length}`],
+      extra: ["Precios netos · sin IVA", `${categories.length ? categoryScopeLabel(categories) : selectedList.assortment_product_ids != null ? "Selección para el hogar" : categoryScopeLabel(categories)} · ${rows.length} artículos`],
       footerLeft: "Lista de precios",
       footerRight: listName,
       continuationSubject: listName,
@@ -1475,6 +1478,7 @@ export async function buildPriceListPdf(companyId: number, options: PriceListPdf
     }
 
     for (const [groupName, groupRows] of orderedGroups) {
+      pdf.ensureSpace(52);
       pdf.section(groupName);
       pdf.catalogTable(
         [

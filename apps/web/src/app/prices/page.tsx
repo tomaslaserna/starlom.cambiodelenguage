@@ -44,16 +44,15 @@ export default async function PricesPage({ searchParams }: PricesPageProps) {
   if (!(await sessionCanReadProducts(session))) redirect("/");
 
   const params = await searchParams;
-  const [lists, result, exportRecipients, productCategories] = await Promise.all([
-    listPriceLists(session.companyId),
-    listSalePrices({ companyId: session.companyId, query: params.q, page: params.page, pageSize: "25" }),
+  const lists = await listPriceLists(session.companyId);
+  const requestedListId = Number(params.list);
+  const activeList = lists.find((list) => list.id === requestedListId) ?? lists[0] ?? null;
+  const [result, exportRecipients, productCategories] = await Promise.all([
+    listSalePrices({ companyId: session.companyId, query: params.q, page: params.page, pageSize: "25", assortmentProductIds: activeList?.assortmentProductIds }),
     listPriceListRecipients(session.companyId),
-    listProductCategories(session.companyId),
+    listProductCategories(session.companyId, activeList?.assortmentProductIds),
   ]);
 
-  const requestedListId = Number(params.list);
-  const activeList =
-    lists.find((list) => list.id === requestedListId) ?? lists[0] ?? null;
   const canEdit = isAdminRole(session.role);
   const [canCreateProducts, canEditProducts] = await Promise.all([
     sessionAllows(session, [PRODUCTS_CREATE_PERMISSION]),

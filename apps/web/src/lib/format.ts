@@ -57,11 +57,16 @@ export function normalizeCurrencyInput(value: string | number, finalize = false)
 
 const ARGENTINA_TIME_ZONE = "America/Argentina/Buenos_Aires";
 
-function parseDateValue(value: string) {
+// PostgreSQL timestamps can arrive as Date objects; JSON/API values arrive as strings.
+export type DateValue = string | Date | null | undefined;
+
+function parseDateValue(value: string | Date) {
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value : null;
   const trimmedValue = value.trim();
   const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(trimmedValue);
+  // A business date must keep its day even when the server runs in UTC.
   const normalizedValue = isDateOnly
-    ? `${trimmedValue}T00:00:00`
+    ? `${trimmedValue}T00:00:00-03:00`
     : trimmedValue
         .replace(/^(\d{4}-\d{2}-\d{2})\s/, "$1T")
         .replace(/([+-]\d{2})$/, "$1:00");
@@ -69,17 +74,17 @@ function parseDateValue(value: string) {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-export function formatDate(value: string | null | undefined) {
-  if (!value) return "-";
+export function formatDate(value: DateValue, fallback = "-"): string {
+  if (!value) return fallback;
   const date = parseDateValue(value);
-  if (!date) return value;
-  return new Intl.DateTimeFormat("es-AR").format(date);
+  if (!date) return typeof value === "string" ? value : fallback;
+  return new Intl.DateTimeFormat("es-AR", { timeZone: ARGENTINA_TIME_ZONE }).format(date);
 }
 
-export function formatDateTime(value: string | null | undefined) {
+export function formatDateTime(value: DateValue): string {
   if (!value) return "-";
   const date = parseDateValue(value);
-  if (!date) return value;
+  if (!date) return typeof value === "string" ? value : "-";
 
   const parts = new Intl.DateTimeFormat("es-AR", {
     day: "2-digit",

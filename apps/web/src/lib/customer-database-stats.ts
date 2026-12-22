@@ -2,67 +2,109 @@ import { queryWithCompanyContext } from "@/lib/db";
 import { normalizedOrderStatusSql } from "@/lib/order-status";
 import { canonicalSalesSourceSql } from "@/lib/sales-source-sql";
 import { localDateIso } from "@/lib/timezone";
+import { classifyCustomerActivity, CUSTOMER_COMMERCIAL_STATES, type CustomerCommercialActivity, type CustomerCommercialState } from "@/lib/customer-rhythm";
 
-type CustomerActivityRow = {
+export type CustomerActivityRow = {
   client_id: string;
-  last_purchase_date: string | null;
+  name: string;
+  enabled: boolean;
+  phone: string;
+  seller: string;
+  dates: string[];
 };
 
 export type CustomerDatabaseStats = {
   total: number;
-  active: number;
-  habitual: number;
+  enabled: number;
+  disabled: number;
+  commercial: Record<CustomerCommercialState, number>;
 };
 
-function subtractCalendarDays(isoDate: string, days: number) {
-  const date = new Date(`${isoDate}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() - days);
-  return date.toISOString().slice(0, 10);
+export type CustomerDatabaseActivity = {
+  stats: CustomerDatabaseStats;
+  byId: Record<string, CustomerActivityRow & CustomerCommercialActivity>;
+};
+
+export function customerActivityStatus(state: CustomerCommercialState) {
+  return state === "sin_historial" ? "sin_historial" : state === "perdido" ? "inactivo" : "activo";
 }
 
-export function summarizeCustomerActivity(rows: CustomerActivityRow[], asOfDate: string): CustomerDatabaseStats {
-  const activeSince = subtractCalendarDays(asOfDate, 90);
-  const habitualSince = subtractCalendarDays(asOfDate, 30);
-  let active = 0;
-  let habitual = 0;
+export function normalizeCustomerFilters(status?: string, commercial?: string) {
+  return {
+    status: status === "activo" || status === "inactivo" || status === "sin_historial" ? status : undefined,
+    commercial: CUSTOMER_COMMERCIAL_STATES.includes(commercial as CustomerCommercialState)
+      ? commercial as CustomerCommercialState : undefined,
+  };
+}
 
-  for (const row of rows) {
-    if (!row.last_purchase_date) continue;
-    const purchaseDate = row.last_purchase_date.slice(0, 10);
-    if (purchaseDate >= activeSince && purchaseDate <= asOfDate) active += 1;
-    if (purchaseDate >= habitualSince && purchaseDate <= asOfDate) habitual += 1;
+export function filterCustomerActivity(activity: CustomerDatabaseActivity, status?: string, commercial?: string): CustomerDatabaseActivity {
+  const filters = normalizeCustomerFilters(status, commercial);
+  const byId = Object.fromEntries(Object.entries(activity.byId).filter(([, row]) =>
+    (!filters.status || customerActivityStatus(row.state) === filters.status) &&
+    (!filters.commercial || row.state === filters.commercial)));
+  const stats: CustomerDatabaseStats = {
+    total: 0, enabled: 0, disabled: 0,
+    commercial: Object.fromEntries(CUSTOMER_COMMERCIAL_STATES.map(state => [state, 0])) as Record<CustomerCommercialState, number>,
+  };
+  for (const row of Object.values(byId)) {
+    stats.total++;
+    stats[row.enabled ? "enabled" : "disabled"]++;
+    stats.commercial[row.state]++;
   }
-
-  return { total: rows.length, active, habitual };
+  return { stats, byId };
 }
 
-export async function getCustomerDatabaseStats(
+export function summarizeCustomerActivity(rows: CustomerActivityRow[], asOfDate: string): CustomerDatabaseActivity {
+  const stats: CustomerDatabaseStats = {
+    total: rows.length, enabled: 0, disabled: 0,
+    commercial: Object.fromEntries(CUSTOMER_COMMERCIAL_STATES.map(state => [state, 0])) as Record<CustomerCommercialState, number>,
+  };
+  const byId: CustomerDatabaseActivity["byId"] = {};
+  for (const row of rows) {
+    const activity = classifyCustomerActivity(row.dates, asOfDate);
+    byId[row.client_id] = { ...row, ...activity };
+    stats[row.enabled ? "enabled" : "disabled"] += 1;
+    stats.commercial[activity.state] += 1;
+  }
+  return { stats, byId };
+}
+
+export async function getCustomerDatabaseActivity(
   companyId: number,
   customerIds: string[] | null,
   asOfDate = localDateIso(),
-): Promise<CustomerDatabaseStats> {
-  if (customerIds?.length === 0) return { total: 0, active: 0, habitual: 0 };
-
-  const params: unknown[] = [companyId];
-  const customerScope = customerIds == null
-    ? ""
-    : `AND c.id = ANY($${params.push(customerIds)}::uuid[])`;
-  const result = await queryWithCompanyContext<CustomerActivityRow>(
-    companyId,
-    `
-      SELECT c.id::text AS client_id, MAX(s.sale_date)::text AS last_purchase_date
-      FROM clients c
-      LEFT JOIN sales s
-        ON s.empresa_id = c.empresa_id
-       AND s.client_id = c.id
-       AND ${canonicalSalesSourceSql("s")}
-       AND ${normalizedOrderStatusSql("s")} = 'entregado'
-      WHERE c.empresa_id = $1
-        ${customerScope}
-      GROUP BY c.id
-    `,
-    params,
-  );
-
+  filters: { query?: string | null; businessSegment?: string | null; portfolio?: string | null } = {},
+): Promise<CustomerDatabaseActivity> {
+  if (customerIds?.length === 0) return summarizeCustomerActivity([], asOfDate);
+  const params: unknown[] = [companyId, asOfDate];
+  const where = ["c.empresa_id = $1"];
+  if (filters.portfolio === "mayorista" || filters.portfolio === "minorista") {
+    where.push(`c.portfolio = $${params.push(filters.portfolio)}`);
+  }
+  if (customerIds !== null) where.push(`c.id = ANY($${params.push(customerIds)}::uuid[])`);
+  if (filters.query?.trim()) {
+    const pattern = `%${filters.query.trim().replaceAll("%", "\\%").replaceAll("_", "\\_")}%`;
+    const n = params.push(pattern);
+    where.push(`(c.display_name ILIKE $${n} ESCAPE '\\' OR c.legal_name ILIKE $${n} ESCAPE '\\' OR c.tax_id ILIKE $${n} ESCAPE '\\' OR c.phone ILIKE $${n} ESCAPE '\\')`);
+  }
+  const segment = filters.businessSegment?.trim();
+  if (segment === "unclassified") where.push("NULLIF(BTRIM(c.business_segment), '') IS NULL");
+  else if (segment) where.push(`c.business_segment = $${params.push(segment)}`);
+  const result = await queryWithCompanyContext<CustomerActivityRow>(companyId, `
+    SELECT c.id::text AS client_id, c.display_name AS name, c.active AS enabled,
+      COALESCE(c.phone, '') AS phone, COALESCE(c.seller_name, '') AS seller,
+      COALESCE(array_agg(DISTINCT s.sale_date::text ORDER BY s.sale_date::text)
+        FILTER (WHERE s.sale_date IS NOT NULL), '{}'::text[]) AS dates
+    FROM clients c
+    LEFT JOIN sales s ON s.empresa_id = c.empresa_id AND s.client_id = c.id
+      AND ${canonicalSalesSourceSql("s")}
+      AND ${normalizedOrderStatusSql("s")} = 'entregado'
+      AND s.sale_date <= $2::date
+    WHERE ${where.join(" AND ")}
+    GROUP BY c.id ORDER BY c.display_name, c.id`, params);
   return summarizeCustomerActivity(result.rows, asOfDate);
+}
+
+export async function getCustomerDatabaseStats(companyId: number, customerIds: string[] | null, asOfDate = localDateIso()) {
+  return (await getCustomerDatabaseActivity(companyId, customerIds, asOfDate)).stats;
 }

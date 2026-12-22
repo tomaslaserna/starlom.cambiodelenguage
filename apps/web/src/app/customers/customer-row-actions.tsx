@@ -3,12 +3,13 @@
 import { useState } from "react";
 import { Button, Field, Input, SearchableSelect, Select } from "@/components/ui";
 import { FISCAL_CONDITION_OPTIONS } from "@/lib/fiscal-conditions";
-import { CUSTOMER_BUSINESS_SEGMENTS } from "@/lib/customer-segments";
+import { CUSTOMER_BUSINESS_SEGMENTS, CUSTOMER_PORTFOLIOS, type CustomerPortfolio } from "@/lib/customer-segments";
 import { CUSTOMER_RECEIPT_OPTIONS } from "@/lib/customer-receipt-types";
 
 type CustomerLite = { id: string; name: string };
 
 type EditableCustomer = {
+  portfolio: CustomerPortfolio;
   id: string;
   name: string;
   businessName: string;
@@ -98,10 +99,10 @@ export function CustomerRowActions({
               </EditorSection>
 
               <EditorSection title="Configuración comercial">
+                <Field htmlFor={`edit-portfolio-${customer.id}`} label="Cartera"><Select defaultValue={customer.portfolio} id={`edit-portfolio-${customer.id}`} name="portfolio" required>{CUSTOMER_PORTFOLIOS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</Select></Field>
                 <Field htmlFor={`edit-segment-${customer.id}`} label="Rubro comercial"><Select defaultValue={customer.businessSegment} id={`edit-segment-${customer.id}`} name="businessSegment"><option value="">Sin clasificar</option>{customer.suggestedBusinessSegment && !customer.businessSegment ? <option value={customer.suggestedBusinessSegment}>Sugerido: {customer.suggestedBusinessSegment}</option> : null}{CUSTOMER_BUSINESS_SEGMENTS.filter((segment) => segment !== customer.suggestedBusinessSegment).map((segment) => <option key={segment} value={segment}>{segment}</option>)}</Select></Field>
-                <Field htmlFor={`edit-pricelist-${customer.id}`} label="Lista de precios"><Select defaultValue={customer.priceList} id={`edit-pricelist-${customer.id}`} name="priceList"><option value="">Sin lista</option>{priceLists.map((list) => <option key={list} value={list}>{list}</option>)}</Select></Field>
+                <Field htmlFor={`edit-pricelist-${customer.id}`} label="Lista de precios"><Select defaultValue={priceLists.find((list) => list.trim().toLowerCase() === customer.priceList.trim().toLowerCase()) ?? customer.priceList} id={`edit-pricelist-${customer.id}`} name="priceList"><option value="">Sin lista</option>{customer.priceList && !priceLists.some((list) => list.trim().toLowerCase() === customer.priceList.trim().toLowerCase()) ? <option value={customer.priceList}>{customer.priceList}</option> : null}{priceLists.map((list) => <option key={list} value={list}>{list}</option>)}</Select></Field>
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
-                  <Field htmlFor={`edit-status-${customer.id}`} label="Estado"><Select defaultValue={customer.status.trim().toLowerCase() === "inactivo" ? "inactivo" : "activo"} id={`edit-status-${customer.id}`} name="status"><option value="activo">Activo</option><option value="inactivo">Inactivo</option></Select></Field>
                   <Field htmlFor={`edit-seller-${customer.id}`} label="Vendedor propio"><Select defaultValue={customer.seller} id={`edit-seller-${customer.id}`} name="seller"><option value="">Sin asignar</option>{sellerOptions.map((name) => <option key={name} value={name}>{name}</option>)}</Select></Field>
                 </div>
                 <Field htmlFor={`edit-assigned-${customer.id}`} label="Vendedor a cargo"><Select defaultValue={customer.assignedSeller} id={`edit-assigned-${customer.id}`} name="assignedSeller"><option value="">Sin asignar</option>{assignedOptions.map((name) => <option key={name} value={name}>{name}</option>)}</Select></Field>

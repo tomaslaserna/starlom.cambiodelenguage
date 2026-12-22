@@ -124,20 +124,22 @@ test("seguimiento trae una fila por cliente y conserva las fechas entregadas de 
   const db = new PGlite();
   try {
     await db.exec(`
-      CREATE TABLE clients (empresa_id int, id int, display_name text, phone text, seller_name text);
-      CREATE TABLE sales (empresa_id int, client_id int, sale_date date, order_status text, status text);
-      INSERT INTO clients VALUES (1, 1, 'Ana', '123', 'Sur'), (1, 2, 'Bruno', NULL, NULL),
-                                (1, 3, 'Caro', NULL, 'Sur'), (2, 1, 'Otra cartera', NULL, 'Norte');
-      INSERT INTO sales VALUES (1, 1, '2020-01-08', 'entregado', NULL),
+      CREATE TABLE clients (empresa_id int, id int PRIMARY KEY, display_name text, phone text, seller_name text, active boolean DEFAULT true);
+      CREATE TABLE sales (empresa_id int, client_id int, sale_date date, order_status text, status text, source_sheet text);
+      INSERT INTO clients (empresa_id,id,display_name,phone,seller_name) VALUES (1, 1, 'Ana', '123', 'Sur'), (1, 2, 'Bruno', NULL, NULL),
+                                (1, 3, 'Caro', NULL, 'Sur'), (2, 4, 'Otra cartera', NULL, 'Norte');
+      INSERT INTO sales (empresa_id,client_id,sale_date,order_status,status) VALUES (1, 1, '2020-01-08', 'entregado', NULL),
                                (1, 1, '2020-01-01', 'entregado', NULL),
                                (1, 1, '2020-01-08', NULL, 'entregado'),
                                (1, 1, '2020-01-15', 'cancelado', 'entregado'),
                                (1, 2, NULL, 'entregado', NULL),
                                (1, 3, '2020-01-08', NULL, 'entregado'),
-                               (2, 1, '2020-01-22', 'entregado', NULL);
+                               (2, 1, '2020-01-22', 'entregado', NULL),
+                               (1, 1, '2099-01-22', 'entregado', NULL);
+      INSERT INTO sales VALUES (1, 1, '2020-01-22', 'entregado', NULL, 'copia-no-canonica');
     `);
     const timezone = loadTypeScriptModule("../src/lib/timezone.ts");
-    const { getCustomerFollowUp } = loadTypeScriptModule("../src/lib/customer-follow-up.ts", {
+    const dependencies = {
       "@/lib/db": {
         queryWithCompanyContext: async (companyId, sql, params) => {
           assert.equal(companyId, 1);
@@ -149,6 +151,12 @@ test("seguimiento trae una fila por cliente y conserva las fechas entregadas de 
       "@/lib/customer-rhythm": loadTypeScriptModule("../src/lib/customer-rhythm.ts"),
       "@/lib/order-status": loadTypeScriptModule("../src/lib/order-status.ts"),
       "@/lib/timezone": timezone,
+      "@/lib/sales-source-sql": loadTypeScriptModule("../src/lib/sales-source-sql.ts"),
+    };
+    const activity = loadTypeScriptModule("../src/lib/customer-database-stats.ts", dependencies);
+    const { getCustomerFollowUp } = loadTypeScriptModule("../src/lib/customer-follow-up.ts", {
+      ...dependencies,
+      "@/lib/customer-database-stats": activity,
     });
     const { groups, sellers, counts } = await getCustomerFollowUp(1);
     assert.deepEqual(sellers, ["Sur"]);
@@ -158,11 +166,11 @@ test("seguimiento trae una fila por cliente y conserva las fechas entregadas de 
     assert.equal(customer.phone, "123");
     assert.equal(customer.purchases, 2);
     assert.equal(customer.averageDays, 7);
-    assert.equal(customer.lastPurchase, timezone.localDateIso(new Date("2020-01-08")));
+    assert.equal(customer.lastPurchase, "2020-01-08");
     assert.deepEqual(groups.sin_historial.map(({ customerId, purchases, lastPurchase }) =>
       [customerId, purchases, lastPurchase]), [
       ["2", 0, null],
-      ["3", 1, timezone.localDateIso(new Date("2020-01-08"))],
+      ["3", 1, "2020-01-08"],
     ]);
   } finally {
     await db.close();

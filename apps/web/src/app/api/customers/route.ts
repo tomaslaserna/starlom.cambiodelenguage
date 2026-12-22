@@ -22,6 +22,7 @@ export async function GET(request: NextRequest) {
       query: searchParams.get("q"),
       page: searchParams.get("page"),
       pageSize: searchParams.get("pageSize"),
+      portfolio: searchParams.get("portfolio"),
     });
 
     return NextResponse.json({ ok: true, ...result });
