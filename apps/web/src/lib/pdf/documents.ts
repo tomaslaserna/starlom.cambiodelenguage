@@ -16,6 +16,7 @@ import {
   normalizeGroupBy,
   normalizeStock,
   priceListFilename,
+  priceListPdfGroups,
   retainAvailableCategories,
   type PriceListGroupBy,
   type PriceListStock,
@@ -1444,15 +1445,7 @@ export async function buildPriceListPdf(companyId: number, options: PriceListPdf
     throw new ApiError(400, "No hay productos con precio para los rubros y filtros seleccionados");
   }
 
-  // Agrupa preservando el orden alfabetico de los grupos.
-  const groups = new Map<string, typeof rows>();
-  for (const row of rows) {
-    const key = groupBy === "proveedor" ? row.proveedor : row.categoria;
-    const bucket = groups.get(key) ?? [];
-    bucket.push(row);
-    groups.set(key, bucket);
-  }
-  const orderedGroups = Array.from(groups.entries()).sort((a, b) => a[0].localeCompare(b[0], "es"));
+  const orderedGroups = priceListPdfGroups(listName, rows, groupBy);
 
   return createPdfFile(priceListFilename(listName, categories), ({ pdf }) => {
     pdf.drawHeader({

@@ -21,6 +21,20 @@ test("la leyenda fija precios netos sin IVA", () => {
   assert.match(netPriceLegend(), /sin IVA/i);
 });
 
+test("Minorista exports one section while keeping every row and its order", () => {
+  const rows = [
+    { categoria: "Limpieza", proveedor: "A", nombre: "Glade 360", precio: "5263.50" },
+    { categoria: "Papeleria", proveedor: "B", nombre: "Rollos", precio: "3944.42" },
+    { categoria: "Textil", proveedor: "A", nombre: "Trapo", precio: "2165.33" },
+  ];
+  for (const groupBy of ["categoria", "proveedor"]) {
+    assert.deepEqual(priceListExport.priceListPdfGroups(" MINORISTA ", rows, groupBy), [["Productos", rows]]);
+    assert.deepEqual(priceListExport.priceListPdfGroups("Minorista", [], groupBy), []);
+  }
+  assert.deepEqual(priceListExport.priceListPdfGroups("L1 - VOLUMEN", rows, "categoria").map(([name]) => name), ["Limpieza", "Papeleria", "Textil"]);
+  assert.deepEqual(priceListExport.priceListPdfGroups("L1 - VOLUMEN", rows, "proveedor").map(([name, values]) => [name, values.length]), [["A", 2], ["B", 1]]);
+});
+
 test("los rubros se limpian y deduplican sin perder tildes", () => {
   assert.equal(typeof priceListExport.normalizeCategories, "function");
   assert.deepEqual(
