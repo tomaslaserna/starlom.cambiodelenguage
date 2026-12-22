@@ -34,7 +34,7 @@ export function customerActivityStatus(state: CustomerCommercialState, purchases
 export function hasMonthlyPurchases(dates: readonly string[], asOfDate: string) {
   const current = new Date(`${asOfDate}T00:00:00Z`);
   const months = new Set(dates.filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date) && date <= asOfDate).map(date => date.slice(0, 7)));
-  return [1, 2, 3].every(offset => months.has(new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth() - offset, 1)).toISOString().slice(0, 7)));
+  return [0, 1].every(offset => months.has(new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth() - offset, 1)).toISOString().slice(0, 7)));
 }
 
 export function customerStatusCounts(activity: CustomerDatabaseActivity) {

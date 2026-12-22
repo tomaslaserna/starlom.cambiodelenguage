@@ -29,7 +29,7 @@ test('status cards filter the scoped directory, preserve context, reset paginati
     { client_id: 'risk', enabled: true, dates: ['2026-12-01', '2026-12-09'] },
     { client_id: 'lost', enabled: true, dates: ['2026-10-01', '2026-10-08'] },
     { client_id: 'new', enabled: true, dates: [] },
-    { client_id: 'habitual', enabled: true, dates: ['2026-09-20', '2026-10-20', '2026-11-20', '2026-12-15'] },
+    { client_id: 'habitual', enabled: true, dates: ['2026-11-20', '2026-12-15'] },
   ], '2026-12-22');
   let selectedIds;
   const aliases = {

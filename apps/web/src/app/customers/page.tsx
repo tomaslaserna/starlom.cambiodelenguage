@@ -261,7 +261,7 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
                 <option value="riesgo">En riesgo</option>
               </Select>
             </Field>
-            <label className="flex min-h-11 items-center gap-2 text-sm font-semibold" title="Activos con al menos una compra entregada en cada uno de los últimos 3 meses completos">
+            <label className="flex min-h-11 items-center gap-2 text-sm font-semibold" title="Activos con al menos una compra entregada en el mes actual y en el anterior">
               <input key={String(habitual)} defaultChecked={habitual} name="habitual" type="checkbox" value="1" />
               Habituales (solo activos)
             </label>
@@ -278,7 +278,7 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
             { status: "activo", habitual: false, label: "Activos", value: statusCounts.activo, detail: "Con compras, dentro de su ritmo habitual" },
             { status: "riesgo", habitual: false, label: "En riesgo", value: statusCounts.riesgo, detail: "Superaron 1,25 veces su ciclo de compra" },
             { status: "inactivo", habitual: false, label: "Inactivos", value: statusCounts.inactivo, detail: "Sin compras o con compras demasiado antiguas" },
-            { status: "activo", habitual: true, label: "Habituales", value: statusCounts.habitual, detail: "Activos con compras en cada uno de los últimos 3 meses completos" },
+            { status: "activo", habitual: true, label: "Habituales", value: statusCounts.habitual, detail: "Activos con compras en el mes actual y en el anterior" },
           ] as const).map(card => (
             <Link key={card.label} href={statusHref(card.status === filters.status && card.habitual === habitual ? undefined : card.status, card.status === filters.status && card.habitual === habitual ? false : card.habitual)}
               aria-current={card.status === filters.status && card.habitual === habitual ? "true" : undefined}

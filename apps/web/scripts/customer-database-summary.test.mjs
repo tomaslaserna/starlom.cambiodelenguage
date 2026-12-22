@@ -163,9 +163,19 @@ test("tabla y contadores clasifican la misma cartera con habilitación independi
   assert.equal(statsModule.customerActivityStatus("sin_historial", 1, 31), "inactivo");
   assert.equal(statsModule.customerActivityStatus("sin_historial", 1, 200), "inactivo");
   assert.deepEqual(statsModule.customerStatusCounts(result), { activo: 2, riesgo: 0, inactivo: 2, habitual: 0 });
-  assert.equal(statsModule.hasMonthlyPurchases(["2026-09-01", "2026-10-31", "2026-11-01"], "2026-12-22"), true);
-  assert.equal(statsModule.hasMonthlyPurchases(["2026-09-01", "2026-09-10", "2026-11-01", "2026-12-01"], "2026-12-22"), false);
-  assert.equal(statsModule.hasMonthlyPurchases(["2025-10-01", "2025-11-01", "2025-12-31"], "2026-01-01"), true);
+  assert.equal(statsModule.hasMonthlyPurchases(["2026-09-01", "2026-10-31", "2026-11-01"], "2026-12-22"), false);
+  assert.equal(statsModule.hasMonthlyPurchases(["2026-11-13", "2026-12-01"], "2026-12-22"), true);
+  assert.equal(statsModule.hasMonthlyPurchases(["2026-10-01", "2026-12-01"], "2026-12-22"), false);
+  assert.equal(statsModule.hasMonthlyPurchases(["2026-12-01", "2026-12-15"], "2026-12-22"), false);
+  assert.equal(statsModule.hasMonthlyPurchases(["2026-11-13", "2026-12-23"], "2026-12-22"), false);
+  assert.equal(statsModule.hasMonthlyPurchases(["2025-12-31", "2026-01-01"], "2026-01-01"), true);
+  assert.equal(statsModule.hasMonthlyPurchases(["2025-11-01", "2025-12-31"], "2026-01-01"), false);
+  const recentRegulars = statsModule.summarizeCustomerActivity([
+    activityRow("costa", ["2026-10-01", "2026-10-06", "2026-10-08", "2026-10-15", "2026-10-22", "2026-10-23", "2026-10-29", "2026-11-03", "2026-11-06", "2026-11-11", "2026-11-13", "2026-11-18", "2026-11-25", "2026-11-26", "2026-12-02", "2026-12-09", "2026-12-17", "2026-12-18"]),
+    activityRow("celen", ["2026-11-13", "2026-11-19", "2026-12-07", "2026-12-15", "2026-12-22"]),
+  ], "2026-12-22");
+  assert.deepEqual(Object.keys(statsModule.filterCustomerActivity(recentRegulars, "activo", undefined, true).byId), ["costa", "celen"]);
+  assert.deepEqual(statsModule.customerStatusCounts(recentRegulars), { activo: 2, riesgo: 0, inactivo: 0, habitual: 2 });
   const monthlyRisk = statsModule.summarizeCustomerActivity([activityRow("monthly-risk", ["2026-09-01", "2026-10-01", "2026-11-01"])], "2026-12-22");
   assert.equal(monthlyRisk.byId["monthly-risk"].state, "riesgo");
   assert.equal(monthlyRisk.byId["monthly-risk"].habitual, false, "la compra mensual pasada no incluye a clientes en riesgo entre los activos habituales");
