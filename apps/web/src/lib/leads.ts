@@ -271,6 +271,21 @@ export async function findLeadDuplicatesWithClient(
   }));
 }
 
+async function recordLeadStageChange(
+  session: AuthSession,
+  lead: Lead,
+  nextStage: LeadStage,
+  client: PoolClient,
+) {
+  if (lead.stage !== "descartado" || nextStage === "descartado") return;
+  await client.query(
+    `INSERT INTO audit_log (empresa_id, actor_id, action, entity_table, entity_id, old_data, new_data, created_at)
+     VALUES ($1, $2::uuid, 'crm.lead.stage_changed', 'crm_leads', $3,
+             jsonb_build_object('stage', $4::text), jsonb_build_object('stage', $5::text), statement_timestamp())`,
+    [session.companyId, session.userId, lead.id, lead.stage, nextStage],
+  );
+}
+
 export async function moveLeadStage(
   session: AuthSession,
   id: string,
@@ -281,11 +296,12 @@ export async function moveLeadStage(
     stage === "descartado";
   if (!allowed) throw new ApiError(400, "Etapa inválida");
   await withCompanyContext(session.companyId, async (client) => {
-    await getScopedLead(session, id, client);
+    const lead = await getScopedLead(session, id, client);
     await client.query(
-      `UPDATE crm_leads SET stage = $1, updated_at = now() WHERE id = $2::uuid AND empresa_id = $3`,
+      `UPDATE crm_leads SET stage = $1, updated_at = statement_timestamp() WHERE id = $2::uuid AND empresa_id = $3`,
       [stage, id, session.companyId],
     );
+    await recordLeadStageChange(session, lead, stage, client);
   });
 }
 
@@ -303,14 +319,14 @@ export async function discardLead(
 
     await client.query(
       `UPDATE crm_leads
-          SET stage = 'descartado', next_followup = NULL, updated_at = NOW()
+          SET stage = 'descartado', next_followup = NULL, updated_at = statement_timestamp()
         WHERE id = $1::uuid AND empresa_id = $2`,
       [id, session.companyId],
     );
     await client.query(
       `INSERT INTO crm_sales_activities
-         (empresa_id, seller_id, lead_id, activity_type, outcome, source_bucket, notes)
-       VALUES ($1, $2::uuid, $3::uuid, 'seguimiento', 'no_interesado', 'lead', $4)`,
+         (empresa_id, seller_id, lead_id, activity_type, outcome, source_bucket, notes, occurred_at)
+       VALUES ($1, $2::uuid, $3::uuid, 'seguimiento', 'no_interesado', 'lead', $4, statement_timestamp())`,
       [session.companyId, session.userId, id, reason],
     );
   });
@@ -350,6 +366,7 @@ export async function recordLeadContact(
         outcome,
       ],
     );
+    await recordLeadStageChange(session, lead, nextStage, client);
   });
 }
 
@@ -390,6 +407,7 @@ export async function convertLeadToClient(
       `UPDATE crm_leads SET stage='convertido',converted_client_id=$1::uuid,updated_at=now() WHERE id=$2::uuid AND empresa_id=$3`,
       [customer.id, id, session.companyId],
     );
+    await recordLeadStageChange(session, lead, "convertido", tx);
     return { clientId: customer.id };
   });
 }

@@ -110,6 +110,10 @@ before(async () => {
       activity_type text, outcome text, occurred_at timestamptz DEFAULT NOW(), next_followup date,
       source_bucket text, notes text
     );
+    CREATE TABLE audit_log (
+      actor_id uuid, empresa_id bigint, action text, entity_table text, entity_id text,
+      old_data jsonb, new_data jsonb, created_at timestamptz DEFAULT NOW()
+    );
     CREATE TABLE sales_mission_completions (
       id uuid, empresa_id bigint, seller_id uuid, customer_id uuid, entity_id uuid, mission_kind text,
       mission_key text, completed_at timestamptz DEFAULT NOW(), next_followup_on date, resolution text, notes text
@@ -571,6 +575,40 @@ test("a later reminder keeps an audited lead loss in its original Buenos Aires r
   } finally {
     await db.query("DELETE FROM crm_sales_activities WHERE lead_id = $1", [id(83)]);
     await db.query("DELETE FROM crm_leads WHERE id = $1", [id(83)]);
+  }
+});
+
+test("a legacy CRM discard after reopening does not inherit the previous loss activity", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-15T15:00:00Z") });
+  const { discardPipelineLead, getSalesPipeline } = loadPipeline();
+  const { discardLead, moveLeadStage } = loadPipeline("leads");
+  await db.query(`INSERT INTO crm_leads (id, empresa_id, assigned_seller, name, stage, created_at, updated_at)
+    VALUES ($1, 1, 'Ana', 'Prospecto reabierto', 'contactado', '2026-12-07', '2026-12-12')`, [id(84)]);
+  try {
+    await discardPipelineLead(ana, { leadId: id(84), reason: "Primera pérdida" });
+    await db.query("UPDATE crm_sales_activities SET occurred_at = '2027-01-01 02:58Z' WHERE lead_id = $1", [id(84)]);
+    await moveLeadStage(ana, id(84), "interesado");
+    await db.query("UPDATE audit_log SET created_at = '2027-01-01 13:00Z' WHERE empresa_id = 1 AND entity_id = $1", [id(84)]);
+    await discardLead(ana, id(84));
+    await db.query("UPDATE crm_leads SET updated_at = '2027-01-02 12:00Z' WHERE id = $1", [id(84)]);
+
+    const before = await getSalesPipeline(ana, december);
+    assert.equal(document(before, 84), undefined);
+    assert.equal(before.metrics.leadConversion, 1);
+    const current = await getSalesPipeline(ana, january);
+    const lost = document(current, 84);
+    assert.equal(lost?.stage, "perdido");
+    assert.equal(lost.primary.closedAt, "2027-01-02");
+    assert.equal(lost.approximateAge, true);
+    assert.equal(lost.ageDays, 13);
+    assert.equal(current.metrics.leadConversion, 0);
+
+    const { rows: activities } = await db.query("SELECT notes FROM crm_sales_activities WHERE lead_id = $1", [id(84)]);
+    assert.deepEqual(activities, [{ notes: "Primera pérdida" }]);
+  } finally {
+    await db.query("DELETE FROM audit_log WHERE entity_id = $1", [id(84)]);
+    await db.query("DELETE FROM crm_sales_activities WHERE lead_id = $1", [id(84)]);
+    await db.query("DELETE FROM crm_leads WHERE id = $1", [id(84)]);
   }
 });
 

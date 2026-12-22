@@ -230,10 +230,18 @@ quote_sale_links AS (
    WHERE q.status = 'aceptada' AND q.converted_order_id IS NOT NULL
    ORDER BY q.converted_order_id, q.approved_at DESC NULLS LAST, q.id
 ),
+lead_reopenings AS (
+  SELECT entity_id AS lead_id, MAX(created_at) AS reopened_at
+    FROM audit_log
+   WHERE empresa_id = $1 AND entity_table = 'crm_leads' AND action = 'crm.lead.stage_changed'
+     AND old_data->>'stage' = 'descartado' AND new_data->>'stage' <> 'descartado'
+   GROUP BY entity_id
+),
 pipeline_leads AS (
   SELECT l.*, loss.discarded_at, closure.close_time
     FROM crm_leads l
     CROSS JOIN period
+    LEFT JOIN lead_reopenings reopening ON l.stage = 'descartado' AND reopening.lead_id = l.id::text
     LEFT JOIN LATERAL (
       -- Audited discards have a reason and leave no follow-up, unlike recorded contacts.
       SELECT MAX(a.occurred_at) AS discarded_at
@@ -241,6 +249,7 @@ pipeline_leads AS (
        WHERE l.stage = 'descartado' AND a.empresa_id = l.empresa_id AND a.lead_id = l.id
          AND a.activity_type = 'seguimiento' AND a.outcome = 'no_interesado' AND a.source_bucket = 'lead'
          AND a.next_followup IS NULL AND NULLIF(BTRIM(a.notes), '') IS NOT NULL
+         AND a.occurred_at > COALESCE(reopening.reopened_at, '-infinity'::timestamptz)
     ) loss ON TRUE
     CROSS JOIN LATERAL (
       SELECT CASE l.stage
