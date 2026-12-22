@@ -29,7 +29,7 @@
     "test:commissions": "node --test scripts/vendor-commission-*.test.mjs",
     "test:vendor-score": "node --test scripts/vendor-score-*.test.mjs scripts/la-criolla-reactivation.test.mjs",
     "test:sales-race": "node --test scripts/sales-race-*.test.mjs scripts/order-commercial-seller.test.mjs",
-    "test:sales-pipeline": "node --test scripts/sales-pipeline-domain.test.mjs",
+    "test:sales-pipeline": "node --test scripts/sales-pipeline-domain.test.mjs scripts/sales-pipeline-query.test.mjs",
     "test:sales-engine": "node --test scripts/crm-missions.test.mjs scripts/crm-missions-inbox-zero.test.mjs scripts/crm-daily-queue.test.mjs scripts/crm-daily-queue-ui.test.mjs",
     "test:sales-pending-delivery": "node --test scripts/sales-pending-delivery.test.mjs",
     "test:quote-pdf-download": "node --test scripts/quote-pdf-download.test.mjs",
