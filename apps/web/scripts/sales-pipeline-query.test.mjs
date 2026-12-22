@@ -553,7 +553,8 @@ test("a later reminder keeps an audited lead loss in its original Buenos Aires r
     await db.query(`INSERT INTO crm_sales_activities
       (empresa_id, seller_id, lead_id, activity_type, outcome, source_bucket, notes, occurred_at, next_followup)
       VALUES (1, $1, $2, 'seguimiento', 'no_interesado', 'lead', 'Contacto previo', '2027-01-02 12:00Z', '2027-01-10'),
-             (2, $1, $2, 'seguimiento', 'no_interesado', 'lead', 'Actividad ajena', '2027-01-03 12:00Z', NULL)`,
+             (2, $1, $2, 'seguimiento', 'no_interesado', 'lead', 'Actividad ajena', '2027-01-03 12:00Z', NULL),
+             (2, $1, $2, 'seguimiento', 'interesado', 'lead', 'Contacto ajeno', '2027-01-03 12:00Z', '2027-01-10')`,
     [ana.userId, id(83)]);
 
     const originalPeriod = await getSalesPipeline(ana, december);
@@ -611,6 +612,44 @@ test("a legacy CRM discard after reopening does not inherit the previous loss ac
     await db.query("DELETE FROM crm_leads WHERE id = $1", [id(84)]);
   }
 });
+
+for (const [outcome, leadNumber] of [["interesado", 85], ["pedido_probable", 86]]) {
+  test(`a historical ${outcome} contact invalidates the prior cycle's loss activity`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-15T15:00:00Z") });
+    const { discardPipelineLead, getSalesPipeline } = loadPipeline();
+    const { discardLead, recordLeadContact } = loadPipeline("leads");
+    const leadId = id(leadNumber);
+    await db.query(`INSERT INTO crm_leads (id, empresa_id, assigned_seller, name, stage, created_at, updated_at)
+      VALUES ($1, 1, 'Ana', 'Prospecto con contacto histórico', 'contactado', '2026-12-07', '2026-12-12')`, [leadId]);
+    try {
+      await discardPipelineLead(ana, { leadId, reason: "Primera pérdida" });
+      await db.query("UPDATE crm_sales_activities SET occurred_at = '2027-01-01 02:58Z' WHERE lead_id = $1", [leadId]);
+      await recordLeadContact(ana, leadId, "2027-01-08", "Retomó la negociación", outcome);
+      const { rows: reopened } = await db.query("SELECT stage FROM crm_leads WHERE id = $1", [leadId]);
+      assert.deepEqual(reopened, [{ stage: "interesado" }]);
+      await db.query("UPDATE crm_sales_activities SET occurred_at = '2027-01-01 13:00Z' WHERE lead_id = $1 AND outcome = $2",
+        [leadId, outcome]);
+      // Before stage changes were audited, CRM persisted only the contact activity.
+      await db.query("DELETE FROM audit_log WHERE empresa_id = 1 AND entity_id = $1", [leadId]);
+      await discardLead(ana, leadId);
+      await db.query("UPDATE crm_leads SET updated_at = '2027-01-02 12:00Z' WHERE id = $1", [leadId]);
+
+      const before = await getSalesPipeline(ana, december);
+      assert.equal(document(before, leadNumber), undefined);
+      assert.equal(before.metrics.leadConversion, 1);
+      const current = await getSalesPipeline(ana, january);
+      const lost = document(current, leadNumber);
+      assert.equal(lost?.stage, "perdido");
+      assert.equal(lost.primary.closedAt, "2027-01-02");
+      assert.equal(lost.approximateAge, true);
+      assert.equal(current.metrics.leadConversion, 0);
+    } finally {
+      await db.query("DELETE FROM audit_log WHERE entity_id = $1", [leadId]);
+      await db.query("DELETE FROM crm_sales_activities WHERE lead_id = $1", [leadId]);
+      await db.query("DELETE FROM crm_leads WHERE id = $1", [leadId]);
+    }
+  });
+}
 
 test("pipeline source links resolve exact historical quotes and globally visible leads with their existing access", async () => {
   const { getSalesPipeline, getSalesPipelineDocument } = loadPipeline();

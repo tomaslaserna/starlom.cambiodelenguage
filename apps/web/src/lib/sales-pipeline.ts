@@ -244,13 +244,21 @@ pipeline_leads AS (
     LEFT JOIN lead_reopenings reopening ON l.stage = 'descartado' AND reopening.lead_id = l.id::text
     LEFT JOIN LATERAL (
       -- Audited discards have a reason and leave no follow-up, unlike recorded contacts.
-      SELECT MAX(a.occurred_at) AS discarded_at
+      SELECT MAX(a.occurred_at) FILTER (
+               WHERE a.outcome = 'no_interesado' AND a.next_followup IS NULL AND NULLIF(BTRIM(a.notes), '') IS NOT NULL
+             ) AS discarded_at,
+             -- These contact outcomes set the lead to interesado even before stage changes were audited.
+             MAX(a.occurred_at) FILTER (WHERE a.outcome IN ('interesado', 'pedido_probable')) AS active_contact_at
         FROM crm_sales_activities a
        WHERE l.stage = 'descartado' AND a.empresa_id = l.empresa_id AND a.lead_id = l.id
-         AND a.activity_type = 'seguimiento' AND a.outcome = 'no_interesado' AND a.source_bucket = 'lead'
-         AND a.next_followup IS NULL AND NULLIF(BTRIM(a.notes), '') IS NOT NULL
-         AND a.occurred_at > COALESCE(reopening.reopened_at, '-infinity'::timestamptz)
-    ) loss ON TRUE
+         AND a.activity_type = 'seguimiento' AND a.source_bucket = 'lead'
+    ) dates ON TRUE
+    CROSS JOIN LATERAL (
+      SELECT CASE
+               WHEN dates.discarded_at > COALESCE(GREATEST(reopening.reopened_at, dates.active_contact_at), '-infinity'::timestamptz)
+               THEN dates.discarded_at
+             END AS discarded_at
+    ) loss
     CROSS JOIN LATERAL (
       SELECT CASE l.stage
                WHEN 'descartado' THEN COALESCE(loss.discarded_at, l.updated_at)
