@@ -672,7 +672,9 @@ test("pipeline source links resolve exact historical quotes and globally visible
   await assert.rejects(getSalesPipelineDocument({ ...admin, crmRead: false }, "quote", id(32)), { status: 403 });
   assert.equal(await getSalesPipelineDocument(ana, "lead", id(21)), null);
   assert.equal(await getSalesPipelineDocument(admin, "lead", id(24)), null);
-  assert.equal((await getSalesPipelineDocument(admin, "lead", id(21))).accountName, "Prospecto de Bruno");
+  const prospect = await getSalesPipelineDocument(admin, "lead", id(21));
+  assert.equal(prospect.accountName, "Prospecto de Bruno");
+  assert.equal(prospect.phone, "1123456789");
   assert.equal((await getSalesPipelineDocument(admin, "quote", id(31))).stage, "aceptada");
 });
 

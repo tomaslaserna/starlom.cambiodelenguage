@@ -184,8 +184,19 @@ test("las tarjetas muestran hechos comerciales y acciones según documento y per
   assert.match(readOnly, /Abrir presupuesto/);
 });
 
-test("el presupuestador precarga el cliente de cartera o el prospecto autorizado del Embudo", async () => {
-  const blocked = "10000000-0000-4000-8000-000000000004";
+const blocked = "10000000-0000-4000-8000-000000000004";
+const secondLeadId = "10000000-0000-4000-8000-000000000005";
+const secondCustomerId = "10000000-0000-4000-8000-000000000006";
+const prospectA = { source: "lead", accountName: "Estación Norte", phone: "1123456789" };
+const prospectB = { ...prospectA, phone: "1134567890" };
+const authorizedProspects = new Map([[leadId, prospectA], [secondLeadId, prospectB]]);
+const customer = {
+  id: accountId, name: "Lavadero Centro", legalName: "Lavadero Centro", taxId: "", fiscalCondition: "",
+  phone: "", address: "", priceList: "", receiptType: "A", seller: "", assignedSellerId: "", originSellerId: "",
+  paymentTermDays: null,
+};
+
+function quotePrefill() {
   const load = loader({
     "@/components/module-page": { ModulePage() {} },
     "@/lib/auth": { requireStaffSession: async () => ({ companyId: 1, userId: owner }) },
@@ -193,26 +204,66 @@ test("el presupuestador precarga el cliente de cartera o el prospecto autorizado
     "@/lib/route-auth": { sessionCanUseCrm: async () => true },
     "@/lib/customer-access": { filterCustomerAccess: async (_session, clients) => clients.filter(({ id }) => id !== blocked) },
     "@/lib/imports": { listVendors: async () => [] },
-    "@/lib/orders": { getQuoteFormData: async () => ({ clients: [{ id: accountId }, { id: blocked }], priceLists: [], products: [] }) },
+    "@/lib/orders": {
+      getQuoteFormData: async () => ({
+        clients: [customer, { ...customer, id: secondCustomerId, receiptType: "Factura B" }, { ...customer, id: blocked }],
+        priceLists: [],
+        products: [],
+      }),
+    },
     "@/lib/segment-guide": {},
     "@/lib/segment-guide-domain": {},
-    "@/lib/order-pricing": { resolvePriceListName: () => "" },
     "@/lib/sales-pipeline": {
       getSalesPipelineDocument: async (_session, source, id) =>
-        source === "lead" && id === leadId ? { source, accountName: "Estación Norte" } : null,
+        source === "lead" ? authorizedProspects.get(id) ?? null : null,
     },
     "@/app/quotes/actions": {},
-    "@/app/quotes/quote-entry-fields": { QuoteEntryFields() {} },
     "@/app/quotes/quote-entry-form": { QuoteEntryForm() {} },
   });
   const { default: page } = load("@/app/quotes/new/page");
   async function prefill(params) {
     const element = await page({ searchParams: Promise.resolve(params) });
     const children = element.props.children.props.children;
-    return children.at(-1).props.children.props.children.at(-1).props.initialValues;
+    return children.at(-1).props.children.props.children.at(-1);
   }
-  assert.equal((await prefill({ customerId: accountId }))?.customerId, accountId);
-  assert.equal(await prefill({ customerId: blocked }), undefined);
-  assert.equal((await prefill({ leadId }))?.customerName, "Estación Norte");
-  assert.equal(await prefill({ leadId: blocked }), undefined);
+  return { load, prefill };
+}
+
+function inputValue(html, name) {
+  return html.match(new RegExp(`<input(?=[^>]*\\bname="${name}")[^>]*\\bvalue="([^"]*)"[^>]*>`))?.[1];
+}
+
+test("el presupuestador precarga Factura A o B para clientes autorizados", async () => {
+  const { prefill } = quotePrefill();
+  for (const [customerId, expectedDocument] of [[accountId, "factura_a"], [secondCustomerId, "factura_b"]]) {
+    const element = await prefill({ customerId });
+    const html = renderToStaticMarkup(element);
+    assert.equal(element.props.initialValues?.customerId, customerId);
+    assert.equal(inputValue(html, "desiredDocument"), expectedDocument);
+    assert.match(html, new RegExp(`<option value="${expectedDocument}" selected="">Factura [AB] · IVA 21%`));
+  }
+  assert.equal((await prefill({ customerId: blocked })).props.initialValues, undefined);
+});
+
+test("el teléfono precargado vincula la cotización al prospecto homónimo seleccionado", async () => {
+  const { load, prefill } = quotePrefill();
+  const { buildSalesPipeline } = load("@/lib/sales-pipeline-domain");
+  const other = await prefill({ leadId });
+  assert.equal(inputValue(renderToStaticMarkup(other), "customerPhone"), "1123456789");
+  const selected = renderToStaticMarkup(await prefill({ leadId: secondLeadId }));
+  assert.equal(inputValue(selected, "customerName"), "Estación Norte");
+  const submittedPhone = inputValue(selected, "customerPhone");
+  assert.equal(submittedPhone, "1134567890");
+  const prospects = [
+    { ...signal, phone: "1123456789" },
+    { ...signal, id: `lead:${secondLeadId}`, documentId: secondLeadId, phone: "1134567890" },
+  ];
+  const submittedQuote = {
+    ...quote, clientId: null, accountName: "Estación Norte", phone: submittedPhone,
+    quoteExpiresOn: "2026-12-29",
+  };
+  const pipeline = buildSalesPipeline([...prospects, submittedQuote], { ...filters, today: "2026-12-13" });
+  assert.equal(pipeline.metrics.openCount, 2);
+  assert.deepEqual(pipeline.opportunities.find(({ quoteId: id }) => id === quoteId)?.related.map(({ documentId }) => documentId), [secondLeadId]);
+  assert.equal((await prefill({ leadId: blocked })).props.initialValues, undefined);
 });

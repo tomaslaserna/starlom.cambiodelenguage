@@ -471,6 +471,7 @@ export async function getSalesPipeline(session: AuthSession, input: SalesPipelin
 
 type SourceDocumentRow = {
   account_name: string;
+  phone: string | null;
   document_number: string | null;
   stage: string;
   seller: string | null;
@@ -492,13 +493,14 @@ export async function getSalesPipelineDocument(session: AuthSession, source: str
        ${QUOTE_REJECTIONS_SQL}
      )
      SELECT COALESCE(NULLIF(BTRIM(q.client_name), ''), c.display_name, c.legal_name, 'Sin nombre') AS account_name,
-            q.quote_number AS document_number, ${QUOTE_STATUS_SQL} AS stage, NULL::text AS seller, q.total_amount::text AS amount
+            NULL::text AS phone, q.quote_number AS document_number, ${QUOTE_STATUS_SQL} AS stage,
+            NULL::text AS seller, q.total_amount::text AS amount
        FROM quotes q
        LEFT JOIN quote_rejections rejection ON rejection.quote_id = q.id
        LEFT JOIN clients c ON c.id = q.client_id AND c.empresa_id = q.empresa_id
       WHERE $6 = 'quote' AND q.empresa_id = $1 AND q.id = $5::uuid AND ${QUOTE_ACCESS_SQL}
       UNION ALL
-     SELECT l.name, NULL, l.stage::text, l.assigned_seller, NULL
+     SELECT l.name, l.phone, NULL, l.stage::text, l.assigned_seller, NULL
        FROM crm_leads l
       WHERE $6 = 'lead' AND l.empresa_id = $1 AND l.id = $5::uuid AND ${LEAD_ACCESS_SQL}`,
     [...params, id, source],
@@ -507,6 +509,7 @@ export async function getSalesPipelineDocument(session: AuthSession, source: str
   return row ? {
     source,
     accountName: row.account_name,
+    phone: row.phone,
     number: row.document_number,
     stage: row.stage,
     seller: row.seller,

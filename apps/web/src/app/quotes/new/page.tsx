@@ -13,6 +13,7 @@ import { getSegmentGuide } from "@/lib/segment-guide";
 import { pricedSegmentBase } from "@/lib/segment-guide-domain";
 import { resolvePriceListName } from "@/lib/order-pricing";
 import { formatDate } from "@/lib/format";
+import { saleOrderDocument } from "@/lib/receipt-types";
 import { getSalesPipelineDocument } from "@/lib/sales-pipeline";
 import { notFound } from "next/navigation";
 
@@ -42,6 +43,8 @@ export default async function NewQuotePage({
   const initialValues = selection || customer || lead ? {
     customerId: customer?.id ?? "",
     customerName: lead?.accountName,
+    customerPhone: lead?.phone ?? undefined,
+    desiredDocument: customer ? saleOrderDocument(customer.receiptType) ?? "remito" : undefined,
     validityDays: "15",
     priceListOverride: selection ? priceList : "",
     assignedSellerId: selection ? session.userId : undefined,
