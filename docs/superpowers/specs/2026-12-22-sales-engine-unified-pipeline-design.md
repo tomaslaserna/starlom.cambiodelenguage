@@ -218,4 +218,3 @@ Los contadores vacíos muestran “Al día” y siguen siendo clickeables para e
 - Nombre exacto de helpers, componentes y archivos internos.
 - Uso de SQL directo o composición de consultas existentes, siempre que se mantengan permisos y no haya N+1.
 - Detalle visual fino dentro de la estética actual de Starlim.
-

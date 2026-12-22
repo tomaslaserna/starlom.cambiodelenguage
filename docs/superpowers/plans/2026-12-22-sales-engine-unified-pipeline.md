@@ -366,4 +366,3 @@ Expected: solo diseño, plan y archivos del paquete de Embudo; ningún PDF, secr
 git add apps/web/package.json
 git commit -m "test: gate unified sales pipeline"
 ```
-

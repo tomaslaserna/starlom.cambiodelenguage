@@ -7,7 +7,7 @@
     "build": "next build",
     "test:segment-guide": "node --test scripts/customer-payment-receipt.test.mjs scripts/segment-guide.test.mjs",
     "start": "next start",
-    "pretest": "npm run test:administration-report && npm run test:sales-engine && npm run test:sales-pending-delivery && npm run test:quote-pdf-download && npm run test:quote-edit-pricing",
+    "pretest": "npm run test:administration-report && npm run test:sales-engine && npm run test:sales-pipeline && npm run test:sales-pending-delivery && npm run test:quote-pdf-download && npm run test:quote-edit-pricing",
     "lint": "eslint",
     "env:check": "node scripts/check-env.mjs",
     "security:scan": "node scripts/security-scan.mjs",
