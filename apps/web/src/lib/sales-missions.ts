@@ -1,4 +1,4 @@
-import { assertQuoteAccess } from "@/lib/customer-access";
+import { assertQuoteAccess, customerAccessIds, quoteIsAccessible } from "@/lib/customer-access";
 import { ApiError } from "@/lib/api-response";
 import type { AuthSession } from "@/lib/auth";
 import { assertVendorOwnsClient, sellerCandidates } from "@/lib/crm";
@@ -44,6 +44,7 @@ type DismissCustomerRecontactInput = {
 type DismissQuoteRecontactInput = {
   missionKey: string;
   quoteId: string;
+  reason?: string;
 };
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -176,25 +177,52 @@ export async function dismissQuoteRecontact(session: AuthSession, input: Dismiss
   if (!UUID_PATTERN.test(input.quoteId) || input.missionKey !== `quote-${input.quoteId}`) {
     throw new ApiError(400, "Misión de presupuesto inválida");
   }
-  await assertQuoteAccess(session, input.quoteId);
+  const accessIds = await customerAccessIds(session);
 
   await withCompanyContext(session.companyId, async (client) => {
-    const quote = await client.query<{ customer_id: string | null }>(
-      `UPDATE quotes
-          SET status = 'rechazada', updated_at = NOW()
-        WHERE id = $1::uuid AND empresa_id = $2 AND status = 'pendiente'
-        RETURNING client_id::text AS customer_id`,
+    const { rows: [quote] } = await client.query<{
+      status: string;
+      clientId: string | null;
+      sellerId: string | null;
+      creatorProfileId: string | null;
+    }>(
+      `SELECT status, client_id::text AS "clientId", seller_id::text AS "sellerId",
+              created_by_profile_id::text AS "creatorProfileId"
+         FROM quotes
+        WHERE id = $1::uuid AND empresa_id = $2
+        FOR UPDATE`,
       [input.quoteId, session.companyId],
     );
-    if (!quote.rows[0]) throw new ApiError(404, "Presupuesto pendiente no encontrado");
+    if (accessIds !== null && (!quote || !quoteIsAccessible(quote, accessIds, session.userId))) {
+      throw new ApiError(403, "Presupuesto fuera de tu cartera asignada");
+    }
+    if (quote && input.reason !== undefined) {
+      if (quote.status === "rechazada") return;
+      if (quote.status !== "pendiente") throw new ApiError(409, "El presupuesto ya no está pendiente");
+    }
+    if (!quote || quote.status !== "pendiente") throw new ApiError(404, "Presupuesto pendiente no encontrado");
+
+    await client.query(
+      `UPDATE quotes
+          SET status = 'rechazada', updated_at = NOW()
+        WHERE id = $1::uuid AND empresa_id = $2`,
+      [input.quoteId, session.companyId],
+    );
 
     await client.query(
       `INSERT INTO sales_mission_completions
          (empresa_id, seller_id, mission_key, mission_kind, entity_id,
           customer_id, next_followup_on, notes, resolution)
-       VALUES ($1, $2::uuid, $3, 'presupuesto', $4::uuid,
-               $5::uuid, $6::date, 'Recontacto eliminado: el cliente rechazó el presupuesto.', 'service_rejected')`,
-      [session.companyId, session.userId, input.missionKey, input.quoteId, quote.rows[0].customer_id, localDateIso()],
+       SELECT $1, $2::uuid, $3, 'presupuesto', $4::uuid, $5::uuid, $6::date, $7, 'service_rejected'
+        WHERE NOT EXISTS (
+          SELECT 1 FROM sales_mission_completions
+           WHERE empresa_id = $1 AND entity_id = $4::uuid
+             AND mission_kind = 'presupuesto' AND resolution = 'service_rejected'
+        )`,
+      [
+        session.companyId, session.userId, input.missionKey, input.quoteId, quote.clientId, localDateIso(),
+        input.reason ?? "Recontacto eliminado: el cliente rechazó el presupuesto.",
+      ],
     );
   });
 }

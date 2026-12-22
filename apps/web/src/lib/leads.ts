@@ -292,8 +292,28 @@ export async function moveLeadStage(
 export async function discardLead(
   session: AuthSession,
   id: string,
+  reason?: string,
 ): Promise<void> {
-  await moveLeadStage(session, id, "descartado");
+  if (reason === undefined) return moveLeadStage(session, id, "descartado");
+
+  await withCompanyContext(session.companyId, async (client) => {
+    const lead = await getScopedLead(session, id, client);
+    if (lead.stage === "descartado") return;
+    if (lead.stage === "convertido") throw new ApiError(409, "El prospecto ya fue convertido");
+
+    await client.query(
+      `UPDATE crm_leads
+          SET stage = 'descartado', next_followup = NULL, updated_at = NOW()
+        WHERE id = $1::uuid AND empresa_id = $2`,
+      [id, session.companyId],
+    );
+    await client.query(
+      `INSERT INTO crm_sales_activities
+         (empresa_id, seller_id, lead_id, activity_type, outcome, source_bucket, notes)
+       VALUES ($1, $2::uuid, $3::uuid, 'seguimiento', 'no_interesado', 'lead', $4)`,
+      [session.companyId, session.userId, id, reason],
+    );
+  });
 }
 
 export async function recordLeadContact(

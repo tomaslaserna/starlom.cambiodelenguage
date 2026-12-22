@@ -6,14 +6,17 @@ import type { AuthSession } from "@/lib/auth";
 import { sellerCandidates } from "@/lib/crm";
 import { customerAccessIds } from "@/lib/customer-access";
 import { queryWithCompanyContext } from "@/lib/db";
+import { discardLead } from "@/lib/leads";
 import { ACTIVE_LEAD_STAGES } from "@/lib/leads-domain";
 import { lastDayOfMonth, monthRange } from "@/lib/month-range";
 import { normalizedOrderStatusSql } from "@/lib/order-status";
 import { normalizeProspectText } from "@/lib/prospect-base-domain";
 import { uuidParam } from "@/lib/request-body";
 import {
-  CUSTOMERS_ALL_READ_PERMISSION, isFullAccessRole, SALES_READ_PERMISSION, sessionAllows, sessionCanUseCrm,
+  CRM_READ_PERMISSION, CUSTOMERS_ALL_READ_PERMISSION, isFullAccessRole, QUOTES_CANCEL_PERMISSION,
+  requireSessionPermission, SALES_READ_PERMISSION, sessionAllows, sessionCanUseCrm,
 } from "@/lib/route-auth";
+import { dismissQuoteRecontact } from "@/lib/sales-missions";
 import {
   buildSalesPipeline,
   type SalesPipelineMetrics,
@@ -40,6 +43,36 @@ export type SalesPipelineResult = {
   metrics: SalesPipelineMetrics;
   sellers: Array<{ id: string; name: string }>;
 };
+
+function lossReason(reason: string) {
+  const normalized = reason.trim();
+  if (!normalized) throw new ApiError(400, "Ingresá el motivo de la pérdida");
+  if (normalized.length > 500) throw new ApiError(400, "El motivo debe tener hasta 500 caracteres");
+  return normalized;
+}
+
+export async function discardPipelineLead(
+  session: AuthSession,
+  input: { leadId: string; reason: string },
+): Promise<void> {
+  await requireSessionPermission(session, [CRM_READ_PERMISSION]);
+  const leadId = uuidParam(input.leadId, "Prospecto");
+  await discardLead(session, leadId, lossReason(input.reason));
+}
+
+export async function rejectPipelineQuote(
+  session: AuthSession,
+  input: { quoteId: string; reason: string },
+): Promise<void> {
+  await requireSessionPermission(session, [CRM_READ_PERMISSION]);
+  await requireSessionPermission(session, [QUOTES_CANCEL_PERMISSION]);
+  const quoteId = uuidParam(input.quoteId, "Presupuesto").toLowerCase();
+  await dismissQuoteRecontact(session, {
+    quoteId,
+    missionKey: `quote-${quoteId}`,
+    reason: lossReason(input.reason),
+  });
+}
 
 const STAGES: readonly SalesPipelineStage[] = [
   "sin_contactar", "conversacion", "presupuestado", "por_definir", "ganado", "perdido",
