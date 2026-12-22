@@ -118,3 +118,11 @@ test("un administrador puede reprogramar cualquier presupuesto visible sin que l
   assert.match(missions, /No se pudo guardar el recontacto/);
   assert.match(missions, /role="alert"/);
 });
+
+test("la confirmación del presupuesto describe el rechazo definitivo", () => {
+  assert.match(missions, /Rechazar presupuesto/);
+  assert.match(missions, /El presupuesto pasará a Rechazado de forma definitiva/);
+  assert.match(missions, /El documento y su historial seguirán disponibles en Presupuestos/);
+  assert.match(missions, /Confirmar rechazo/);
+  assert.doesNotMatch(missions, /Se elimina únicamente el recontacto/);
+});

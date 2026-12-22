@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { ApiError } from "@/lib/api-response";
-import { requireApiSession } from "@/lib/route-auth";
+import { CRM_READ_PERMISSION, QUOTES_CANCEL_PERMISSION, requireApiSession, requireSessionPermission } from "@/lib/route-auth";
 import { createLead } from "@/lib/leads";
 import { leadInputFromBody } from "@/lib/leads-domain";
 import { localDateIso } from "@/lib/timezone";
@@ -90,7 +90,8 @@ export async function dismissCustomerRecontactAction(formData: FormData): Promis
 
 export async function dismissQuoteRecontactAction(formData: FormData): Promise<{ error?: string }> {
   try {
-    const session = await requireApiSession([{ resource: "crm", action: "ver" }]);
+    const session = await requireApiSession([CRM_READ_PERMISSION]);
+    await requireSessionPermission(session, [QUOTES_CANCEL_PERMISSION]);
     await dismissQuoteRecontact(session, {
       missionKey: String(formData.get("missionKey") ?? ""),
       quoteId: String(formData.get("entityId") ?? ""),
@@ -100,8 +101,8 @@ export async function dismissQuoteRecontactAction(formData: FormData): Promise<{
     return {};
   } catch (error) {
     if (error instanceof ApiError) return { error: error.message };
-    console.error("No se pudo eliminar el recontacto del presupuesto", error);
-    return { error: "No se pudo eliminar el recontacto. Intentá nuevamente." };
+    console.error("No se pudo rechazar el presupuesto", error);
+    return { error: "No se pudo rechazar el presupuesto. Intentá nuevamente." };
   }
 }
 

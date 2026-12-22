@@ -13,8 +13,24 @@ const january = { from: "2027-01-01", to: "2027-01-31" };
 const calls = [];
 let db;
 
-function loadPipeline(entry = "sales-pipeline") {
+function loadPipeline(entry = "sales-pipeline", actionSession = ana) {
   const modules = new Map();
+  class ApiError extends Error {
+    constructor(status, message) {
+      super(message);
+      this.status = status;
+    }
+  }
+  const sessionAllows = async (session, permissions) => permissions.some(({ resource, action }) => {
+    if (resource === "ventas") return Boolean(session.salesRead);
+    if (resource === "crm") return session.crmRead !== false;
+    if (resource === "presupuestos" && action === "cancelar") return Boolean(session.quoteCancel);
+    return Boolean(session.crmGlobal);
+  });
+  async function requireSessionPermission(session, permissions) {
+    if (!(await sessionAllows(session, permissions))) throw new ApiError(403, "Sin permiso");
+    return session;
+  }
   const mocks = {
     "db": {
       queryWithCompanyContext(companyId, sql, params, options) {
@@ -23,25 +39,24 @@ function loadPipeline(entry = "sales-pipeline") {
       },
       withCompanyContext: async (_companyId, callback) => db.transaction(callback),
     },
-    "api-response": {
-      ApiError: class extends Error {
-        constructor(status, message) {
-          super(message);
-          this.status = status;
-        }
-      },
-    },
+    "api-response": { ApiError },
+    "next/cache": { revalidatePath() {} },
+    "next/headers": { cookies: async () => ({ set() {} }) },
     "auth": { normalizeRole: (role) => role },
     "route-auth": {
       CUSTOMERS_ALL_READ_PERMISSION: { resource: "clientes", action: "ver_todos" },
       isFullAccessRole: (role) => ["administrador", "jefe"].includes(role),
+      CRM_READ_PERMISSION: { resource: "crm", action: "ver" },
+      QUOTES_CANCEL_PERMISSION: { resource: "presupuestos", action: "cancelar" },
       SALES_READ_PERMISSION: { resource: "ventas", action: "ver" },
-      sessionAllows: async (session, [permission]) => permission.resource === "ventas"
-        ? Boolean(session.salesRead)
-        : Boolean(session.crmGlobal),
+      requireApiSession: (permissions) => requireSessionPermission(actionSession, permissions),
+      requireSessionPermission,
+      sessionAllows,
       sessionCanUseCrm: async (session) => session.crmRead !== false,
     },
-    // These modules are imported by crm.ts, outside the pipeline read path.
+    // These imports aren't involved in the read or quote rejection paths.
+    "leads": {},
+    "prospect-base": {},
     "customer-accounts": {},
     "customer-follow-up": {},
     "pricing": {},
@@ -52,7 +67,8 @@ function loadPipeline(entry = "sales-pipeline") {
     if (Object.hasOwn(mocks, name)) return mocks[name];
     if (name === "server-only") return {};
     if (modules.has(name)) return modules.get(name).exports;
-    const source = readFileSync(new URL(`../src/lib/${name}.ts`, import.meta.url), "utf8");
+    const path = name.startsWith("app/") ? name : `lib/${name}`;
+    const source = readFileSync(new URL(`../src/${path}.ts`, import.meta.url), "utf8");
     const { outputText } = ts.transpileModule(source, {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     });
@@ -527,4 +543,46 @@ test("pipeline source links resolve exact historical quotes and globally visible
   assert.equal(await getSalesPipelineDocument(admin, "lead", id(24)), null);
   assert.equal((await getSalesPipelineDocument(admin, "lead", id(21))).accountName, "Prospecto de Bruno");
   assert.equal((await getSalesPipelineDocument(admin, "quote", id(31))).stage, "aceptada");
+});
+
+test("quote rejection action requires both CRM and quote cancellation permission and retains record scope", async () => {
+  await db.exec(`
+    INSERT INTO quotes VALUES
+      ('${id(83)}', 1, 'P-PERMISOS', NULL, 'pendiente', '${id(1)}', '${id(1)}', NULL,
+        'Presupuesto propio', NULL, 75, 10, NOW(), NOW(), NULL),
+      ('${id(84)}', 1, 'P-FUERA-CARTERA', NULL, 'pendiente', '${id(2)}', '${id(2)}', NULL,
+        'Presupuesto fuera de cartera', NULL, 75, 10, NOW(), NOW(), NULL),
+      ('${id(85)}', 2, 'P-OTRA-EMPRESA', NULL, 'pendiente', '${id(1)}', '${id(1)}', NULL,
+        'Presupuesto de otra empresa', NULL, 75, 10, NOW(), NOW(), NULL);
+  `);
+  async function reject(session, quoteId) {
+    const { dismissQuoteRecontactAction } = loadPipeline("app/sales-engine/actions", session);
+    const form = new FormData();
+    form.set("entityId", quoteId);
+    form.set("missionKey", `quote-${quoteId}`);
+    return dismissQuoteRecontactAction(form);
+  }
+
+  try {
+    assert.deepEqual(await reject(ana, id(83)), { error: "Sin permiso" });
+    assert.deepEqual(await reject({ ...ana, crmRead: false, quoteCancel: true }, id(83)), { error: "Sin permiso" });
+    const authorized = { ...ana, quoteCancel: true };
+    for (const quoteId of [id(84), id(85)]) {
+      assert.deepEqual(await reject(authorized, quoteId), { error: "Presupuesto fuera de tu cartera asignada" });
+    }
+    const ids = [id(83), id(84), id(85)];
+    const quoteStatuses = () => db.query("SELECT status FROM quotes WHERE id = ANY($1::uuid[]) ORDER BY id", [ids]);
+    const audit = () => db.query("SELECT resolution FROM sales_mission_completions WHERE entity_id = ANY($1::uuid[])", [ids]);
+    assert.deepEqual((await quoteStatuses()).rows, ids.map(() => ({ status: "pendiente" })));
+    assert.deepEqual((await audit()).rows, []);
+
+    assert.deepEqual(await reject(authorized, id(83)), {});
+    assert.deepEqual((await quoteStatuses()).rows, [{ status: "rechazada" }, { status: "pendiente" }, { status: "pendiente" }]);
+    assert.deepEqual((await audit()).rows, [{ resolution: "service_rejected" }]);
+  } finally {
+    await db.exec(`
+      DELETE FROM sales_mission_completions WHERE entity_id IN ('${id(83)}', '${id(84)}', '${id(85)}');
+      DELETE FROM quotes WHERE id IN ('${id(83)}', '${id(84)}', '${id(85)}');
+    `);
+  }
 });
