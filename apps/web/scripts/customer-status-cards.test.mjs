@@ -9,9 +9,9 @@ function load(path, aliases = {}) {
   const output = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
   }).outputText;
-  const module = { exports: {} };
-  Function('require', 'module', 'exports', output)(name => aliases[name] ?? require(name), module, module.exports);
-  return module.exports;
+  const loadedModule = { exports: {} };
+  Function('require', 'module', 'exports', output)(name => aliases[name] ?? require(name), loadedModule, loadedModule.exports);
+  return loadedModule.exports;
 }
 const rhythm = load('../src/lib/customer-rhythm.ts');
 const stats = load('../src/lib/customer-database-stats.ts', {

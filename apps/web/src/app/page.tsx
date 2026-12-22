@@ -122,7 +122,13 @@ export default async function Home({ searchParams = Promise.resolve({}) }: { sea
 
         <section className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)] xl:items-start">
           <HomeMonthCalendar activities={monthActivities} anchor={anchor} calendarView={view} selectedDay={selectedDay} today={today} />
-          <HomeCalendarRail activities={selectedActivities} canViewTeam={canViewTeam} month={anchor} view={view} />
+          <HomeCalendarRail
+            activities={selectedActivities}
+            canViewTeam={canViewTeam}
+            key={`${anchor}:${view}:${selectedDay ?? ""}:${selectedActivities.map((activity) => `${activity.id}:${activity.version}`).join(",")}`}
+            month={anchor}
+            view={view}
+          />
         </section>
 
         <DetailedAgenda activities={upcomingActivities} />
