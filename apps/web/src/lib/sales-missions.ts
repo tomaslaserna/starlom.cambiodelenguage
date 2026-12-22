@@ -1,4 +1,5 @@
-import { assertQuoteAccess } from "@/lib/customer-access";
+import type { PoolClient } from "pg";
+import { customerAccessNames, quoteIsAccessible } from "@/lib/customer-access";
 import { ApiError } from "@/lib/api-response";
 import type { AuthSession } from "@/lib/auth";
 import { assertVendorOwnsClient, sellerCandidates } from "@/lib/crm";
@@ -44,6 +45,7 @@ type DismissCustomerRecontactInput = {
 type DismissQuoteRecontactInput = {
   missionKey: string;
   quoteId: string;
+  reason?: string;
 };
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -172,29 +174,78 @@ export async function dismissCustomerRecontact(session: AuthSession, input: Dism
   });
 }
 
+async function lockAccessibleQuote(
+  client: PoolClient,
+  session: AuthSession,
+  quoteId: string,
+  accessNames: string[] | null,
+) {
+  const { rows: [quote] } = await client.query<{
+    status: string;
+    clientId: string | null;
+    sellerId: string | null;
+    creatorProfileId: string | null;
+  }>(
+    `SELECT status, client_id::text AS "clientId", seller_id::text AS "sellerId",
+            created_by_profile_id::text AS "creatorProfileId"
+       FROM quotes
+      WHERE id = $1::uuid AND empresa_id = $2
+      FOR UPDATE`,
+    [quoteId, session.companyId],
+  );
+  if (!quote) {
+    if (accessNames !== null) throw new ApiError(403, "Presupuesto fuera de tu cartera asignada");
+    throw new ApiError(404, "Presupuesto pendiente no encontrado");
+  }
+  if (accessNames !== null && !quoteIsAccessible(quote, [], session.userId)) {
+    // Lock the current assignment only when it is the basis for access.
+    const assignedClient = quote.clientId && (await client.query(
+      `SELECT id FROM clients
+        WHERE id = $1::uuid AND empresa_id = $2
+          AND UPPER(BTRIM(COALESCE(assigned_seller, ''))) = ANY($3::text[])
+        FOR SHARE`,
+      [quote.clientId, session.companyId, accessNames],
+    )).rows[0];
+    if (!assignedClient) throw new ApiError(403, "Presupuesto fuera de tu cartera asignada");
+  }
+  return quote;
+}
+
 export async function dismissQuoteRecontact(session: AuthSession, input: DismissQuoteRecontactInput) {
   if (!UUID_PATTERN.test(input.quoteId) || input.missionKey !== `quote-${input.quoteId}`) {
     throw new ApiError(400, "Misión de presupuesto inválida");
   }
-  await assertQuoteAccess(session, input.quoteId);
+  const accessNames = await customerAccessNames(session);
 
   await withCompanyContext(session.companyId, async (client) => {
-    const quote = await client.query<{ customer_id: string | null }>(
-      `SELECT client_id::text AS customer_id
-         FROM quotes
-        WHERE id = $1::uuid AND empresa_id = $2 AND status = 'pendiente'
-        LIMIT 1`,
+    const quote = await lockAccessibleQuote(client, session, input.quoteId, accessNames);
+    if (input.reason !== undefined) {
+      if (quote.status === "rechazada") return;
+      if (quote.status !== "pendiente") throw new ApiError(409, "El presupuesto ya no está pendiente");
+    }
+    if (quote.status !== "pendiente") throw new ApiError(404, "Presupuesto pendiente no encontrado");
+
+    await client.query(
+      `UPDATE quotes
+          SET status = 'rechazada', updated_at = NOW()
+        WHERE id = $1::uuid AND empresa_id = $2`,
       [input.quoteId, session.companyId],
     );
-    if (!quote.rows[0]) throw new ApiError(404, "Presupuesto pendiente no encontrado");
 
     await client.query(
       `INSERT INTO sales_mission_completions
          (empresa_id, seller_id, mission_key, mission_kind, entity_id,
           customer_id, next_followup_on, notes, resolution)
-       VALUES ($1, $2::uuid, $3, 'presupuesto', $4::uuid,
-               $5::uuid, $6::date, 'Recontacto eliminado: el cliente rechazó el presupuesto.', 'service_rejected')`,
-      [session.companyId, session.userId, input.missionKey, input.quoteId, quote.rows[0].customer_id, localDateIso()],
+       SELECT $1, $2::uuid, $3, 'presupuesto', $4::uuid, $5::uuid, $6::date, $7, 'service_rejected'
+        WHERE NOT EXISTS (
+          SELECT 1 FROM sales_mission_completions
+           WHERE empresa_id = $1 AND entity_id = $4::uuid
+             AND mission_kind = 'presupuesto' AND resolution = 'service_rejected'
+        )`,
+      [
+        session.companyId, session.userId, input.missionKey, input.quoteId, quote.clientId, localDateIso(),
+        input.reason ?? "Recontacto eliminado: el cliente rechazó el presupuesto.",
+      ],
     );
   });
 }
@@ -203,6 +254,7 @@ export async function completeSalesMission(session: AuthSession, input: Complete
   validateCompletion(input);
   const notes = (input.notes ?? "").trim();
   const candidates = sellerCandidates(session);
+  const accessNames = input.kind === "presupuesto" ? await customerAccessNames(session) : null;
 
   if (input.kind === "cliente") await assertVendorOwnsClient(session, input.entityId);
 
@@ -244,17 +296,18 @@ export async function completeSalesMission(session: AuthSession, input: Complete
     }
 
     if (input.kind === "presupuesto") {
-      await assertQuoteAccess(session, input.entityId);
-      const quote = await client.query<{ customer_id: string | null }>(
-        `SELECT client_id::text AS customer_id
-           FROM quotes
-          WHERE id = $1::uuid AND empresa_id = $2
-            AND status = 'pendiente'
+      const quote = await lockAccessibleQuote(client, session, input.entityId, accessNames);
+      if (quote.status !== "pendiente") throw new ApiError(404, "Presupuesto pendiente no encontrado");
+      // Older dismissals were recorded only in the mission history.
+      const rejection = await client.query(
+        `SELECT 1 FROM sales_mission_completions
+          WHERE empresa_id = $1 AND entity_id = $2::uuid
+            AND mission_kind = 'presupuesto' AND resolution = 'service_rejected'
           LIMIT 1`,
-        [input.entityId, session.companyId],
+        [session.companyId, input.entityId],
       );
-      if (!quote.rows[0]) throw new ApiError(404, "Presupuesto pendiente no encontrado");
-      customerId = quote.rows[0].customer_id;
+      if (rejection.rows.length) throw new ApiError(404, "Presupuesto pendiente no encontrado");
+      customerId = quote.clientId;
     }
 
     if (input.kind === "lista") {

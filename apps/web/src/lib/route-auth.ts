@@ -116,6 +116,11 @@ export const QUOTES_APPROVE_PERMISSION = {
   action: "aprobar",
 } satisfies Permission;
 
+export const QUOTES_CANCEL_PERMISSION = {
+  resource: "presupuestos",
+  action: "cancelar",
+} satisfies Permission;
+
 export const CRM_READ_PERMISSION = {
   resource: "crm",
   action: "ver",

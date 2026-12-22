@@ -7,8 +7,14 @@ const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
 test("la navegación concentra el seguimiento en Motor de ventas", () => {
   const nav = read("../src/lib/navigation.ts");
   assert.match(nav, /label: "Motor de ventas"/);
-  assert.match(nav, /href: "\/sales-engine", label: "Misiones"/);
-  assert.match(nav, /href: "\/sales-engine\/profile", label: "Perfil de vendedor"/);
+  const motor = nav.match(/label: "Motor de ventas",\s*active: "sales-engine",\s*items: \[([\s\S]*?)\]/)?.[1] ?? "";
+  assert.deepEqual([...motor.matchAll(/href: "([^"]+)", label: "([^"]+)"/g)].map(([, href, label]) => [href, label]), [
+    ["/sales-engine", "Misiones"],
+    ["/sales-engine/pipeline", "Embudo"],
+    ["/sales-engine/vendors", "Vendedores"],
+    ["/sales-engine/profile", "Perfil de vendedor"],
+  ]);
+  assert.match(motor, /href: "\/sales-engine\/pipeline"[^\n]*permission: CRM_READ_PERMISSION/);
   const line = nav.split("\n").find((l) => l.includes('"/sales-engine"'));
   assert.match(line, /active: "sales-engine"/);
   assert.match(line, /CRM_READ_PERMISSION/);

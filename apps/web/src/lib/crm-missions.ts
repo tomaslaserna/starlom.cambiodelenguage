@@ -13,7 +13,13 @@ export function normalizeCrmMissionLane(value: unknown): CrmMissionLane {
   return value === "seguimientos" || value === "recompra" || value === "reactivacion" ? value : "presupuestos";
 }
 
-const SALES_ENGINE_ROLLOUT_DATE = "2026-10-15";
+export const SALES_ENGINE_ROLLOUT_DATE = "2026-10-15";
+
+// A scheduled follow-up can bring an archived quote back into the pipeline.
+// The agenda separately checks when that follow-up is due.
+export function eligibleExpiredQuote(expiration: string | null, resumed: boolean) {
+  return Boolean(expiration && expiration >= SALES_ENGINE_ROLLOUT_DATE) || resumed;
+}
 
 function missionToday() {
   return new Intl.DateTimeFormat("en-CA", {
@@ -134,7 +140,7 @@ function latestProspectQuotes(
   for (const quote of [...quotes.vigentes, ...quotes.por_vencer, ...quotes.vencidos]) {
     if (quote.clientId) continue;
     const state = missionStates[`quote-${quote.id}`];
-    if ((quote.daysRemaining ?? 0) < 0 && quote.expirationDate && quote.expirationDate < SALES_ENGINE_ROLLOUT_DATE && !state) continue;
+    if ((quote.daysRemaining ?? 0) < 0 && quote.expirationDate && !eligibleExpiredQuote(quote.expirationDate, Boolean(state))) continue;
     const key = prospectIdentity(quote);
     const current = latest.get(key);
     const quoteCreatedAt = quote.createdAt ?? quote.issueDate ?? "";
@@ -194,11 +200,8 @@ export function buildCrmMissions({ clients, leads, quotes, priceListSignals = []
 
   for (const quote of quotes.vencidos.filter((item) => {
     if (!item.clientId) return false;
-    // Do not revive the stale historical archive, but once a quote entered the
-    // new motor it stays actionable until an operator completes the mission.
-    if (item.expirationDate && item.expirationDate >= SALES_ENGINE_ROLLOUT_DATE) return true;
     const state = missionStates[`quote-${item.id}`];
-    return Boolean(state && !state.purchaseAfterCompletion && state.nextFollowupOn <= today);
+    return eligibleExpiredQuote(item.expirationDate, Boolean(state && !state.purchaseAfterCompletion));
   })) {
     const priority = expiredQuotePriority(quote.daysRemaining ?? 0);
     missions.push({

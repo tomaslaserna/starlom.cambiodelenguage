@@ -107,7 +107,7 @@ test("los presupuestos permiten cerrar su recontacto sin borrar el documento", (
 });
 
 test("un administrador puede reprogramar cualquier presupuesto visible sin que la acción derribe la página", () => {
-  assert.match(source, /if \(input\.kind === "presupuesto"\)[\s\S]*assertQuoteAccess\(session, input\.entityId\)/);
+  assert.match(source, /if \(input\.kind === "presupuesto"\)[\s\S]*lockAccessibleQuote\(client, session, input\.entityId, accessNames\)/);
   assert.doesNotMatch(
     source,
     /if \(input\.kind === "presupuesto"\)[\s\S]*\(\$4::uuid\[\] IS NULL AND \(seller_id = \$3::uuid OR visible_to_all = true\)\)/,
@@ -117,4 +117,12 @@ test("un administrador puede reprogramar cualquier presupuesto visible sin que l
   assert.match(missions, /submitMissionCompletion/);
   assert.match(missions, /No se pudo guardar el recontacto/);
   assert.match(missions, /role="alert"/);
+});
+
+test("la confirmación del presupuesto describe el rechazo definitivo", () => {
+  assert.match(missions, /Rechazar presupuesto/);
+  assert.match(missions, /El presupuesto pasará a Rechazado de forma definitiva/);
+  assert.match(missions, /El documento y su historial seguirán disponibles en Presupuestos/);
+  assert.match(missions, /Confirmar rechazo/);
+  assert.doesNotMatch(missions, /Se elimina únicamente el recontacto/);
 });
