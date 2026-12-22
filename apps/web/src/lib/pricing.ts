@@ -20,6 +20,7 @@ type PriceListRow = {
   activa: number;
   orden: number;
   multipliers_count: string;
+  assortment_product_ids?: string[] | null;
 };
 
 const MARGIN_FIELDS = ["precio_0", "precio_1", "precio_2", "precio_3", "margen_minorista"] as const;
@@ -77,6 +78,7 @@ function mapPriceList(row: PriceListRow) {
     active: Number(row.activa) === 1,
     order: Number(row.orden),
     multipliersCount: Number(row.multipliers_count),
+    assortmentProductIds: row.assortment_product_ids ?? null,
   };
 }
 
@@ -284,7 +286,7 @@ export async function listPriceLists(companyId: number, includeInactive = false)
   const result = await queryWithCompanyContext<PriceListRow>(
     companyId,
     `
-      SELECT lp.id, lp.nombre, lp.activa, lp.orden,
+      SELECT lp.id, lp.nombre, lp.activa, lp.orden, lp.assortment_product_ids,
              COUNT(ml.codigo)::text AS multipliers_count
       FROM listas_precio lp
       LEFT JOIN margenes_listas ml ON ml.lista_id = lp.id AND ml.empresa_id = lp.empresa_id
