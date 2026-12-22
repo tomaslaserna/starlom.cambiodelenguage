@@ -1,0 +1,273 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import ts from "typescript";
+
+function loadDomain(name, dependencies = {}) {
+  const source = readFileSync(new URL(`../src/lib/${name}.ts`, import.meta.url), "utf8");
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+    },
+  }).outputText;
+  const compiledModule = { exports: {} };
+  const require = (specifier) => {
+    assert.ok(Object.hasOwn(dependencies, specifier), `Unexpected dependency: ${specifier}`);
+    return dependencies[specifier];
+  };
+  Function("require", "module", "exports", compiled)(require, compiledModule, compiledModule.exports);
+  return compiledModule.exports;
+}
+
+const { buildSalesPipeline, normalizeOpportunityIdentity, pipelineConversion } = loadDomain("sales-pipeline-domain", {
+  "./prospect-base-domain": loadDomain("prospect-base-domain"),
+});
+
+const period = { from: "2026-12-01", to: "2026-12-31", today: "2026-12-22" };
+
+function signal(documentId, fields = {}) {
+  return {
+    id: `signal-${documentId}`,
+    source: "lead",
+    documentId,
+    documentNumber: null,
+    clientId: null,
+    convertedClientId: null,
+    relatedQuoteId: null,
+    accountName: "",
+    phone: "",
+    email: "",
+    leadStage: "nuevo",
+    quoteStatus: null,
+    quoteExpiresOn: null,
+    amount: null,
+    createdAt: "2026-11-20T12:00:00Z",
+    stageChangedAt: "2026-12-10T12:00:00Z",
+    closedAt: null,
+    nextFollowupOn: null,
+    clientOwnerId: null,
+    clientOwnerName: null,
+    leadSellerId: null,
+    leadSellerName: null,
+    documentSellerId: null,
+    documentSellerName: null,
+    href: `/documents/${documentId}`,
+    reliableStageDate: true,
+    ...fields,
+  };
+}
+
+function quote(documentId, fields = {}) {
+  return signal(documentId, {
+    source: "quote",
+    leadStage: null,
+    quoteStatus: "pendiente",
+    ...fields,
+  });
+}
+
+test("normalizes the strongest available account identity", () => {
+  const fields = {
+    clientId: "customer-1",
+    phone: " +54 (9) 11-1234-5678 ",
+    email: " Contacto@Tienda.COM ",
+    accountName: "  Almacén   del Sur ",
+  };
+
+  assert.equal(normalizeOpportunityIdentity(signal("a", fields)), "client:customer-1");
+  delete fields.clientId;
+  assert.equal(normalizeOpportunityIdentity(signal("a", fields)), "phone:5491112345678");
+  delete fields.phone;
+  assert.equal(normalizeOpportunityIdentity(signal("a", fields)), "email:contacto@tienda.com");
+  delete fields.email;
+  assert.equal(normalizeOpportunityIdentity(signal("a", fields)), "name:almacen del sur");
+  delete fields.accountName;
+  assert.equal(normalizeOpportunityIdentity(signal("a", fields)), "document:lead:a");
+});
+
+test("the newest pending quote represents its account and contributes the only open amount", () => {
+  const lead = signal("lead", { phone: "+54 (9) 11-1234-5678", createdAt: "2026-12-20" });
+  const older = quote("older-quote", { phone: "5491112345678", amount: 100, createdAt: "2026-11-21" });
+  const newer = quote("newer-quote", { phone: "5491112345678", amount: 240, createdAt: "2026-11-22" });
+  const unquoted = signal("unquoted", { amount: 500 });
+
+  const { opportunities, metrics } = buildSalesPipeline([newer, lead, unquoted, older], period);
+  const opportunity = opportunities.find(({ primary }) => primary === newer);
+
+  assert.ok(opportunity);
+  assert.equal(opportunities.length, 2);
+  assert.deepEqual(opportunity.related.map(({ documentId }) => documentId).sort(), ["lead", "older-quote"]);
+  assert.equal(opportunity.leadId, "lead");
+  assert.equal(opportunity.quoteId, "newer-quote");
+  assert.equal(opportunity.value, 240);
+  assert.equal(opportunities.find(({ primary }) => primary === unquoted).value, null);
+  assert.equal(metrics.openCount, 2);
+  assert.equal(metrics.openAmount, 240);
+});
+
+test("derives the stage of active unquoted leads", () => {
+  const { opportunities } = buildSalesPipeline([
+    signal("nuevo"),
+    signal("contactado", { leadStage: "contactado" }),
+    signal("interesado", { leadStage: "interesado" }),
+  ], period);
+
+  assert.deepEqual(Object.fromEntries(opportunities.map(({ primary, stage }) => [primary.documentId, stage])), {
+    nuevo: "sin_contactar",
+    contactado: "conversacion",
+    interesado: "conversacion",
+  });
+});
+
+test("classifies quotes by expiration and flags overdue commercial follow-ups separately", () => {
+  const expiring = quote("vencido", { quoteExpiresOn: "2026-12-21", nextFollowupOn: "2026-12-26" });
+  const { opportunities } = buildSalesPipeline([
+    quote("vigente", { quoteExpiresOn: "2026-12-26", nextFollowupOn: "2026-12-21" }),
+    quote("tres-dias", { quoteExpiresOn: "2026-12-25", nextFollowupOn: "2026-12-25" }),
+    quote("hoy", { quoteExpiresOn: "2026-12-22", nextFollowupOn: "2026-12-22" }),
+    expiring,
+  ], period);
+
+  assert.deepEqual(Object.fromEntries(opportunities.map(({ primary, stage, overdue }) => [primary.documentId, [stage, overdue]])), {
+    vigente: ["presupuestado", true],
+    "tres-dias": ["por_definir", false],
+    hoy: ["por_definir", false],
+    vencido: ["por_definir", false],
+  });
+  const [rescheduled] = buildSalesPipeline([{ ...expiring, nextFollowupOn: "2026-12-20" }], period).opportunities;
+  assert.equal(rescheduled.stage, "por_definir");
+  assert.equal(rescheduled.overdue, true);
+});
+
+test("an accepted quote dominates the equivalent converted lead within the closing period", () => {
+  const accepted = quote("accepted", {
+    clientId: "customer-1",
+    quoteStatus: "aceptada",
+    amount: 300,
+    closedAt: "2026-12-05",
+  });
+  const converted = signal("converted", {
+    convertedClientId: "customer-1",
+    leadStage: "convertido",
+    closedAt: "2026-12-06",
+  });
+  const { opportunities, metrics } = buildSalesPipeline([converted, accepted], period);
+
+  assert.equal(metrics.wonCount, 1);
+  assert.equal(metrics.wonAmount, 300);
+  assert.equal(metrics.quoteConversion, 1);
+  assert.equal(metrics.leadConversion, 1);
+  assert.equal(opportunities[0].stage, "ganado");
+  assert.equal(opportunities[0].primary, accepted);
+  assert.deepEqual(opportunities[0].related, [converted]);
+  assert.equal(opportunities[0].customerId, "customer-1");
+});
+
+test("linked sale value replaces its accepted quote and independent documents still close", () => {
+  const accepted = quote("accepted", { clientId: "customer-1", quoteStatus: "aceptada", amount: 300, closedAt: "2026-12-05" });
+  const independentQuote = quote("another-quote", { ...accepted, id: "another-quote", documentId: "another-quote", amount: 200 });
+  const sale = signal("sale", {
+    source: "sale",
+    clientId: "customer-1",
+    relatedQuoteId: "accepted",
+    amount: 350,
+    closedAt: "2026-12-06",
+  });
+  const independentSale = signal("another-sale", { ...sale, id: "another-sale", documentId: "another-sale", relatedQuoteId: null, amount: 100 });
+  const { opportunities, metrics } = buildSalesPipeline([accepted, independentQuote, sale, independentSale, sale], period);
+
+  assert.equal(metrics.wonCount, 3);
+  assert.equal(metrics.wonAmount, 650);
+  const opportunity = opportunities.find(({ primary }) => primary === sale);
+  assert.ok(opportunity);
+  assert.equal(opportunity.quoteId, "accepted");
+  assert.deepEqual(opportunity.related, [accepted]);
+  assert.equal(new Set(opportunities.map(({ key }) => key)).size, 3);
+});
+
+test("filters closed outcomes and conversion denominators by inclusive resolution dates", () => {
+  const { opportunities, metrics } = buildSalesPipeline([
+    quote("rejected", { quoteStatus: "rechazada", amount: 125, closedAt: "2026-12-01T01:00:00Z" }),
+    quote("old-rejected", { quoteStatus: "rechazada", amount: 500, closedAt: "2026-11-30" }),
+    quote("pending", { amount: 800 }),
+    quote("accepted", { quoteStatus: "aceptada", amount: 500, closedAt: "2026-12-20" }),
+    signal("discarded", { leadStage: "descartado", closedAt: "2026-12-31T23:50:00Z" }),
+    signal("future-discarded", { leadStage: "descartado", closedAt: "2027-01-01" }),
+    signal("converted", { leadStage: "convertido", closedAt: "2026-12-14" }),
+    signal("reliable-close", { leadStage: "convertido", stageChangedAt: "2026-12-15" }),
+    signal("unknown-close", { leadStage: "convertido", reliableStageDate: false }),
+  ], period);
+
+  assert.deepEqual(opportunities.filter(({ stage }) => stage === "perdido").map(({ primary }) => primary.documentId).sort(), [
+    "discarded", "rejected",
+  ]);
+  assert.deepEqual(metrics, {
+    openCount: 1,
+    openAmount: 800,
+    wonCount: 3,
+    wonAmount: 500,
+    lostCount: 2,
+    lostAmount: 125,
+    quoteConversion: 1 / 2,
+    leadConversion: 2 / 3,
+  });
+});
+
+test("uses account owner first, then linked lead seller, then quote seller", () => {
+  const assignedLead = signal("lead-with-seller", { accountName: "Cuenta 1", leadSellerId: "lead", leadSellerName: "Vendedora lead" });
+  const assignedQuote = quote("quote-with-seller", { accountName: "Cuenta 1", documentSellerId: "document", documentSellerName: "Vendedor presupuesto" });
+  const ownedQuote = { ...assignedQuote, clientOwnerId: "owner", clientOwnerName: "Dueño cliente" };
+  const responsibleFor = (signals) => {
+    const [{ responsibleId, responsibleName }] = buildSalesPipeline(signals, period).opportunities;
+    return [responsibleId, responsibleName];
+  };
+
+  assert.deepEqual(responsibleFor([assignedLead, ownedQuote]), ["owner", "Dueño cliente"]);
+  assert.deepEqual(responsibleFor([assignedLead, assignedQuote]), ["lead", "Vendedora lead"]);
+  assert.deepEqual(responsibleFor([assignedQuote]), ["document", "Vendedor presupuesto"]);
+});
+
+test("retains incomplete documents with approximate age from creation when available", () => {
+  const incomplete = signal("incomplete", { stageChangedAt: null, reliableStageDate: false });
+  const undated = quote("undated", { createdAt: "", stageChangedAt: null, reliableStageDate: false });
+  const { opportunities } = buildSalesPipeline([incomplete, undated], period);
+  const lead = opportunities.find(({ primary }) => primary === incomplete);
+  const budget = opportunities.find(({ primary }) => primary === undated);
+
+  assert.equal(lead.key, "document:lead:incomplete");
+  assert.equal(lead.ageDays, 32);
+  assert.equal(lead.approximateAge, true);
+  assert.equal(budget.ageDays, null);
+  assert.equal(budget.approximateAge, true);
+});
+
+test("conversion omits unresolved signals and distinguishes no base from zero percent", () => {
+  assert.equal(pipelineConversion(0, 0), null);
+  assert.equal(pipelineConversion(0, 3), 0);
+  assert.equal(pipelineConversion(2, 3), 0.4);
+
+  const { metrics } = buildSalesPipeline([signal("unresolved-lead"), quote("pending-quote")], period);
+  assert.equal(metrics.quoteConversion, null);
+  assert.equal(metrics.leadConversion, null);
+});
+
+test("a linked sale supplies customer identity when the accepted quote lacks it", () => {
+  const accepted = quote("accepted", { quoteStatus: "aceptada", amount: 300, closedAt: "2026-12-05" });
+  const sale = signal("sale", {
+    source: "sale",
+    clientId: "customer-1",
+    relatedQuoteId: "accepted",
+    amount: 350,
+    closedAt: "2026-12-06",
+  });
+  const converted = signal("converted", {
+    convertedClientId: "customer-1",
+    leadStage: "convertido",
+    closedAt: "2026-12-06",
+  });
+  const { opportunities, metrics } = buildSalesPipeline([converted, sale, accepted], period);
+
+  assert.equal(metrics.wonCount, 1);
+  assert.deepEqual(opportunities[0].related, [accepted, converted]);
+});
