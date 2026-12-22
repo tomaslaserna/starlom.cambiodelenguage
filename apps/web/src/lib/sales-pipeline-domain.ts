@@ -73,81 +73,127 @@ type ClosedOpportunity = {
   related: SalesPipelineSignal[];
   inPeriod: boolean;
 };
+type AccountAlias = "phone" | "email" | "name";
+type AccountGroup = {
+  key: string;
+  documents: SalesPipelineSignal[];
+  aliases: Record<AccountAlias, Set<string>>;
+};
 
 const DAY_MS = 86_400_000;
+const ACCOUNT_ALIASES: AccountAlias[] = ["phone", "email", "name"];
 
 function documentKey(signal: SalesPipelineSignal): string {
   return `${signal.source}:${signal.documentId}`;
 }
 
-function contactAliases(signal: SalesPipelineSignal): string[] {
+function accountAliases(signal: SalesPipelineSignal): Record<AccountAlias, string> {
   const phone = normalizeProspectPhone(signal.phone) || signal.phone.replace(/\D/g, "");
   const email = signal.email.trim().toLowerCase();
-  const aliases: string[] = [];
-  if (phone) aliases.push(`phone:${phone}`);
-  if (email) aliases.push(`email:${email}`);
-  return aliases;
+  const name = normalizeProspectText(signal.accountName);
+  return {
+    phone: phone ? `phone:${phone}` : "",
+    email: email ? `email:${email}` : "",
+    name: name ? `name:${name}` : "",
+  };
+}
+
+function strongestAccountKey(signal: SalesPipelineSignal, aliases: Record<AccountAlias, string>): string {
+  const clientId = signal.clientId?.trim();
+  if (clientId) return `client:${clientId}`;
+  return aliases.phone || aliases.email || aliases.name || `document:${documentKey(signal)}`;
 }
 
 export function normalizeOpportunityIdentity(signal: SalesPipelineSignal): string {
-  const clientId = signal.clientId?.trim();
-  if (clientId) return `client:${clientId}`;
-  const [contact] = contactAliases(signal);
-  if (contact) return contact;
-  const name = normalizeProspectText(signal.accountName);
-  if (name) return `name:${name}`;
-  return `document:${documentKey(signal)}`;
+  return strongestAccountKey(signal, accountAliases(signal));
 }
 
-function accountKeys(signals: SalesPipelineSignal[]): Map<SalesPipelineSignal, string> {
-  const keys = new Map<SalesPipelineSignal, string>();
-  const contacts = new Map<string, { clients: Set<string>; prospects: SalesPipelineSignal[] }>();
-  const aliases = new Map<SalesPipelineSignal, string[]>();
+function hasConflictingContacts(groups: AccountGroup[], kind: "phone" | "email"): boolean {
+  const [first, ...others] = groups.map(({ aliases }) => aliases[kind]).filter((values) => values.size > 0);
+  return others.length > 0 && ![...first].some((value) => others.every((values) => values.has(value)));
+}
 
-  for (const signal of signals) {
-    const clientId = signal.clientId?.trim();
-    if (clientId) keys.set(signal, `client:${clientId}`);
-    const tokens = contactAliases(signal);
-    aliases.set(signal, tokens);
-    for (const token of tokens) {
-      const contact = contacts.get(token) ?? { clients: new Set<string>(), prospects: [] };
-      if (clientId) contact.clients.add(clientId);
-      else contact.prospects.push(signal);
-      contacts.set(token, contact);
+function aliasIsUnambiguous(groups: AccountGroup[], kind: AccountAlias): boolean {
+  if (groups.filter(({ key }) => key.startsWith("client:")).length > 1) return false;
+  if (kind !== "phone" && hasConflictingContacts(groups, "phone")) return false;
+  if (kind === "name" && hasConflictingContacts(groups, "email")) return false;
+  return true;
+}
+
+function mergeByAlias(groups: AccountGroup[], kind: AccountAlias): AccountGroup[] {
+  const groupsByAlias = new Map<string, AccountGroup[]>();
+  for (const group of groups) {
+    for (const alias of group.aliases[kind]) {
+      const matching = groupsByAlias.get(alias);
+      if (matching) matching.push(group);
+      else groupsByAlias.set(alias, [group]);
     }
   }
 
-  const visited = new Set<SalesPipelineSignal>();
-  for (const signal of signals) {
-    if (keys.has(signal)) continue;
-    const prospects = [signal];
-    visited.add(signal);
-    const clients = new Set<string>();
-    let phone: string | undefined;
-    let email: string | undefined;
-
-    // Traverse aliases between prospects first. Explicit clients never join that graph.
-    for (const prospect of prospects) {
-      for (const token of aliases.get(prospect) ?? []) {
-        const contact = contacts.get(token);
-        if (!contact) continue;
-        contacts.delete(token);
-        if (token.startsWith("phone:")) phone ??= token;
-        else email ??= token;
-        for (const client of contact.clients) clients.add(client);
-        for (const match of contact.prospects) {
-          if (visited.has(match)) continue;
-          visited.add(match);
-          prospects.push(match);
+  const merged: AccountGroup[] = [];
+  const visited = new Set<AccountGroup>();
+  for (const group of groups) {
+    if (visited.has(group)) continue;
+    visited.add(group);
+    const connected = [group];
+    for (const account of connected) {
+      for (const alias of account.aliases[kind]) {
+        const matching = groupsByAlias.get(alias);
+        if (!matching) continue;
+        groupsByAlias.delete(alias);
+        if (!aliasIsUnambiguous(matching, kind)) continue;
+        for (const other of matching) {
+          if (visited.has(other)) continue;
+          visited.add(other);
+          connected.push(other);
         }
       }
     }
 
-    const [client] = clients;
-    const key = clients.size === 1 ? `client:${client}` : phone ?? email ?? normalizeOpportunityIdentity(signal);
-    for (const prospect of prospects) keys.set(prospect, key);
+    // Individually compatible aliases can still create a conflict through a bridge.
+    if (connected.length === 1 || !aliasIsUnambiguous(connected, kind)) {
+      for (const account of connected) merged.push(account);
+      continue;
+    }
+    const primary = connected.find(({ key }) => key.startsWith("client:"))
+      ?? connected.find(({ key }) => key.startsWith("phone:"))
+      ?? connected.find(({ key }) => key.startsWith("email:"))
+      ?? group;
+    merged.push({
+      key: primary.key,
+      documents: connected.flatMap(({ documents }) => documents),
+      aliases: {
+        phone: new Set(connected.flatMap(({ aliases }) => [...aliases.phone])),
+        email: new Set(connected.flatMap(({ aliases }) => [...aliases.email])),
+        name: new Set(connected.flatMap(({ aliases }) => [...aliases.name])),
+      },
+    });
   }
 
+  return merged;
+}
+
+function accountKeys(signals: SalesPipelineSignal[]): Map<SalesPipelineSignal, string> {
+  const groupsByKey = new Map<string, AccountGroup>();
+  for (const signal of signals) {
+    const aliases = accountAliases(signal);
+    const key = strongestAccountKey(signal, aliases);
+    const group = groupsByKey.get(key) ?? {
+      key,
+      documents: [],
+      aliases: { phone: new Set<string>(), email: new Set<string>(), name: new Set<string>() },
+    };
+    group.documents.push(signal);
+    for (const kind of ACCOUNT_ALIASES) {
+      if (aliases[kind]) group.aliases[kind].add(aliases[kind]);
+    }
+    groupsByKey.set(key, group);
+  }
+  const accounts = ACCOUNT_ALIASES.reduce(mergeByAlias, [...groupsByKey.values()]);
+  const keys = new Map<SalesPipelineSignal, string>();
+  for (const { key, documents } of accounts) {
+    for (const document of documents) keys.set(document, key);
+  }
   return keys;
 }
 
@@ -186,9 +232,7 @@ function resolvedStage(signal: SalesPipelineSignal): ClosedStage | null {
 }
 
 function resolutionDay(signal: SalesPipelineSignal): number | null {
-  const closedDay = calendarDay(signal.closedAt);
-  if (signal.source === "sale" && signal.relatedQuoteId) return closedDay;
-  return closedDay ?? (signal.reliableStageDate ? calendarDay(signal.stageChangedAt) : null);
+  return calendarDay(signal.closedAt) ?? (signal.reliableStageDate ? calendarDay(signal.stageChangedAt) : null);
 }
 
 function activeStage(signal: SalesPipelineSignal, today: number | null): SalesPipelineStage | null {

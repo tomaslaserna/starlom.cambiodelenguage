@@ -374,3 +374,72 @@ test("shows the linked sale and quote as one win in the later sale month", () =>
   assert.equal(opportunities[0].ageDays, 4);
   assert.deepEqual(opportunities[0].related, [accepted]);
 });
+
+test("uses a reliable stage change as the linked sale close when closedAt is absent", () => {
+  const accepted = quote("accepted-with-sale", {
+    quoteStatus: "aceptada",
+    amount: 300,
+    closedAt: "2026-12-05",
+  });
+  const sale = signal("sale-without-close", {
+    source: "sale",
+    relatedQuoteId: accepted.documentId,
+    amount: 350,
+    closedAt: null,
+    stageChangedAt: "2026-12-06",
+    reliableStageDate: true,
+  });
+  const { opportunities, metrics } = buildSalesPipeline([accepted, sale], period);
+
+  assert.equal(metrics.wonCount, 1);
+  assert.equal(metrics.wonAmount, 350);
+  assert.equal(metrics.quoteConversion, 1);
+  assert.equal(opportunities[0].primary, sale);
+  assert.deepEqual(opportunities[0].related, [accepted]);
+
+  const undated = buildSalesPipeline([accepted, { ...sale, reliableStageDate: false }], period);
+  assert.equal(undated.metrics.wonCount, 0);
+  assert.equal(undated.metrics.quoteConversion, 1);
+});
+
+test("does not merge different phones through a shared email or name", () => {
+  const common = { email: "compras@example.com", accountName: "Almacén" };
+  const first = quote("first-phone", { ...common, phone: "11 1234 5678", amount: 125 });
+  const second = quote("second-phone", { ...common, phone: "11 8765 4321", amount: 275 });
+
+  for (const email of [common.email, ""]) {
+    const { opportunities, metrics } = buildSalesPipeline([{ ...first, email }, { ...second, email }], period);
+    assert.equal(metrics.openCount, 2);
+    assert.equal(metrics.openAmount, 400);
+    assert.deepEqual(new Set(opportunities.map(({ key }) => key)), new Set([
+      "phone:5491112345678", "phone:5491187654321",
+    ]));
+  }
+});
+
+test("a weaker name can join an unambiguous compatible group", () => {
+  const lead = signal("name-only", { accountName: "Almacén  Norte" });
+  const pending = quote("quote-with-contact", {
+    accountName: "ALMACEN NORTE",
+    email: "compras@example.com",
+    amount: 250,
+  });
+  const { opportunities, metrics } = buildSalesPipeline([lead, pending], period);
+
+  assert.equal(metrics.openCount, 1);
+  assert.equal(metrics.openAmount, 250);
+  assert.equal(opportunities[0].key, "email:compras@example.com");
+  assert.deepEqual(opportunities[0].related, [lead]);
+});
+
+test("uses email to resolve a shared phone without merging distinct clients", () => {
+  const phone = "11 1234 5678";
+  const first = quote("first-client", { clientId: "first", phone, email: "first@example.com", amount: 100 });
+  const second = quote("second-client", { clientId: "second", phone, email: "second@example.com", amount: 200 });
+  const lead = signal("shared-phone", { phone, email: "first@example.com", leadSellerId: "seller" });
+  const { opportunities, metrics } = buildSalesPipeline([first, second, lead], period);
+
+  assert.equal(metrics.openCount, 2);
+  assert.deepEqual(opportunities.find(({ key }) => key === "client:first").related, [lead]);
+  assert.deepEqual(opportunities.find(({ key }) => key === "client:second").related, []);
+});
