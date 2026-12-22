@@ -44,11 +44,14 @@ export async function getCustomerDatabaseActivity(
   companyId: number,
   customerIds: string[] | null,
   asOfDate = localDateIso(),
-  filters: { query?: string | null; businessSegment?: string | null } = {},
+  filters: { query?: string | null; businessSegment?: string | null; portfolio?: string | null } = {},
 ): Promise<CustomerDatabaseActivity> {
   if (customerIds?.length === 0) return summarizeCustomerActivity([], asOfDate);
   const params: unknown[] = [companyId, asOfDate];
   const where = ["c.empresa_id = $1"];
+  if (filters.portfolio === "mayorista" || filters.portfolio === "minorista") {
+    where.push(`c.portfolio = $${params.push(filters.portfolio)}`);
+  }
   if (customerIds !== null) where.push(`c.id = ANY($${params.push(customerIds)}::uuid[])`);
   if (filters.query?.trim()) {
     const pattern = `%${filters.query.trim().replaceAll("%", "\\%").replaceAll("_", "\\_")}%`;

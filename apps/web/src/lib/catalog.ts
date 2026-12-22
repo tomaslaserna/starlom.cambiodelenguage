@@ -85,6 +85,7 @@ type ListInput = {
   page?: string | null;
   pageSize?: string | null;
   businessSegment?: string | null;
+  portfolio?: string | null;
 };
 
 type ListResult<T> = {
@@ -175,6 +176,10 @@ export async function listCustomers(input: ListInput = {}): Promise<ListResult<C
   }
 
   const businessSegment = input.businessSegment?.trim() ?? "";
+  if (input.portfolio === "mayorista" || input.portfolio === "minorista") {
+    params.push(input.portfolio);
+    filters.push(`portfolio = $${params.length}`);
+  }
   if (businessSegment === "unclassified") {
     filters.push("NULLIF(BTRIM(business_segment), '') IS NULL");
   } else if (businessSegment) {

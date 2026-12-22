@@ -55,6 +55,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
         assignedSeller: current.assignedSeller,
         observation: current.observation,
         businessSegment: current.businessSegment,
+        portfolio: current.portfolio,
       }),
     );
     return ok({ data });

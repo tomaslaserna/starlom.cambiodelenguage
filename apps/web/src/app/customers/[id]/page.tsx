@@ -85,7 +85,7 @@ export default async function CustomerDetailPage({ params, searchParams, crmMode
             title={customer.name || "Sin nombre"}
           />
           <div className="flex flex-wrap items-center gap-2">
-            <Link className="erp-text-body-sm text-[color:var(--accent)] hover:underline" href={crmMode ? "/crm/clientes" : "/customers"}>
+            <Link className="erp-text-body-sm text-[color:var(--accent)] hover:underline" href={crmMode ? "/crm/clientes" : `/customers?portfolio=${customer.portfolio}`}>
               ← Volver a Clientes
             </Link>
             <CustomerRowActions
@@ -103,6 +103,7 @@ export default async function CustomerDetailPage({ params, searchParams, crmMode
                 city: customer.city,
                 province: customer.province,
                 priceList: customer.priceList,
+                portfolio: customer.portfolio,
                 status: customer.status,
                 seller: customer.seller,
                 assignedSeller: customer.assignedSeller,
@@ -161,6 +162,7 @@ export default async function CustomerDetailPage({ params, searchParams, crmMode
             <div className="border-b border-[color:var(--border)] bg-[color:var(--background)] px-4 py-3"><h2 className="erp-text-body-sm font-black">Configuración comercial</h2></div>
             <CardContent className="pt-2">
               {line("Lista de precios", customer.priceList)}
+              {line("Cartera", customer.portfolio === "minorista" ? "Minoristas" : "Mayoristas")}
               {line("Habilitación", customer.status === "activo" ? "Habilitado" : "Deshabilitado")}
               {line("Estado comercial automático", activity ? CUSTOMER_COMMERCIAL_LABELS[activity.state] : "Sin datos")}
               {activity ? line("Última compra entregada", formatDate(activity.lastPurchase, "Sin compras")) : null}

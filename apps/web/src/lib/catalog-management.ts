@@ -1,6 +1,6 @@
 import { stockMovementDeltaSql } from "@/lib/stock-balance-sql";
 import { ApiError } from "@/lib/api-response";
-import { CUSTOMER_BUSINESS_SEGMENTS } from "@/lib/customer-segments";
+import { CUSTOMER_BUSINESS_SEGMENTS, initialCustomerPortfolio, normalizeCustomerPortfolio, type CustomerPortfolio } from "@/lib/customer-segments";
 import { clearReadQueryCache, queryWithCompanyContext, withCompanyContext } from "@/lib/db";
 import { resolvePriceListName } from "@/lib/order-pricing";
 import { parsePagination } from "@/lib/pagination";
@@ -32,6 +32,7 @@ type ListResult<T> = {
 };
 
 export type CustomerDetail = {
+  portfolio: CustomerPortfolio;
   id: string;
   code: string;
   name: string;
@@ -55,6 +56,7 @@ export type CustomerDetail = {
 };
 
 export type CustomerInput = {
+  portfolio?: CustomerPortfolio;
   name: string;
   businessName: string;
   taxIdType: string;
@@ -206,6 +208,7 @@ function firstNumber(body: RequestBody, keys: string[], fallback = 0) {
 }
 
 function mapCustomer(row: {
+  portfolio: string;
   id: string;
   external_code: string | null;
   display_name: string;
@@ -228,6 +231,7 @@ function mapCustomer(row: {
   business_segment_confidence: string | null;
 }): CustomerDetail {
   return {
+    portfolio: normalizeCustomerPortfolio(row.portfolio) ?? initialCustomerPortfolio(row.price_list_name ?? ""),
     id: row.id,
     code: row.external_code ?? "",
     name: row.display_name,
@@ -400,11 +404,17 @@ export function customerInputFromBody(
     businessSegment: firstText(body, ["businessSegment", "business_segment", "rubro"], defaults.businessSegment),
   };
 
+  const rawPortfolio = providedText(body, ["portfolio", "cartera"]);
+  const portfolio = rawPortfolio !== null
+    ? normalizeCustomerPortfolio(rawPortfolio)
+    : defaults.portfolio ?? initialCustomerPortfolio(input.priceList);
+  if (!portfolio) throw new ApiError(400, "La cartera debe ser Mayoristas o Minoristas");
+
   if (!input.name) throw new ApiError(400, "El nombre es obligatorio");
   if (input.businessSegment && !VALID_CUSTOMER_BUSINESS_SEGMENTS.has(input.businessSegment)) {
     throw new ApiError(400, "El rubro seleccionado no es válido");
   }
-  return input;
+  return { ...input, portfolio };
 }
 
 export function validateNewCustomerInput(input: CustomerInput) {
@@ -557,7 +567,7 @@ export async function getCustomer(companyId: number, id: string) {
     `
       SELECT id, external_code, display_name, legal_name, seller_name, assigned_seller, tax_id,
              fiscal_condition, phone, active, address, price_list_name, receipt_type,
-             province, locality, notes, business_segment, business_segment_suggested,
+             province, locality, notes, portfolio, business_segment, business_segment_suggested,
              business_segment_confidence::text
       FROM clients
       WHERE id = $1::uuid AND empresa_id = $2
@@ -595,11 +605,11 @@ export async function createCustomerWithClient(
         address, locality, province, price_list_name, active, seller_name,
         receipt_type, notes, empresa_id, assigned_seller, business_segment,
         business_segment_reviewed_at, origin_seller_id, assigned_seller_id,
-        origin_seller_assigned_at
+        origin_seller_assigned_at, portfolio
       )
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10 <> 'inactivo', $11, $12, $13, $14, $15,
               NULLIF($16, ''), CASE WHEN NULLIF($16, '') IS NULL THEN NULL ELSE now() END,
-              $17::uuid, $18::uuid, now())
+              $17::uuid, $18::uuid, now(), $19)
       RETURNING id::text AS id
     `,
     [
@@ -621,6 +631,7 @@ export async function createCustomerWithClient(
       input.businessSegment,
       owners.originSellerId,
       owners.assignedSellerId,
+      input.portfolio ?? initialCustomerPortfolio(priceList),
     ],
   );
   return { id: result.rows[0].id };
@@ -656,6 +667,7 @@ export async function updateCustomer(companyId: number, id: string, input: Custo
           assigned_seller = $16,
           business_segment = NULLIF($17, ''),
           business_segment_reviewed_at = CASE WHEN business_segment IS DISTINCT FROM NULLIF($17, '') THEN now() ELSE business_segment_reviewed_at END,
+          portfolio = COALESCE($18, portfolio),
           updated_at = now()
       WHERE id = $14::uuid AND empresa_id = $15
       RETURNING id::text AS id
@@ -678,6 +690,7 @@ export async function updateCustomer(companyId: number, id: string, input: Custo
       companyId,
       input.assignedSeller,
       input.businessSegment,
+      input.portfolio ?? null,
     ],
   );
 

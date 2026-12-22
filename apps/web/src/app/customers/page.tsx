@@ -30,7 +30,7 @@ import { listCustomers } from "@/lib/catalog";
 import {
   CUSTOMER_RECEIPT_OPTIONS,
 } from "@/lib/catalog-management";
-import { CUSTOMER_BUSINESS_SEGMENTS } from "@/lib/customer-segments";
+import { CUSTOMER_BUSINESS_SEGMENTS, CUSTOMER_PORTFOLIOS, normalizeCustomerPortfolio } from "@/lib/customer-segments";
 import { fastOr } from "@/lib/fast-data";
 import { FISCAL_CONDITION_OPTIONS } from "@/lib/fiscal-conditions";
 import { formatDate, formatNumber } from "@/lib/format";
@@ -49,6 +49,7 @@ type CustomersPageProps = {
     created?: string;
     new?: string;
     segment?: string;
+    portfolio?: string;
   }>;
   crmMode?: boolean;
 };
@@ -71,6 +72,8 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
   );
 
   const params = await searchParams;
+  const portfolio = normalizeCustomerPortfolio(params.portfolio) ?? "mayorista";
+  const basePath = crmMode ? "/crm/clientes/nuevo" : "/customers";
   const [result, priceLists, canCreateCustomers, customerActivity] = await Promise.all([
     listCustomers({
       companyId: session.companyId,
@@ -79,10 +82,11 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
       page: params.page,
       pageSize: "25",
       businessSegment: params.segment,
+      portfolio,
     }),
     listPriceLists(session.companyId, true),
     sessionAllows(session, [{ resource: "clientes", action: "crear" }]),
-    getCustomerDatabaseActivity(session.companyId, accessIds, undefined, { query: params.q, businessSegment: params.segment }),
+    getCustomerDatabaseActivity(session.companyId, accessIds, undefined, { query: params.q, businessSegment: params.segment, portfolio }),
   ]);
   const activePriceLists = priceLists.filter((list) => list.active);
   const customerStats = customerActivity.stats;
@@ -98,11 +102,25 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
     >
       <div className="grid gap-5">
         <PageHeader
-          actions={canCreateCustomers ? <ButtonLink href={crmMode ? "/crm/clientes" : "/customers/new"} variant={crmMode ? "secondary" : "primary"}>{crmMode ? "Volver a la base" : "+ Nuevo cliente"}</ButtonLink> : undefined}
+          actions={canCreateCustomers ? <ButtonLink href={crmMode ? "/crm/clientes" : `/customers/new?portfolio=${portfolio}`} variant={crmMode ? "secondary" : "primary"}>{crmMode ? "Volver a la base" : "+ Nuevo cliente"}</ButtonLink> : undefined}
           description="Base comercial de clientes con identificacion fiscal, contacto y segmentacion operativa."
           moduleIntro
           title="Clientes"
         />
+
+        <nav aria-label="Carteras de clientes" className="flex flex-wrap gap-2">
+          {CUSTOMER_PORTFOLIOS.map((option) => {
+            const query = new URLSearchParams({ portfolio: option.value });
+            if (params.q) query.set("q", params.q);
+            if (params.segment) query.set("segment", params.segment);
+            return <Link key={option.value} href={`${basePath}?${query}`}
+              aria-current={portfolio === option.value ? "page" : undefined}
+              className={`inline-flex min-h-11 items-center rounded-full border px-5 text-sm font-bold ${portfolio === option.value ? "border-blue-600 bg-blue-600 text-white" : "border-slate-300 bg-white text-slate-700 hover:border-blue-600"}`}>
+              {option.label}
+            </Link>;
+          })}
+        </nav>
+        <p className="text-sm text-[color:var(--muted)]">Cartera {portfolio}. Ambos grupos están disponibles al registrar pedidos.</p>
 
         {params.created ? (
           <div className="rounded-lg border border-[color:var(--success)] bg-[color:var(--success-subtle)] px-4 py-3 text-sm font-semibold text-[color:var(--success)]">
@@ -113,8 +131,13 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
         {canCreateCustomers && crmMode ? (
           <Card className="scroll-mt-24 p-4" id="crear-cliente">
             <form action={createCustomerAction} className="grid gap-3">
-              {crmMode ? <input name="returnTo" type="hidden" value="/crm/clientes?created=1" /> : null}
+              {crmMode ? <input name="returnTo" type="hidden" value={`/crm/clientes/nuevo?created=1&portfolio=${portfolio}`} /> : null}
               <div className="grid gap-3 lg:grid-cols-5">
+                <Field htmlFor="customer-portfolio" label="Cartera" required>
+                  <Select defaultValue={portfolio} id="customer-portfolio" name="portfolio" required>
+                    {CUSTOMER_PORTFOLIOS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                  </Select>
+                </Field>
                 <Field htmlFor="customer-segment" label="Rubro comercial" required>
                   <Select defaultValue="" id="customer-segment" name="businessSegment" required>
                     <option disabled value="">Seleccionar rubro</option>
@@ -155,7 +178,7 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
                   <Input id="customer-phone" name="phone" required />
                 </Field>
                 <Field htmlFor="customer-price-list" label="Lista" required>
-                  <Select id="customer-price-list" name="priceList" defaultValue={activePriceLists[0]?.name ?? ""} required>
+                  <Select id="customer-price-list" name="priceList" defaultValue={(portfolio === "minorista" ? activePriceLists.find((list) => list.name.trim().toLowerCase() === "minorista")?.name : undefined) ?? activePriceLists[0]?.name ?? ""} required>
                     {activePriceLists.length === 0 ? <option value="">Sin listas activas</option> : null}
                     {activePriceLists.map((list) => (
                       <option key={list.id} value={list.name}>
@@ -196,6 +219,7 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
             aria-label="Busqueda"
             className="grid w-full gap-3 lg:grid-cols-[minmax(240px,1fr)_240px_auto] lg:items-end"
           >
+            <input name="portfolio" type="hidden" value={portfolio} />
             <Field htmlFor="customers-query" label="Buscar">
               <Input
                 defaultValue={result.meta.query}
@@ -346,7 +370,7 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
           </DataTable>
           <PaginationLinks
             basePath={crmMode ? "/crm/clientes/nuevo" : "/customers"}
-            extraParams={{ segment: params.segment }}
+            extraParams={{ segment: params.segment, portfolio }}
             page={result.meta.page}
             query={result.meta.query}
             totalPages={result.meta.totalPages}
