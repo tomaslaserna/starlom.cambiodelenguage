@@ -289,6 +289,10 @@ test("loads linked counterparts on both sides of a period boundary", async () =>
   const { getSalesPipeline } = loadPipeline();
   const beforeSale = await getSalesPipeline(admin, december);
   assert.equal(beforeSale.metrics.quoteConversion, 0.5);
+  assert.deepEqual(
+    beforeSale.conversionDetails.quote.map(({ primary, stage }) => [primary.documentId, stage]).sort(),
+    [[id(31), "ganado"], [id(32), "perdido"]],
+  );
   assert.equal(document(beforeSale, 31), undefined);
   assert.equal(document(beforeSale, 40), undefined);
   assert.equal(document(beforeSale, 41).primary.relatedQuoteId, null);
@@ -301,6 +305,7 @@ test("loads linked counterparts on both sides of a period boundary", async () =>
   assert.equal(won.related[0].closedAt, "2026-12-30");
   assert.equal(salePeriod.metrics.wonCount, 1);
   assert.equal(salePeriod.metrics.quoteConversion, null);
+  assert.deepEqual(salePeriod.conversionDetails.quote, []);
 });
 
 test("handles missing historical fields and leaves stage age approximate", async () => {
@@ -324,9 +329,11 @@ test("filters by global seller attribution with seller-scoped conversions", asyn
   assert.ok(forBruno.opportunities.length > 0);
   assert.ok(forBruno.opportunities.every(({ responsibleId }) => responsibleId === bruno.userId));
   assert.equal(forBruno.metrics.quoteConversion, 1);
+  assert.deepEqual(forBruno.conversionDetails.quote.map(({ primary }) => primary.documentId), [id(31)]);
   assert.equal(forBruno.metrics.wonAmount, 833);
   const forAna = await getSalesPipeline(admin, { ...december, sellerId: ana.userId });
   assert.equal(forAna.metrics.quoteConversion, 0);
+  assert.deepEqual(forAna.conversionDetails.quote.map(({ primary }) => primary.documentId), [id(32)]);
   assert.equal(forAna.metrics.wonAmount, 1000);
   const januaryForBruno = await getSalesPipeline(admin, { ...january, sellerId: bruno.userId });
   assert.equal(document(januaryForBruno, 40).value, 251.35);

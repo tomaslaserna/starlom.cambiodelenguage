@@ -19,6 +19,7 @@ import {
 import { dismissQuoteRecontact } from "@/lib/sales-missions";
 import {
   buildSalesPipeline,
+  type SalesPipelineConversionDetails,
   type SalesPipelineMetrics,
   type SalesPipelineOpportunity,
   type SalesPipelineSignal,
@@ -40,8 +41,13 @@ export type SalesPipelineFilters = {
 export type SalesPipelineResult = {
   filters: SalesPipelineFilters;
   opportunities: SalesPipelineOpportunity[];
+  stageTotals: Partial<Record<SalesPipelineStage, { count: number; amount: number }>>;
+  conversionDetails: SalesPipelineConversionDetails;
   metrics: SalesPipelineMetrics;
   sellers: Array<{ id: string; name: string }>;
+  canFilterBySeller: boolean;
+  manageableLeadIds: string[];
+  accessibleCustomerIds: string[];
 };
 
 function lossReason(reason: string) {
@@ -140,6 +146,8 @@ type PipelineRow = {
   document_seller_id: string | null;
   document_seller_name: string | null;
   reliable_stage_date: boolean;
+  manageable_lead: boolean | null;
+  accessible_customer_id: string | null;
 };
 
 const QUOTE_ACCESS_SQL = `($2::uuid[] IS NULL OR q.client_id = ANY($2)
@@ -356,6 +364,8 @@ SELECT s.source, s.id::text, s.document_number, s.client_id::text, s.converted_c
        lead_seller.id::text AS lead_seller_id, COALESCE(lead_seller.name, s.lead_seller_name) AS lead_seller_name,
        COALESCE(s.document_seller_id, document_alias.id)::text AS document_seller_id,
        COALESCE(document_seller.name, s.document_seller_name) AS document_seller_name,
+       s.source = 'lead' AND UPPER(s.lead_seller_name) = ANY($4::text[]) AS manageable_lead,
+       CASE WHEN $2::uuid[] IS NULL OR c.id = ANY($2) THEN c.id::text END AS accessible_customer_id,
        (COALESCE(s.reliable_stage_date, false)
         OR (s.lead_stage IS NOT NULL AND s.lead_stage IN ('contactado', 'interesado') AND lead_contact.contacted_at IS NOT NULL)) AS reliable_stage_date
   FROM signals s
@@ -407,7 +417,6 @@ function mapSignal(row: PipelineRow): SalesPipelineSignal {
 }
 
 function matchesFilters(opportunity: SalesPipelineOpportunity, filters: SalesPipelineFilters, query: string) {
-  if (filters.stage && opportunity.stage !== filters.stage) return false;
   const documents = [opportunity.primary, ...opportunity.related];
   if (filters.source && !documents.some((document) => document.source === filters.source)) return false;
   return !query || normalizeProspectText(opportunity.responsibleName).includes(query) || documents.some((document) =>
@@ -435,15 +444,28 @@ export async function getSalesPipeline(session: AuthSession, input: SalesPipelin
     [...params, filters.from, filters.to, canReadSales],
     { cache: false },
   );
-  const { opportunities, metrics, sellers } = buildSalesPipeline(rows.map(mapSignal), {
+  const { opportunities, metrics, sellers, conversionDetails } = buildSalesPipeline(rows.map(mapSignal), {
     from: filters.from, to: filters.to, today, sellerId: filters.sellerId,
   });
   const query = normalizeProspectText(filters.query);
+  const matching = opportunities.filter((opportunity) => matchesFilters(opportunity, filters, query));
+  const stageTotals: SalesPipelineResult["stageTotals"] = {};
+  for (const { stage, value } of matching) {
+    const total = stageTotals[stage] ??= { count: 0, amount: 0 };
+    total.count += 1;
+    total.amount += value ?? 0;
+  }
+
   return {
     filters,
-    opportunities: opportunities.filter((opportunity) => matchesFilters(opportunity, filters, query)),
+    opportunities: matching.filter(({ stage }) => !filters.stage || stage === filters.stage),
+    stageTotals,
+    conversionDetails,
     metrics,
     sellers: global ? sellers : [],
+    canFilterBySeller: global,
+    manageableLeadIds: rows.filter((row) => row.manageable_lead).map((row) => row.id),
+    accessibleCustomerIds: [...new Set(rows.flatMap((row) => row.accessible_customer_id ? [row.accessible_customer_id] : []))],
   };
 }
 
