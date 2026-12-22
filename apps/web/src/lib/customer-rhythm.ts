@@ -31,6 +31,64 @@ export function customerMetrics(timestamps: number[]): { average: number; deviat
   return { average, deviation: Math.round(Math.sqrt(variance)), intervals: gaps.length };
 }
 
+export const CUSTOMER_COMMERCIAL_STATES = ["al_dia", "contactar", "riesgo", "perdido", "sin_historial"] as const;
+export type CustomerCommercialState = (typeof CUSTOMER_COMMERCIAL_STATES)[number];
+export const CUSTOMER_COMMERCIAL_LABELS: Record<CustomerCommercialState, string> = {
+  al_dia: "Al día", contactar: "Contactar", riesgo: "En riesgo", perdido: "Perdido", sin_historial: "Sin ritmo suficiente",
+};
+
+export type CustomerCommercialActivity = {
+  state: CustomerCommercialState;
+  purchases: number;
+  intervals: number;
+  lastPurchase: string | null;
+  averageDays: number | null;
+  deviationDays: number | null;
+  daysSinceLastPurchase: number | null;
+  delayDays: number | null;
+  expectedNextPurchase: string | null;
+  ratio: number | null;
+  reason: string;
+};
+
+function calendarDay(iso: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+  const time = Date.parse(`${iso}T00:00:00Z`);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === iso ? time : null;
+}
+
+// Enablement is independent. Directory rows, counters and follow-up share this rhythm.
+export function classifyCustomerActivity(dates: readonly string[], asOfDate: string): CustomerCommercialActivity {
+  const today = calendarDay(asOfDate);
+  if (today === null) throw new RangeError("Fecha de clasificación inválida");
+  const timestamps = [...new Set(dates.flatMap(date => {
+    const time = calendarDay(date.slice(0, 10));
+    return time !== null && time <= today ? [time] : [];
+  }))].sort((a, b) => a - b);
+  const purchases = timestamps.length;
+  const last = purchases ? timestamps[purchases - 1] : null;
+  const daysSince = last === null ? null : Math.floor((today - last) / 86_400_000);
+  const base = {
+    purchases, intervals: Math.max(0, purchases - 1),
+    lastPurchase: last === null ? null : new Date(last).toISOString().slice(0, 10),
+    daysSinceLastPurchase: daysSince,
+  };
+  if (purchases < 2) return {
+    ...base, state: "sin_historial", averageDays: null, deviationDays: null,
+    delayDays: null, expectedNextPurchase: null, ratio: null,
+    reason: purchases === 0 ? "Sin compras entregadas" : "Hace falta otra fecha de compra para calcular el ritmo",
+  };
+  const metrics = customerMetrics(timestamps);
+  const ratio = daysSince! / metrics.average;
+  const state = ratio < 0.85 ? "al_dia" : ratio <= 1.25 ? "contactar" : ratio <= 2 ? "riesgo" : "perdido";
+  return {
+    ...base, state, averageDays: metrics.average, deviationDays: metrics.deviation,
+    delayDays: daysSince! - metrics.average,
+    expectedNextPurchase: new Date(last! + metrics.average * 86_400_000).toISOString().slice(0, 10),
+    ratio, reason: "",
+  };
+}
+
 // Alta = primera compra dentro de [start, next). Baja = con >=2 compras, la fecha
 // (última + 2×average días) cae en [start, next). Devuelve las fechas en ms.
 export function classifyChurn(

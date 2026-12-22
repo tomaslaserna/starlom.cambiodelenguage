@@ -1,39 +1,16 @@
-import { classifyChurn, customerMetrics } from "@/lib/customer-rhythm";
+import { classifyChurn } from "@/lib/customer-rhythm";
 import { queryWithCompanyContext } from "@/lib/db";
 import { normalizedOrderStatusSql } from "@/lib/order-status";
 import { localDateIso } from "@/lib/timezone";
+import { getCustomerDatabaseActivity } from "@/lib/customer-database-stats";
+import { canonicalSalesSourceSql } from "@/lib/sales-source-sql";
 
-function dayStart(date: Date) {
-  return Date.parse(`${localDateIso(date)}T00:00:00-03:00`);
+function dayStart(date: string) {
+  return Date.parse(`${date.slice(0, 10)}T00:00:00-03:00`);
 }
 
 export async function getCustomerFollowUp(companyId: number) {
-  const result = await queryWithCompanyContext<{
-    id: string;
-    name: string;
-    phone: string;
-    seller: string;
-    dates: string[];
-  }>(
-    companyId,
-    `
-      SELECT c.id::text AS id, c.display_name AS name, COALESCE(c.phone,'') AS phone,
-             COALESCE(c.seller_name,'') AS seller, COALESCE(d.dates, '{}'::text[]) AS dates
-      FROM clients c
-      LEFT JOIN (
-        SELECT empresa_id, client_id, array_agg(DISTINCT sale_date ORDER BY sale_date)::text[] AS dates
-        FROM sales
-        WHERE empresa_id = $1 AND sale_date IS NOT NULL
-          AND ${normalizedOrderStatusSql("sales")} = 'entregado'
-        GROUP BY empresa_id, client_id
-      ) d ON d.empresa_id = c.empresa_id AND d.client_id = c.id
-      WHERE c.empresa_id = $1
-      ORDER BY c.display_name ASC, c.id ASC
-    `,
-    [companyId],
-  );
-
-  const today = dayStart(new Date());
+  const activity = await getCustomerDatabaseActivity(companyId, null);
   const groups: Record<string, unknown[]> = {
     al_dia: [],
     contactar: [],
@@ -43,48 +20,18 @@ export async function getCustomerFollowUp(companyId: number) {
   };
   const sellers = new Set<string>();
 
-  for (const customer of result.rows) {
-    const timestamps = customer.dates.map((date) => dayStart(new Date(date)));
-    const purchases = timestamps.length;
+  for (const customer of Object.values(activity.byId)) {
     if (customer.seller) sellers.add(customer.seller);
-    const base = {
-      customerId: customer.id,
+    groups[customer.state].push({
+      customerId: customer.client_id,
       customerName: customer.name,
-      phone: customer.phone,
-      seller: customer.seller,
-      purchases,
-      intervals: Math.max(0, purchases - 1),
-      lastPurchase: purchases ? new Date(timestamps[purchases - 1]).toISOString().slice(0, 10) : null,
-    };
-
-    if (purchases < 2) {
-      groups.sin_historial.push({
-        ...base,
-        reason: purchases === 0 ? "Sin compras entregadas" : "Falta una compra mas",
-      });
-      continue;
-    }
-
-    const metrics = customerMetrics(timestamps);
-    const last = timestamps[purchases - 1];
-    const daysSince = Math.floor((today - last) / 86_400_000);
-    const ratio = metrics.average > 0 ? daysSince / metrics.average : 0;
-    const expectedNext = new Date(last + metrics.average * 86_400_000).toISOString().slice(0, 10);
-    const row = {
-      ...base,
-      averageDays: metrics.average,
-      deviationDays: metrics.deviation,
-      intervals: metrics.intervals,
-      daysSinceLastPurchase: daysSince,
-      delayDays: Math.round(daysSince - metrics.average),
-      expectedNextPurchase: expectedNext,
-      ratio,
-    };
-
-    if (ratio < 0.85) groups.al_dia.push(row);
-    else if (ratio <= 1.25) groups.contactar.push(row);
-    else if (ratio <= 2) groups.riesgo.push(row);
-    else groups.perdido.push(row);
+      phone: customer.phone, seller: customer.seller, enabled: customer.enabled,
+      purchases: customer.purchases, intervals: customer.intervals,
+      lastPurchase: customer.lastPurchase, averageDays: customer.averageDays,
+      deviationDays: customer.deviationDays, daysSinceLastPurchase: customer.daysSinceLastPurchase,
+      delayDays: customer.delayDays, expectedNextPurchase: customer.expectedNextPurchase,
+      ratio: customer.ratio, reason: customer.reason,
+    });
   }
 
   for (const key of ["contactar", "riesgo", "perdido"]) {
@@ -98,7 +45,7 @@ export async function getCustomerFollowUp(companyId: number) {
   return {
     groups,
     sellers: [...sellers].sort((a, b) => a.localeCompare(b)),
-    counts: Object.fromEntries(Object.entries(groups).map(([key, rows]) => [key, rows.length])),
+    counts: activity.stats.commercial,
   };
 }
 
@@ -126,16 +73,18 @@ export async function getCustomerChurn(
         FROM sales
         WHERE empresa_id = $1
           AND ${normalizedOrderStatusSql("sales")} = 'entregado'
+          AND ${canonicalSalesSourceSql("sales")}
+          AND sale_date <= $2::date
       ) d ON d.empresa_id = c.empresa_id AND d.client_id = c.id
       WHERE c.empresa_id = $1
     `,
-    [companyId],
+    [companyId, localDateIso()],
   );
 
   const customers = new Map<string, { name: string; seller: string; timestamps: number[] }>();
   for (const row of result.rows) {
     const current = customers.get(row.id) ?? { name: row.nombre_cliente, seller: row.vendedor, timestamps: [] };
-    if (row.fecha) current.timestamps.push(dayStart(new Date(row.fecha)));
+    if (row.fecha) current.timestamps.push(dayStart(row.fecha));
     customers.set(row.id, current);
   }
 

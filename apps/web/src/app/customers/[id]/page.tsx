@@ -23,7 +23,9 @@ import { requireStaffSession } from "@/lib/auth";
 import { getCustomer } from "@/lib/catalog-management";
 import { listClientOptions } from "@/lib/catalog";
 import { getCustomerPurchaseHistory } from "@/lib/customer-detail";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, formatDate } from "@/lib/format";
+import { getCustomerDatabaseActivity } from "@/lib/customer-database-stats";
+import { CUSTOMER_COMMERCIAL_LABELS } from "@/lib/customer-rhythm";
 import { listVendors } from "@/lib/imports";
 import { listPriceLists } from "@/lib/pricing";
 import { requirePagePermission } from "@/lib/page-auth";
@@ -61,14 +63,16 @@ export default async function CustomerDetailPage({ params, searchParams, crmMode
   if (!customer) notFound();
   const scores = await customerReputations(session.companyId, [id]);
 
-  const [history, vendors, canDelete, allClients, priceLists, portalAccess] = await Promise.all([
+  const [history, vendors, canDelete, allClients, priceLists, portalAccess, customerActivity] = await Promise.all([
     getCustomerPurchaseHistory(session.companyId, id),
     listVendors(session.companyId),
     sessionAllows(session, [{ resource: "clientes", action: "eliminar" }]),
     listClientOptions(session.companyId).then(rows => filterCustomerAccess(session, rows)),
     listPriceLists(session.companyId, true),
     queryWithCompanyContext<{ id: string; email: string; branch_count: number; branch_names: string }>(session.companyId, `SELECT a.id::text, a.email, COUNT(all_m.id)::int branch_count, STRING_AGG(DISTINCT c.display_name, ', ' ORDER BY c.display_name) branch_names FROM customer_portal_accounts a JOIN customer_portal_memberships current_m ON current_m.portal_account_id=a.id AND current_m.empresa_id=a.empresa_id LEFT JOIN customer_portal_memberships all_m ON all_m.portal_account_id=a.id AND all_m.empresa_id=a.empresa_id LEFT JOIN clients c ON c.id=all_m.client_id AND c.empresa_id=all_m.empresa_id WHERE a.empresa_id=$1 AND current_m.client_id=$2::uuid AND a.active=TRUE GROUP BY a.id,a.email ORDER BY a.email`, [session.companyId, id], { cache: false }),
+    getCustomerDatabaseActivity(session.companyId, [id]),
   ]);
+  const activity = customerActivity.byId[id];
   const priceListNames = priceLists.filter((list) => list.active).map((list) => list.name);
 
   return (
@@ -157,7 +161,11 @@ export default async function CustomerDetailPage({ params, searchParams, crmMode
             <div className="border-b border-[color:var(--border)] bg-[color:var(--background)] px-4 py-3"><h2 className="erp-text-body-sm font-black">Configuración comercial</h2></div>
             <CardContent className="pt-2">
               {line("Lista de precios", customer.priceList)}
-              {line("Estado", customer.status)}
+              {line("Habilitación", customer.status === "activo" ? "Habilitado" : "Deshabilitado")}
+              {line("Estado comercial automático", activity ? CUSTOMER_COMMERCIAL_LABELS[activity.state] : "Sin datos")}
+              {activity ? line("Última compra entregada", formatDate(activity.lastPurchase, "Sin compras")) : null}
+              {activity?.averageDays != null ? line("Ritmo de compra", `Cada ${activity.averageDays} días`) : null}
+              {activity?.delayDays != null ? line("Atraso de recompra", `${Math.max(0, activity.delayDays)} días`) : null}
               {line("Vendedor propio", customer.seller)}
               {line("Vendedor a cargo", customer.assignedSeller)}
               {line("Rubro", customer.businessSegment || (customer.suggestedBusinessSegment ? `${customer.suggestedBusinessSegment} (sugerido)` : ""))}

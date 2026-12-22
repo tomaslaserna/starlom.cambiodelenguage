@@ -28,6 +28,7 @@ export type Customer = {
   priceList: string;
   receiptType: string;
   status: string;
+  enabled: boolean;
   seller: string;
   observation: string;
   salesCount: number;
@@ -244,6 +245,7 @@ export async function listCustomers(input: ListInput = {}): Promise<ListResult<C
       priceList: row.price_list_name ?? "",
       receiptType: row.receipt_type ?? "",
       status: row.active ? "Activo" : "Inactivo",
+      enabled: row.active,
       seller: row.seller_name ?? "",
       observation: row.notes ?? "",
       salesCount: Number(row.sales_count ?? 0),

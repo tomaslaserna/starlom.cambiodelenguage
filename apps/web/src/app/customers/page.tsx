@@ -33,13 +33,14 @@ import {
 import { CUSTOMER_BUSINESS_SEGMENTS } from "@/lib/customer-segments";
 import { fastOr } from "@/lib/fast-data";
 import { FISCAL_CONDITION_OPTIONS } from "@/lib/fiscal-conditions";
-import { formatNumber } from "@/lib/format";
+import { formatDate, formatNumber } from "@/lib/format";
 import { listPriceLists } from "@/lib/pricing";
 import { requireStaffSession } from "@/lib/auth";
 import { requirePagePermission } from "@/lib/page-auth";
 import { CUSTOMERS_READ_PERMISSION, sessionAllows } from "@/lib/route-auth";
 import { getNavigationAuthorization } from "@/lib/navigation";
-import { getCustomerDatabaseStats } from "@/lib/customer-database-stats";
+import { getCustomerDatabaseActivity } from "@/lib/customer-database-stats";
+import { CUSTOMER_COMMERCIAL_STATES, CUSTOMER_COMMERCIAL_LABELS, type CustomerCommercialState } from "@/lib/customer-rhythm";
 
 type CustomersPageProps = {
   searchParams: Promise<{
@@ -52,11 +53,10 @@ type CustomersPageProps = {
   crmMode?: boolean;
 };
 
-function customerStatusTone(status: string): StatusBadgeTone {
-  const normalized = status.trim().toLowerCase();
-  if (normalized === "activo") return "success";
-  if (normalized === "en riesgo" || normalized === "riesgo") return "warning";
-  if (normalized === "perdido") return "danger";
+function customerStatusTone(status: CustomerCommercialState): StatusBadgeTone {
+  if (status === "al_dia") return "success";
+  if (status === "contactar" || status === "riesgo") return "warning";
+  if (status === "perdido") return "danger";
   return "neutral";
 }
 
@@ -71,7 +71,7 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
   );
 
   const params = await searchParams;
-  const [result, priceLists, canCreateCustomers, customerStats] = await Promise.all([
+  const [result, priceLists, canCreateCustomers, customerActivity] = await Promise.all([
     listCustomers({
       companyId: session.companyId,
       customerIds: accessIds,
@@ -82,9 +82,10 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
     }),
     listPriceLists(session.companyId, true),
     sessionAllows(session, [{ resource: "clientes", action: "crear" }]),
-    getCustomerDatabaseStats(session.companyId, accessIds),
+    getCustomerDatabaseActivity(session.companyId, accessIds, undefined, { query: params.q, businessSegment: params.segment }),
   ]);
   const activePriceLists = priceLists.filter((list) => list.active);
+  const customerStats = customerActivity.stats;
   const reputations = await customerReputations(session.companyId, result.data.map((customer) => customer.id));
 
   return (
@@ -218,29 +219,43 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
         <div className="grid gap-3 md:grid-cols-3">
           <StatCard
             className="p-3"
-            detail="Total de fichas dentro de tu cartera"
+            detail="Fichas visibles según tu cartera, búsqueda y rubro"
             label="Total de clientes"
             value={formatNumber(customerStats.total)}
           />
           <StatCard
             className="p-3"
-            detail="Compraron al menos una vez en los últimos 90 días"
-            label="Clientes activos"
-            value={formatNumber(customerStats.active)}
+            detail="Habilitación administrativa de la ficha"
+            label="Habilitados"
+            value={formatNumber(customerStats.enabled)}
           />
           <StatCard
             className="p-3"
-            detail="Compraron al menos una vez en los últimos 30 días"
-            label="Clientes habituales"
-            value={formatNumber(customerStats.habitual)}
+            detail="Fichas deshabilitadas administrativamente"
+            label="Deshabilitados"
+            value={formatNumber(customerStats.disabled)}
           />
         </div>
+
+        <section aria-label="Estado comercial automático" className="grid gap-3">
+          <div>
+            <h2 className="font-bold">Estado comercial automático</h2>
+            <p className="text-sm text-[color:var(--muted)]">Según el ritmo individual de compras entregadas. La habilitación de la ficha es independiente.</p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            {CUSTOMER_COMMERCIAL_STATES.map(state => (
+              <StatCard key={state} className="p-3" label={CUSTOMER_COMMERCIAL_LABELS[state]}
+                detail={state === "sin_historial" ? "Menos de dos fechas de compra" : state === "perdido" ? "Superó dos veces su ciclo de compra" : "Calculado con el mismo criterio de la tabla"}
+                value={formatNumber(customerStats.commercial[state])} />
+            ))}
+          </div>
+        </section>
 
         <Card className="overflow-hidden">
           <DataTable
             caption="Listado paginado de clientes"
             className="rounded-none border-0 shadow-none"
-            minWidth="1120px"
+            minWidth="1320px"
             mobileCards
             tableLabel="Clientes"
           >
@@ -254,14 +269,15 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
                 <DataTableHead>Rubro</DataTableHead>
                 <DataTableHead>Lista</DataTableHead>
                 <DataTableHead>Comprobante</DataTableHead>
-                <DataTableHead>Estado</DataTableHead>
+                <DataTableHead>Habilitación</DataTableHead>
+                <DataTableHead>Estado comercial</DataTableHead>
                 <DataTableHead className="text-right">Acción</DataTableHead>
               </DataTableRow>
             </DataTableHeader>
             <DataTableBody>
               {result.data.length === 0 ? (
                 <DataTableRow className="hover:bg-transparent">
-                  <DataTableCell colSpan={10} data-mobile-empty>
+                  <DataTableCell colSpan={11} data-mobile-empty>
                     <EmptyState
                       description={
                         result.meta.query
@@ -273,7 +289,9 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
                   </DataTableCell>
                 </DataTableRow>
               ) : (
-                result.data.map((customer) => (
+                result.data.map((customer) => {
+                  const activity = customerActivity.byId[customer.id];
+                  return (
                   <DataTableRow key={customer.id}>
                     <DataTableCell className="w-24 whitespace-nowrap" data-label="Reputación">
                       <CustomerReputation value={reputations[customer.id]} compact />
@@ -303,16 +321,26 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
                     <DataTableCell data-label="Rubro">{customer.businessSegment || (customer.suggestedBusinessSegment ? <span title="Clasificación automática pendiente de revisión">{customer.suggestedBusinessSegment} *</span> : "Sin clasificar")}</DataTableCell>
                     <DataTableCell data-label="Lista">{customer.priceList || "-"}</DataTableCell>
                     <DataTableCell data-label="Comprobante">{customer.receiptType || "Sin configurar"}</DataTableCell>
-                    <DataTableCell data-label="Estado">
-                      <StatusBadge tone={customerStatusTone(customer.status)}>
-                        {customer.status || "Sin estado"}
+                    <DataTableCell data-label="Habilitación">
+                      <StatusBadge tone={customer.enabled ? "success" : "neutral"}>
+                        {customer.enabled ? "Habilitado" : "Deshabilitado"}
                       </StatusBadge>
+                    </DataTableCell>
+                    <DataTableCell data-label="Estado comercial">
+                      {activity ? <div className="min-w-44 space-y-1">
+                        <StatusBadge tone={customerStatusTone(activity.state)}>{CUSTOMER_COMMERCIAL_LABELS[activity.state]}</StatusBadge>
+                        <p className="text-xs text-[color:var(--muted)]">Última compra: {formatDate(activity.lastPurchase, "Sin compras")}</p>
+                        {activity.averageDays !== null ? <p className="text-xs text-[color:var(--muted)]">
+                          Ciclo: {activity.averageDays} días · {activity.delayDays! > 0 ? `${activity.delayDays} días de atraso` : "Sin atraso"}
+                        </p> : <p className="text-xs text-[color:var(--muted)]">{activity.reason}</p>}
+                      </div> : <span>Sin datos</span>}
                     </DataTableCell>
                     <DataTableCell className="text-right" data-label="Acción" data-mobile-actions>
                       <ButtonLink href={crmMode ? `/crm/clientes/${customer.id}` : `/customers/${customer.id}`} size="sm" variant="secondary">Ver ficha</ButtonLink>
                     </DataTableCell>
                   </DataTableRow>
-                ))
+                  );
+                })
               )}
             </DataTableBody>
           </DataTable>
