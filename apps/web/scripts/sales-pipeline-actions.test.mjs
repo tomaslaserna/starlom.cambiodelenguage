@@ -14,7 +14,7 @@ const revalidated = [];
 let db;
 let session;
 
-function loadModule(entry) {
+function loadModule(entry, hooks = {}) {
   const compiled = new Map();
   const mocks = {
     auth: {
@@ -25,7 +25,15 @@ function loadModule(entry) {
     },
     db: {
       queryWithCompanyContext: (_companyId, sql, params) => db.query(sql, params),
-      withCompanyContext: (_companyId, callback) => db.transaction(callback),
+      async withCompanyContext(_companyId, callback) {
+        await hooks.beforeTransaction?.();
+        return db.transaction((client) => callback({
+          query(sql, params) {
+            hooks.onTransactionQuery?.(sql, params);
+            return client.query(sql, params);
+          },
+        }));
+      },
     },
     "next/cache": { revalidatePath: (path) => revalidated.push(path) },
     "next/server": {},
@@ -130,6 +138,7 @@ beforeEach(async () => {
   revalidated.length = 0;
   await db.exec(`
     TRUNCATE crm_leads, crm_sales_activities, quotes, sales_mission_completions;
+    UPDATE clients SET assigned_seller = 'ANA RUIZ' WHERE id = '${id(10)}';
     INSERT INTO crm_leads (id, empresa_id, assigned_seller, name, stage, next_followup, updated_at) VALUES
       ('${id(20)}', 1, ' Ana ', 'Prospecto Ana', 'contactado', '2026-12-27', '2026-11-01'),
       ('${id(21)}', 1, 'Bruno', 'Prospecto Bruno', 'nuevo', NULL, '2026-11-01'),
@@ -182,6 +191,41 @@ test("quote rejection requires CRM read, quote cancellation and exact document a
     await assert.rejects(rejectPipelineQuote(actor, { quoteId: documentId, reason: "Sin interés" }), { status: 403 });
     assert.equal((await quote(documentId))[0].status, "pendiente");
     assert.deepEqual(await quoteAudit(documentId), []);
+  }
+});
+
+test("quote rejection denies former portfolio access after reassignment during the transaction handoff", async () => {
+  const { rejectPipelineQuote } = loadModule("sales-pipeline", {
+    beforeTransaction: () => db.query("UPDATE clients SET assigned_seller = 'Bruno' WHERE id = $1", [id(10)]),
+  });
+  await assert.rejects(rejectPipelineQuote(ana, { quoteId: id(30), reason: "Sin interés" }), { status: 403 });
+  assert.equal((await quote(id(30)))[0].status, "pendiente");
+  assert.deepEqual(await quoteAudit(id(30)), []);
+});
+
+test("portfolio quote rejection locks the assigned client in the same transaction after locking the quote", async () => {
+  const transactionQueries = [];
+  const { rejectPipelineQuote } = loadModule("sales-pipeline", {
+    onTransactionQuery: (sql, params) => transactionQueries.push({ sql, params }),
+  });
+  await rejectPipelineQuote(ana, { quoteId: id(30), reason: "Sin interés" });
+  const quoteLock = transactionQueries.findIndex(({ sql }) => /FROM quotes\b[\s\S]*FOR UPDATE/i.test(sql));
+  const clientLock = transactionQueries.findIndex(({ sql }) => /FROM clients\b[\s\S]*FOR (SHARE|NO KEY UPDATE|UPDATE)/i.test(sql));
+  const quoteUpdate = transactionQueries.findIndex(({ sql }) => /UPDATE quotes\b/i.test(sql));
+  assert.ok(quoteLock >= 0 && clientLock > quoteLock && quoteUpdate > clientLock);
+  assert.ok(transactionQueries[clientLock].params.includes(id(10)));
+  assert.equal((await quote(id(30)))[0].status, "rechazada");
+});
+
+test("quote rejection keeps seller and creator access after a client reassignment", async () => {
+  const { rejectPipelineQuote } = loadModule("sales-pipeline", {
+    beforeTransaction: () => db.query("UPDATE clients SET assigned_seller = 'Bruno' WHERE id = $1", [id(10)]),
+  });
+  await db.query("UPDATE quotes SET seller_id = $1 WHERE id = $2", [ana.userId, id(30)]);
+  await db.query("UPDATE quotes SET client_id = $1 WHERE id = $2", [id(10), id(34)]);
+  for (const quoteId of [id(30), id(34)]) {
+    await rejectPipelineQuote(ana, { quoteId, reason: "Sin interés" });
+    assert.equal((await quote(quoteId))[0].status, "rechazada");
   }
 });
 

@@ -231,22 +231,38 @@ quote_sale_links AS (
    ORDER BY q.converted_order_id, q.approved_at DESC NULLS LAST, q.id
 ),
 pipeline_leads AS (
-  SELECT l.*
-    FROM crm_leads l, period
+  SELECT l.*, loss.discarded_at, closure.close_time
+    FROM crm_leads l
+    CROSS JOIN period
+    LEFT JOIN LATERAL (
+      -- Audited discards have a reason and leave no follow-up, unlike recorded contacts.
+      SELECT MAX(a.occurred_at) AS discarded_at
+        FROM crm_sales_activities a
+       WHERE l.stage = 'descartado' AND a.empresa_id = l.empresa_id AND a.lead_id = l.id
+         AND a.activity_type = 'seguimiento' AND a.outcome = 'no_interesado' AND a.source_bucket = 'lead'
+         AND a.next_followup IS NULL AND NULLIF(BTRIM(a.notes), '') IS NOT NULL
+    ) loss ON TRUE
+    CROSS JOIN LATERAL (
+      SELECT CASE l.stage
+               WHEN 'descartado' THEN COALESCE(loss.discarded_at, l.updated_at)
+               WHEN 'convertido' THEN l.updated_at
+             END AS close_time
+    ) closure
    WHERE l.empresa_id = $1
      AND ${LEAD_ACCESS_SQL}
      AND (l.stage IN (${ACTIVE_LEAD_STAGES.map((stage) => `'${stage}'`).join(", ")})
-          OR (l.stage IN ('convertido', 'descartado') AND l.updated_at >= period.from_time AND l.updated_at < period.end_time))
+          OR (closure.close_time >= period.from_time AND closure.close_time < period.end_time))
 ),
 signals AS (
   SELECT 'lead' AS source, l.id, NULL::text AS document_number, NULL::uuid AS client_id,
          l.converted_client_id, NULL::uuid AS related_quote_id, l.name AS account_name, l.phone, l.email,
          l.stage::text AS lead_stage, NULL::text AS quote_status, NULL::date AS quote_expires_on, NULL::numeric AS amount,
-         l.created_at, CASE WHEN l.stage = 'nuevo' THEN l.created_at END AS stage_time,
-         CASE WHEN l.stage IN ('convertido', 'descartado') THEN l.updated_at END AS close_time,
+         l.created_at, CASE WHEN l.stage = 'nuevo' THEN l.created_at ELSE l.discarded_at END AS stage_time,
+         l.close_time,
          NULL::date AS sale_date, l.next_followup AS stored_followup, l.updated_at,
          NULLIF(BTRIM(l.assigned_seller), '') AS lead_seller_name, NULL::uuid AS document_seller_id,
-         NULL::text AS document_seller_name, l.stage = 'nuevo' AND l.created_at IS NOT NULL AS reliable_stage_date
+         NULL::text AS document_seller_name,
+         (l.stage = 'nuevo' AND l.created_at IS NOT NULL) OR l.discarded_at IS NOT NULL AS reliable_stage_date
     FROM pipeline_leads l
   UNION ALL
   SELECT 'quote', q.id, q.quote_number, q.client_id, NULL, NULL, q.client_name, q.client_phone, NULL,

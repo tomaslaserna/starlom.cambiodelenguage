@@ -55,7 +55,7 @@ function loadPipeline(entry = "sales-pipeline", actionSession = ana) {
       sessionCanUseCrm: async (session) => session.crmRead !== false,
     },
     // These imports aren't involved in the read or quote rejection paths.
-    "leads": {},
+    "catalog-management": {},
     "prospect-base": {},
     "customer-accounts": {},
     "customer-follow-up": {},
@@ -106,8 +106,9 @@ before(async () => {
       status text, order_status text, source_sheet text
     );
     CREATE TABLE crm_sales_activities (
-      id uuid, empresa_id bigint, seller_id uuid, customer_id uuid, lead_id uuid, activity_type text,
-      outcome text, occurred_at timestamptz, next_followup date
+      id uuid DEFAULT gen_random_uuid(), empresa_id bigint, seller_id uuid, customer_id uuid, lead_id uuid,
+      activity_type text, outcome text, occurred_at timestamptz DEFAULT NOW(), next_followup date,
+      source_bucket text, notes text
     );
     CREATE TABLE sales_mission_completions (
       id uuid, empresa_id bigint, seller_id uuid, customer_id uuid, entity_id uuid, mission_kind text,
@@ -169,7 +170,9 @@ before(async () => {
         'V-PRIVADA', 333, '2026-12-12', NULL, 'entregado', 'entregado', NULL),
       ('${id(46)}', 1, '${id(12)}', '${id(2)}', 'Bruno Paz', 'Cliente exclusivo de Bruno',
         'V-IMPORTACION-DUPLICADA', 1111, '2026-12-12', NULL, 'entregado', 'entregado', 'archivo duplicado');
-    INSERT INTO crm_sales_activities VALUES
+    INSERT INTO crm_sales_activities
+      (id, empresa_id, seller_id, customer_id, lead_id, activity_type, outcome, occurred_at, next_followup)
+    VALUES
       ('${id(50)}', 1, '${id(1)}', NULL, '${id(20)}', 'seguimiento', 'contactado',
         '2026-12-18 10:00-03', '2026-12-28'),
       ('${id(51)}', 1, '${id(1)}', NULL, '${id(20)}', 'seguimiento', 'contactado',
@@ -178,6 +181,10 @@ before(async () => {
         '2026-12-20 10:00-03', '2026-12-30'),
       ('${id(53)}', 1, '${id(2)}', NULL, '${id(20)}', 'seguimiento', 'contactado',
         '2026-12-21 10:00-03', '2027-01-10');
+    ALTER TABLE crm_leads ADD COLUMN locality text;
+    ALTER TABLE crm_leads ADD COLUMN source text;
+    ALTER TABLE crm_leads ADD COLUMN notes text;
+    ALTER TABLE crm_leads ADD COLUMN business_segment text;
     INSERT INTO sales_mission_completions
       (id, empresa_id, seller_id, customer_id, entity_id, mission_kind, mission_key, completed_at, next_followup_on, resolution)
       VALUES
@@ -524,6 +531,46 @@ test("rescheduling an active lead preserves its last recorded commercial date or
       DELETE FROM crm_leads WHERE id = '${id(82)}';
       UPDATE crm_leads SET created_at = NULL, updated_at = NULL, next_followup = NULL WHERE id = '${id(20)}';
     `);
+  }
+});
+
+test("a later reminder keeps an audited lead loss in its original Buenos Aires reporting month", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-15T15:00:00Z") });
+  const { discardPipelineLead, getSalesPipeline } = loadPipeline();
+  const { scheduleLeadReminder } = loadPipeline("leads");
+  await db.query(`INSERT INTO crm_leads (id, empresa_id, assigned_seller, name, stage, created_at, updated_at)
+    VALUES ($1, 1, 'Bruno', 'Prospecto con cierre auditado', 'contactado', '2026-12-07', '2026-12-12')`, [id(83)]);
+  try {
+    await discardPipelineLead(bruno, { leadId: id(83), reason: "Cerró el local" });
+    await db.query("UPDATE crm_sales_activities SET occurred_at = '2027-01-01 02:58Z' WHERE lead_id = $1", [id(83)]);
+    await db.query("UPDATE crm_leads SET assigned_seller = 'Ana' WHERE id = $1", [id(83)]);
+    await scheduleLeadReminder(ana, id(83), "2027-01-10", "Revisar datos de contacto");
+    await db.query("UPDATE crm_leads SET updated_at = '2027-01-02 12:00Z' WHERE id = $1", [id(83)]);
+    await db.query(`INSERT INTO crm_sales_activities
+      (empresa_id, seller_id, lead_id, activity_type, outcome, source_bucket, notes, occurred_at, next_followup)
+      VALUES (1, $1, $2, 'seguimiento', 'no_interesado', 'lead', 'Contacto previo', '2027-01-02 12:00Z', '2027-01-10'),
+             (2, $1, $2, 'seguimiento', 'no_interesado', 'lead', 'Actividad ajena', '2027-01-03 12:00Z', NULL)`,
+    [ana.userId, id(83)]);
+
+    const originalPeriod = await getSalesPipeline(ana, december);
+    const lost = document(originalPeriod, 83);
+    assert.equal(lost?.stage, "perdido");
+    assert.equal(lost.primary.closedAt, "2026-12-31");
+    assert.equal(lost.primary.stageChangedAt, "2026-12-31");
+    assert.equal(lost.approximateAge, false);
+    assert.equal(lost.ageDays, 15);
+    assert.equal(originalPeriod.metrics.leadConversion, 0.5);
+    const laterPeriod = await getSalesPipeline(ana, january);
+    assert.equal(document(laterPeriod, 83), undefined);
+    assert.equal(laterPeriod.metrics.leadConversion, null);
+
+    const historicalPeriod = await getSalesPipeline(ana, { from: "2026-11-01", to: "2026-11-30" });
+    const legacy = document(historicalPeriod, 23);
+    assert.equal(legacy?.primary.closedAt, "2026-11-30");
+    assert.equal(legacy.approximateAge, true);
+  } finally {
+    await db.query("DELETE FROM crm_sales_activities WHERE lead_id = $1", [id(83)]);
+    await db.query("DELETE FROM crm_leads WHERE id = $1", [id(83)]);
   }
 });
 

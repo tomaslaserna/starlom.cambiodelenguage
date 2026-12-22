@@ -1,4 +1,4 @@
-import { assertQuoteAccess, customerAccessIds, quoteIsAccessible } from "@/lib/customer-access";
+import { assertQuoteAccess, customerAccessNames, quoteIsAccessible } from "@/lib/customer-access";
 import { ApiError } from "@/lib/api-response";
 import type { AuthSession } from "@/lib/auth";
 import { assertVendorOwnsClient, sellerCandidates } from "@/lib/crm";
@@ -177,7 +177,7 @@ export async function dismissQuoteRecontact(session: AuthSession, input: Dismiss
   if (!UUID_PATTERN.test(input.quoteId) || input.missionKey !== `quote-${input.quoteId}`) {
     throw new ApiError(400, "Misión de presupuesto inválida");
   }
-  const accessIds = await customerAccessIds(session);
+  const accessNames = await customerAccessNames(session);
 
   await withCompanyContext(session.companyId, async (client) => {
     const { rows: [quote] } = await client.query<{
@@ -193,8 +193,19 @@ export async function dismissQuoteRecontact(session: AuthSession, input: Dismiss
         FOR UPDATE`,
       [input.quoteId, session.companyId],
     );
-    if (accessIds !== null && (!quote || !quoteIsAccessible(quote, accessIds, session.userId))) {
-      throw new ApiError(403, "Presupuesto fuera de tu cartera asignada");
+    if (accessNames !== null) {
+      if (!quote) throw new ApiError(403, "Presupuesto fuera de tu cartera asignada");
+      if (!quoteIsAccessible(quote, [], session.userId)) {
+        // A client reassignment uses UPDATE, which conflicts with this lock until rejection commits.
+        const assignedClient = quote.clientId && (await client.query(
+          `SELECT id FROM clients
+            WHERE id = $1::uuid AND empresa_id = $2
+              AND UPPER(BTRIM(COALESCE(assigned_seller, ''))) = ANY($3::text[])
+            FOR SHARE`,
+          [quote.clientId, session.companyId, accessNames],
+        )).rows[0];
+        if (!assignedClient) throw new ApiError(403, "Presupuesto fuera de tu cartera asignada");
+      }
     }
     if (quote && input.reason !== undefined) {
       if (quote.status === "rechazada") return;
