@@ -16,6 +16,7 @@ import {
   normalizeGroupBy,
   normalizeStock,
   priceListFilename,
+  priceListPdfGroups,
   retainAvailableCategories,
   type PriceListGroupBy,
   type PriceListStock,
@@ -1383,6 +1384,7 @@ export async function buildPriceListPdf(companyId: number, options: PriceListPdf
   const selectedList = listRow.rows[0];
   if (!selectedList) throw new ApiError(404, "La lista de precios no existe");
   const listName = selectedList.nombre;
+  const isRetail = listName.trim().toLocaleUpperCase("es") === "MINORISTA";
 
   const marginCode = productMarginCodeExpression("p");
   const productParams: unknown[] = [companyId, selectedList.id];
@@ -1444,15 +1446,7 @@ export async function buildPriceListPdf(companyId: number, options: PriceListPdf
     throw new ApiError(400, "No hay productos con precio para los rubros y filtros seleccionados");
   }
 
-  // Agrupa preservando el orden alfabetico de los grupos.
-  const groups = new Map<string, typeof rows>();
-  for (const row of rows) {
-    const key = groupBy === "proveedor" ? row.proveedor : row.categoria;
-    const bucket = groups.get(key) ?? [];
-    bucket.push(row);
-    groups.set(key, bucket);
-  }
-  const orderedGroups = Array.from(groups.entries()).sort((a, b) => a[0].localeCompare(b[0], "es"));
+  const orderedGroups = priceListPdfGroups(listName, rows, groupBy);
 
   return createPdfFile(priceListFilename(listName, categories), ({ pdf }) => {
     pdf.drawHeader({
@@ -1493,9 +1487,10 @@ export async function buildPriceListPdf(companyId: number, options: PriceListPdf
           row.presentacion || "-",
           pdfMoney(Number(row.precio)),
         ]),
+        { density: isRetail ? "compact" : "standard" },
       );
     }
-    pdf.note("Documento informativo no fiscal. Verificar condiciones particulares, descuentos y disponibilidad antes de confirmar una operacion.");
+    pdf.note("Documento informativo no fiscal. Verificar condiciones particulares, descuentos y disponibilidad antes de confirmar una operacion.", { density: isRetail ? "compact" : "standard" });
   });
 }
 

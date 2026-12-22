@@ -671,8 +671,8 @@ export class StarlimPdf {
     this.doc.y += tableBottomSpace;
   }
 
-  catalogTable(columns: PdfTableColumn[], rows: PdfTableCell[][]) {
-    const rowHeight = 12;
+  catalogTable(columns: PdfTableColumn[], rows: PdfTableCell[][], options: { density?: PdfTableDensity } = {}) {
+    const rowHeight = options.density === "compact" ? 11 : 12;
     const headerHeight = 18;
     const horizontalPadding = 3;
     const bodyFontSize = 6.8;

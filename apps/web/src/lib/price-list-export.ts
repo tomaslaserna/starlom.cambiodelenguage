@@ -12,6 +12,24 @@ export function normalizeGroupBy(value: string | null | undefined): PriceListGro
   return value === "proveedor" ? "proveedor" : "categoria";
 }
 
+export function priceListPdfGroups<T extends { categoria: string; proveedor: string }>(
+  listName: string,
+  rows: T[],
+  groupBy: PriceListGroupBy,
+): Array<[string, T[]]> {
+  if (listName.trim().toLocaleUpperCase("es") === "MINORISTA") {
+    return rows.length ? [["Productos", rows]] : [];
+  }
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const key = groupBy === "proveedor" ? row.proveedor : row.categoria;
+    const bucket = groups.get(key) ?? [];
+    bucket.push(row);
+    groups.set(key, bucket);
+  }
+  return Array.from(groups.entries()).sort((a, b) => a[0].localeCompare(b[0], "es"));
+}
+
 export function normalizeCategories(values: readonly string[]): string[] {
   const cleaned = values
     .map((value) => value.trim())

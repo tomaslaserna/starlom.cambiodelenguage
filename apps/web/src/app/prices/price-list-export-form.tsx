@@ -85,12 +85,14 @@ export function PriceListExportForm({
             <option value="con">Solo con stock</option>
           </Select>
         </Field>
-        <Field htmlFor="pdf-group" label="Agrupar por">
+        {listName.trim().toLocaleUpperCase("es") === "MINORISTA" ? (
+          <div className="self-end pb-2 text-xs font-semibold text-[#64748b]">Listado único de productos.</div>
+        ) : <Field htmlFor="pdf-group" label="Agrupar por">
           <Select defaultValue="categoria" id="pdf-group" name="groupBy">
             <option value="categoria">Categoría</option>
             <option value="proveedor">Proveedor</option>
           </Select>
-        </Field>
+        </Field>}
       </div>
       <Field htmlFor="pdf-filter" label="Filtrar (opcional)">
         <Input id="pdf-filter" name="filter" placeholder="Categoría o proveedor" />
