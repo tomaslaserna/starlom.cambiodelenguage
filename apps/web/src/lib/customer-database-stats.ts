@@ -25,6 +25,31 @@ export type CustomerDatabaseActivity = {
   byId: Record<string, CustomerActivityRow & CustomerCommercialActivity>;
 };
 
+export function normalizeCustomerFilters(enabled?: string, commercial?: string) {
+  return {
+    enabled: enabled === "enabled" || enabled === "disabled" ? enabled : undefined,
+    commercial: CUSTOMER_COMMERCIAL_STATES.includes(commercial as CustomerCommercialState)
+      ? commercial as CustomerCommercialState : undefined,
+  };
+}
+
+export function filterCustomerActivity(activity: CustomerDatabaseActivity, enabled?: string, commercial?: string): CustomerDatabaseActivity {
+  const filters = normalizeCustomerFilters(enabled, commercial);
+  const byId = Object.fromEntries(Object.entries(activity.byId).filter(([, row]) =>
+    (!filters.enabled || row.enabled === (filters.enabled === "enabled")) &&
+    (!filters.commercial || row.state === filters.commercial)));
+  const stats: CustomerDatabaseStats = {
+    total: 0, enabled: 0, disabled: 0,
+    commercial: Object.fromEntries(CUSTOMER_COMMERCIAL_STATES.map(state => [state, 0])) as Record<CustomerCommercialState, number>,
+  };
+  for (const row of Object.values(byId)) {
+    stats.total++;
+    stats[row.enabled ? "enabled" : "disabled"]++;
+    stats.commercial[row.state]++;
+  }
+  return { stats, byId };
+}
+
 export function summarizeCustomerActivity(rows: CustomerActivityRow[], asOfDate: string): CustomerDatabaseActivity {
   const stats: CustomerDatabaseStats = {
     total: rows.length, enabled: 0, disabled: 0,
