@@ -39,8 +39,7 @@ import { requireStaffSession } from "@/lib/auth";
 import { requirePagePermission } from "@/lib/page-auth";
 import { CUSTOMERS_READ_PERMISSION, sessionAllows } from "@/lib/route-auth";
 import { getNavigationAuthorization } from "@/lib/navigation";
-import { getCustomerDatabaseActivity, filterCustomerActivity, normalizeCustomerFilters, customerActivityStatus } from "@/lib/customer-database-stats";
-import { CUSTOMER_COMMERCIAL_STATES, CUSTOMER_COMMERCIAL_LABELS, type CustomerCommercialState } from "@/lib/customer-rhythm";
+import { getCustomerDatabaseActivity, filterCustomerActivity, normalizeCustomerFilters, customerActivityStatus, CUSTOMER_ACTIVITY_LABELS } from "@/lib/customer-database-stats";
 
 type CustomersPageProps = {
   searchParams: Promise<{
@@ -56,11 +55,8 @@ type CustomersPageProps = {
   crmMode?: boolean;
 };
 
-function customerStatusTone(status: CustomerCommercialState): StatusBadgeTone {
-  if (status === "al_dia") return "success";
-  if (status === "contactar" || status === "riesgo") return "warning";
-  if (status === "perdido") return "danger";
-  return "neutral";
+function customerStatusTone(status: keyof typeof CUSTOMER_ACTIVITY_LABELS): StatusBadgeTone {
+  return status === "activo" ? "success" : status === "riesgo" ? "warning" : "danger";
 }
 
 export default async function CustomersPage({ searchParams, crmMode = false }: CustomersPageProps) {
@@ -76,13 +72,14 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
   const params = await searchParams;
   const portfolio = normalizeCustomerPortfolio(params.portfolio) ?? "mayorista";
   const basePath = crmMode ? "/crm/clientes/nuevo" : "/customers";
-  const filters = normalizeCustomerFilters(params.status, params.commercial);
+  const legacyState = normalizeCustomerFilters(undefined, params.commercial).commercial;
+  const filters = normalizeCustomerFilters(params.status ?? (legacyState ? customerActivityStatus(legacyState) : undefined));
   const [priceLists, canCreateCustomers, scopedActivity] = await Promise.all([
     listPriceLists(session.companyId, true),
     sessionAllows(session, [{ resource: "clientes", action: "crear" }]),
     getCustomerDatabaseActivity(session.companyId, accessIds, undefined, { query: params.q, businessSegment: params.segment, portfolio }),
   ]);
-  const customerActivity = filterCustomerActivity(scopedActivity, filters.status, filters.commercial);
+  const customerActivity = filterCustomerActivity(scopedActivity, filters.status);
   // Resolve the complete visible selection before SQL pagination, including an empty selection.
   const result = await listCustomers({
     companyId: session.companyId,
@@ -93,9 +90,17 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
     pageSize: "25",
     businessSegment: params.segment,
   });
-  const hasFilters = Boolean(result.meta.query || params.segment || filters.status || filters.commercial);
+  const hasFilters = Boolean(result.meta.query || params.segment || filters.status);
   const activePriceLists = priceLists.filter((list) => list.active);
-  const customerStats = customerActivity.stats;
+  // Keep all category totals visible while selecting a status.
+  const customerStats = scopedActivity.stats;
+  function statusHref(status?: string) {
+    const query = new URLSearchParams({ portfolio });
+    if (params.q) query.set("q", params.q);
+    if (params.segment) query.set("segment", params.segment);
+    if (status) query.set("status", status);
+    return `${basePath}?${query}`;
+  }
   const reputations = await customerReputations(session.companyId, result.data.map((customer) => customer.id));
 
   return (
@@ -120,7 +125,6 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
             if (params.q) query.set("q", params.q);
             if (params.segment) query.set("segment", params.segment);
             if (filters.status) query.set("status", filters.status);
-            if (filters.commercial) query.set("commercial", filters.commercial);
             return <Link key={option.value} href={`${basePath}?${query}`}
               aria-current={portfolio === option.value ? "page" : undefined}
               className={`inline-flex min-h-11 items-center rounded-full border px-5 text-sm font-bold ${portfolio === option.value ? "border-blue-600 bg-blue-600 text-white" : "border-slate-300 bg-white text-slate-700 hover:border-blue-600"}`}>
@@ -225,7 +229,7 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
           <form
             action={crmMode ? "/crm/clientes/nuevo" : "/customers"}
             aria-label="Busqueda"
-            className="grid w-full gap-3 md:grid-cols-2 xl:grid-cols-[minmax(200px,1fr)_180px_170px_190px_auto] xl:items-end"
+            className="grid w-full gap-3 md:grid-cols-2 xl:grid-cols-[minmax(200px,1fr)_200px_190px_auto] xl:items-end"
           >
             <input name="portfolio" type="hidden" value={portfolio} />
             <Field htmlFor="customers-query" label="Buscar">
@@ -244,18 +248,12 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
                 {CUSTOMER_BUSINESS_SEGMENTS.map((segment) => <option key={segment} value={segment}>{segment}</option>)}
               </Select>
             </Field>
-            <Field htmlFor="customers-status" label="Actividad">
+            <Field htmlFor="customers-status" label="Estado">
               <Select defaultValue={filters.status ?? ""} id="customers-status" name="status">
                 <option value="">Todos</option>
                 <option value="activo">Activos</option>
                 <option value="inactivo">Inactivos</option>
-                <option value="sin_historial">Sin ritmo suficiente</option>
-              </Select>
-            </Field>
-            <Field htmlFor="customers-commercial" label="Estado comercial">
-              <Select defaultValue={filters.commercial ?? ""} id="customers-commercial" name="commercial">
-                <option value="">Todos los estados</option>
-                {CUSTOMER_COMMERCIAL_STATES.map(state => <option key={state} value={state}>{CUSTOMER_COMMERCIAL_LABELS[state]}</option>)}
+                <option value="riesgo">En riesgo</option>
               </Select>
             </Field>
             <div className="flex items-center gap-3">
@@ -266,40 +264,20 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
         </Toolbar>
 
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          <StatCard
-            className="p-3"
-            detail="Fichas visibles según tu cartera y todos los filtros aplicados"
-            label="Total de clientes"
-            value={formatNumber(customerStats.total)}
-          />
-          <StatCard
-            className="p-3"
-            detail="Al día, contactar o en riesgo según su ritmo de compra"
-            label="Activos"
-            value={formatNumber(customerStats.commercial.al_dia + customerStats.commercial.contactar + customerStats.commercial.riesgo)}
-          />
-          <StatCard
-            className="p-3"
-            detail="Perdidos: superaron dos veces su ciclo sin comprar"
-            label="Inactivos"
-            value={formatNumber(customerStats.commercial.perdido)}
-          />
-          <StatCard className="p-3" detail="Menos de dos fechas de compra; todavía sin clasificación de actividad" label="Sin ritmo suficiente" value={formatNumber(customerStats.commercial.sin_historial)} />
+          {([
+            { status: undefined, label: "Total de clientes", value: customerStats.total, detail: "Ver todos los estados" },
+            { status: "activo", label: "Activos", value: customerStats.commercial.al_dia + customerStats.commercial.contactar + customerStats.commercial.sin_historial, detail: "Sin atraso significativo o todavía sin ritmo calculable" },
+            { status: "riesgo", label: "En riesgo", value: customerStats.commercial.riesgo, detail: "Superaron 1,25 veces su ciclo de compra" },
+            { status: "inactivo", label: "Inactivos", value: customerStats.commercial.perdido, detail: "Superaron dos veces su ciclo sin comprar" },
+          ] as const).map(card => (
+            <Link key={card.status ?? "todos"} href={statusHref(card.status === filters.status ? undefined : card.status)}
+              aria-current={card.status === filters.status ? "true" : undefined}
+              aria-label={`${card.label}: ${card.value}. Filtrar clientes`}
+              className={`block rounded-[var(--radius-xl)] transition hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${card.status === filters.status ? "ring-2 ring-blue-600" : ""}`}>
+              <StatCard className="h-full p-3" label={card.label} detail={card.detail} value={formatNumber(card.value)} />
+            </Link>
+          ))}
         </div>
-
-        <section aria-label="Estado comercial automático" className="grid gap-3">
-          <div>
-            <h2 className="font-bold">Estado comercial automático</h2>
-            <p className="text-sm text-[color:var(--muted)]">La actividad se actualiza automáticamente según el ritmo individual de compras entregadas.</p>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-            {CUSTOMER_COMMERCIAL_STATES.map(state => (
-              <StatCard key={state} className="p-3" label={CUSTOMER_COMMERCIAL_LABELS[state]}
-                detail={state === "sin_historial" ? "Menos de dos fechas de compra" : state === "perdido" ? "Superó dos veces su ciclo de compra" : "Calculado con el mismo criterio de la tabla"}
-                value={formatNumber(customerStats.commercial[state])} />
-            ))}
-          </div>
-        </section>
 
         <Card className="overflow-hidden">
           <DataTable
@@ -319,19 +297,18 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
                 <DataTableHead>Rubro</DataTableHead>
                 <DataTableHead>Lista</DataTableHead>
                 <DataTableHead>Comprobante</DataTableHead>
-                <DataTableHead>Actividad</DataTableHead>
-                <DataTableHead>Estado comercial</DataTableHead>
+                <DataTableHead>Estado</DataTableHead>
                 <DataTableHead className="text-right">Acción</DataTableHead>
               </DataTableRow>
             </DataTableHeader>
             <DataTableBody>
               {result.data.length === 0 ? (
                 <DataTableRow className="hover:bg-transparent">
-                  <DataTableCell colSpan={11} data-mobile-empty>
+                  <DataTableCell colSpan={10} data-mobile-empty>
                     <EmptyState
                       description={
                         hasFilters
-                          ? "Ajustá la búsqueda o los filtros de rubro, actividad y estado comercial."
+                          ? "Ajustá la búsqueda o los filtros de rubro y estado."
                           : "Cuando existan clientes cargados apareceran en este listado paginado."
                       }
                       title={hasFilters ? "No hay clientes para estos filtros" : "No hay clientes cargados"}
@@ -371,14 +348,9 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
                     <DataTableCell data-label="Rubro">{customer.businessSegment || (customer.suggestedBusinessSegment ? <span title="Clasificación automática pendiente de revisión">{customer.suggestedBusinessSegment} *</span> : "Sin clasificar")}</DataTableCell>
                     <DataTableCell data-label="Lista">{customer.priceList || "-"}</DataTableCell>
                     <DataTableCell data-label="Comprobante">{customer.receiptType || "Sin configurar"}</DataTableCell>
-                    <DataTableCell data-label="Actividad">
-                      <StatusBadge tone={activity?.state === "perdido" ? "danger" : !activity || activity.state === "sin_historial" ? "neutral" : "success"}>
-                        {!activity || activity.state === "sin_historial" ? "Sin ritmo suficiente" : customerActivityStatus(activity.state) === "activo" ? "Activo" : "Inactivo"}
-                      </StatusBadge>
-                    </DataTableCell>
-                    <DataTableCell data-label="Estado comercial">
+                    <DataTableCell data-label="Estado">
                       {activity ? <div className="min-w-44 space-y-1">
-                        <StatusBadge tone={customerStatusTone(activity.state)}>{CUSTOMER_COMMERCIAL_LABELS[activity.state]}</StatusBadge>
+                        <StatusBadge tone={customerStatusTone(customerActivityStatus(activity.state))}>{CUSTOMER_ACTIVITY_LABELS[customerActivityStatus(activity.state)]}</StatusBadge>
                         <p className="text-xs text-[color:var(--muted)]">Última compra: {formatDate(activity.lastPurchase, "Sin compras")}</p>
                         {activity.averageDays !== null ? <p className="text-xs text-[color:var(--muted)]">
                           Ciclo: {activity.averageDays} días · {activity.delayDays! > 0 ? `${activity.delayDays} días de atraso` : "Sin atraso"}
@@ -396,7 +368,7 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
           </DataTable>
           <PaginationLinks
             basePath={crmMode ? "/crm/clientes/nuevo" : "/customers"}
-            extraParams={{ segment: params.segment, portfolio, status: filters.status, commercial: filters.commercial }}
+            extraParams={{ segment: params.segment, portfolio, status: filters.status }}
             page={result.meta.page}
             query={result.meta.query}
             totalPages={result.meta.totalPages}
