@@ -5,7 +5,7 @@ import { PGlite } from "@electric-sql/pglite";
 import ts from "typescript";
 
 const id = (n) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const ana = { companyId: 1, userId: id(1), username: "ana", displayName: "Ana Ruiz", role: "vendedor" };
+const ana = { companyId: 1, userId: id(1), username: "ana", displayName: "Ana Ruiz", role: "vendedor", salesRead: true };
 const bruno = { companyId: 1, userId: id(2), username: "bruno", displayName: "Bruno Paz", role: "vendedor" };
 const admin = { ...ana, userId: id(3), username: "admin", displayName: "Administrador", role: "administrador" };
 const december = { from: "2026-12-01", to: "2026-12-31" };
@@ -13,7 +13,7 @@ const january = { from: "2027-01-01", to: "2027-01-31" };
 const calls = [];
 let db;
 
-function loadPipeline() {
+function loadPipeline(entry = "sales-pipeline") {
   const modules = new Map();
   const mocks = {
     "db": {
@@ -21,14 +21,25 @@ function loadPipeline() {
         calls.push({ companyId, sql, params, options });
         return db.query(sql, params);
       },
+      withCompanyContext: async (_companyId, callback) => db.transaction(callback),
     },
-    "api-response": { ApiError: Error },
+    "api-response": {
+      ApiError: class extends Error {
+        constructor(status, message) {
+          super(message);
+          this.status = status;
+        }
+      },
+    },
     "auth": { normalizeRole: (role) => role },
     "route-auth": {
       CUSTOMERS_ALL_READ_PERMISSION: { resource: "clientes", action: "ver_todos" },
       isFullAccessRole: (role) => ["administrador", "jefe"].includes(role),
-      sessionAllows: async (session) => Boolean(session.crmGlobal),
-      sessionCanUseCrm: async () => true,
+      SALES_READ_PERMISSION: { resource: "ventas", action: "ver" },
+      sessionAllows: async (session, [permission]) => permission.resource === "ventas"
+        ? Boolean(session.salesRead)
+        : Boolean(session.crmGlobal),
+      sessionCanUseCrm: async (session) => session.crmRead !== false,
     },
     // These modules are imported by crm.ts, outside the pipeline read path.
     "customer-accounts": {},
@@ -51,7 +62,7 @@ function loadPipeline() {
     return compiled.exports;
   }
 
-  return load("sales-pipeline");
+  return load(entry);
 }
 
 before(async () => {
@@ -84,7 +95,7 @@ before(async () => {
     );
     CREATE TABLE sales_mission_completions (
       id uuid, empresa_id bigint, seller_id uuid, customer_id uuid, entity_id uuid, mission_kind text,
-      mission_key text, completed_at timestamptz, next_followup_on date, resolution text
+      mission_key text, completed_at timestamptz DEFAULT NOW(), next_followup_on date, resolution text, notes text
     );
     INSERT INTO profiles VALUES
       ('${id(1)}', 'Ana Ruiz', 'ana', 'ana@example.test'),
@@ -151,7 +162,9 @@ before(async () => {
         '2026-12-20 10:00-03', '2026-12-30'),
       ('${id(53)}', 1, '${id(2)}', NULL, '${id(20)}', 'seguimiento', 'contactado',
         '2026-12-21 10:00-03', '2027-01-10');
-    INSERT INTO sales_mission_completions VALUES
+    INSERT INTO sales_mission_completions
+      (id, empresa_id, seller_id, customer_id, entity_id, mission_kind, mission_key, completed_at, next_followup_on, resolution)
+      VALUES
       ('${id(60)}', 1, '${id(1)}', '${id(10)}', '${id(30)}', 'presupuesto', 'quote-${id(30)}',
         '2026-12-19 00:00-03', '2026-12-20', 'completed'),
       ('${id(61)}', 1, '${id(1)}', '${id(10)}', '${id(30)}', 'presupuesto', 'quote-${id(30)}',
@@ -302,4 +315,216 @@ test("filters display by stage, related source and normalized query without chan
   const noMatch = await getSalesPipeline(admin, { ...january, stage: "perdido", source: "sale", query: "V-ENE" });
   assert.deepEqual(noMatch.opportunities, []);
   assert.deepEqual(noMatch.metrics, all.metrics);
+});
+
+test("CRM access and the seller portfolio do not grant permission to read sale records", async () => {
+  const { getSalesPipeline } = loadPipeline();
+  for (const session of [{ ...ana, salesRead: false }, { ...ana, crmGlobal: true, salesRead: false }]) {
+    const result = await getSalesPipeline(session, december);
+    assert.ok(document(result, 30));
+    assert.ok(result.opportunities.every(({ primary, related }) =>
+      [primary, ...related].every(({ source, relatedQuoteId }) => source !== "sale" && relatedQuoteId === null)));
+    assert.equal(document(result, 31).value, 200);
+    assert.equal((await getSalesPipeline(session, { ...december, source: "sale" })).opportunities.length, 0);
+  }
+  assert.equal(document(await getSalesPipeline(admin, december), 41).primary.documentNumber, "V-INDEPENDIENTE");
+  await assert.rejects(getSalesPipeline({ ...admin, crmRead: false }, december), { status: 403 });
+});
+
+test("authorized documents do not expose or search private directory contact details", async () => {
+  const { getSalesPipeline } = loadPipeline();
+  await db.exec(`
+    UPDATE clients SET email = 'directorio-privado@example.test', phone = '1122223333' WHERE id = '${id(12)}';
+    INSERT INTO quotes VALUES
+      ('${id(70)}', 1, 'P-AUTORIZADO', '${id(12)}', 'pendiente', '${id(2)}', '${id(1)}', NULL,
+        'Copia del presupuesto', '1133344444', 75, 10, '2026-12-01 10:00-03', '2026-12-01 10:00-03', NULL);
+    INSERT INTO crm_leads VALUES
+      ('${id(71)}', 1, 'Ana', 'Prospecto que cambió de cartera', '1133355555', NULL, 'convertido', NULL, '${id(12)}',
+        '2026-10-01 10:00-03', '2026-12-15 00:15-03');
+  `);
+  try {
+    const scoped = await getSalesPipeline(ana, december);
+    assert.equal(document(scoped, 70).primary.email, "");
+    assert.equal(document(scoped, 70).primary.phone, "1133344444");
+    assert.equal(document(scoped, 71).primary.email, "");
+    assert.equal(document(scoped, 71).responsibleId, bruno.userId);
+    const searched = await getSalesPipeline(ana, { ...december, query: "directorio-privado@example.test" });
+    assert.deepEqual(searched.opportunities, []);
+    assert.equal(document(await getSalesPipeline(admin, december), 70).primary.email, "directorio-privado@example.test");
+  } finally {
+    await db.exec(`
+      DELETE FROM quotes WHERE id = '${id(70)}';
+      DELETE FROM crm_leads WHERE id = '${id(71)}';
+      UPDATE clients SET email = NULL, phone = NULL WHERE id = '${id(12)}';
+    `);
+  }
+});
+
+test("historical quote rejection closes at the first dismissal day for all authorized viewers", async () => {
+  const { getSalesPipeline } = loadPipeline();
+  await db.exec(`
+    INSERT INTO quotes VALUES
+      ('${id(72)}', 1, 'P-DESCARTADO', '${id(10)}', 'pendiente', '${id(2)}', '${id(1)}', NULL,
+        'La Estación', NULL, 275, 20, '2026-12-10 10:00-03', '2026-12-10 10:00-03', NULL);
+    INSERT INTO sales_mission_completions
+      (id, empresa_id, seller_id, customer_id, entity_id, mission_kind, mission_key, completed_at, next_followup_on, resolution)
+      VALUES
+      ('${id(73)}', 2, '${id(2)}', '${id(10)}', '${id(72)}', 'presupuesto', 'quote-${id(72)}',
+        '2026-11-20 00:00-03', '2026-11-20', 'service_rejected'),
+      ('${id(74)}', 1, '${id(2)}', '${id(10)}', '${id(72)}', 'presupuesto', 'quote-${id(72)}',
+        '2027-01-01 02:00Z', '2026-12-31', 'service_rejected'),
+      ('${id(75)}', 1, '${id(1)}', '${id(10)}', '${id(72)}', 'presupuesto', 'quote-${id(72)}',
+        '2027-01-03 00:00-03', '2027-01-03', 'service_rejected');
+  `);
+  try {
+    const result = await getSalesPipeline(ana, december);
+    const lost = document(result, 72);
+    assert.equal(lost.stage, "perdido");
+    assert.equal(lost.primary.closedAt, "2026-12-31");
+    assert.equal(lost.primary.quoteStatus, "rechazada");
+    assert.equal(lost.approximateAge, false);
+    assert.equal(result.metrics.lostAmount, 345);
+    assert.equal(document(await getSalesPipeline(admin, january), 72), undefined);
+    assert.ok(!(await getSalesPipeline(admin, january)).opportunities.some(({ related }) =>
+      related.some(({ documentId }) => documentId === id(72))));
+  } finally {
+    await db.exec(`
+      DELETE FROM sales_mission_completions WHERE entity_id = '${id(72)}';
+      DELETE FROM quotes WHERE id = '${id(72)}';
+    `);
+  }
+});
+
+test("dismissing a quote updates its commercial status and writes an auditable rejection atomically", async () => {
+  const { dismissQuoteRecontact } = loadPipeline("sales-missions");
+  await db.exec(`
+    INSERT INTO quotes VALUES
+      ('${id(76)}', 1, 'P-PARA-RECHAZAR', NULL, 'pendiente', '${id(1)}', '${id(1)}', NULL,
+        'Prospecto a cerrar', NULL, 50, 10, NOW(), NOW(), NULL);
+  `);
+  const input = { quoteId: id(76), missionKey: `quote-${id(76)}` };
+  try {
+    await db.exec(`ALTER TABLE sales_mission_completions
+      ADD CONSTRAINT reject_audit_fixture CHECK (entity_id <> '${id(76)}')`);
+    await assert.rejects(dismissQuoteRecontact(ana, input), { code: "23514" });
+    const afterFailure = await db.query("SELECT status FROM quotes WHERE id = $1", [id(76)]);
+    assert.deepEqual(afterFailure.rows, [{ status: "pendiente" }]);
+    await db.exec("ALTER TABLE sales_mission_completions DROP CONSTRAINT reject_audit_fixture");
+    await dismissQuoteRecontact(ana, input);
+    const document = await db.query("SELECT status FROM quotes WHERE id = $1", [id(76)]);
+    assert.deepEqual(document.rows, [{ status: "rechazada" }]);
+    await assert.rejects(dismissQuoteRecontact(ana, input), { status: 404 });
+    const activity = await db.query("SELECT resolution FROM sales_mission_completions WHERE empresa_id = 1 AND entity_id = $1", [id(76)]);
+    assert.deepEqual(activity.rows, [{ resolution: "service_rejected" }]);
+  } finally {
+    await db.exec(`
+      ALTER TABLE sales_mission_completions DROP CONSTRAINT IF EXISTS reject_audit_fixture;
+      DELETE FROM sales_mission_completions WHERE entity_id = '${id(76)}';
+      DELETE FROM quotes WHERE id = '${id(76)}';
+    `);
+  }
+});
+
+test("seller filtering keeps the same ambiguous identity groups, stage counts and values", async () => {
+  const { getSalesPipeline } = loadPipeline();
+  await db.exec(`
+    INSERT INTO clients VALUES
+      ('${id(77)}', 1, 'Primer cliente con teléfono compartido', NULL, '1133377777', NULL,
+        'Ana Ruiz', '${id(1)}', '${id(1)}', 'Ana Ruiz'),
+      ('${id(78)}', 1, 'Segundo cliente con teléfono compartido', NULL, '1133377777', NULL,
+        'Bruno Paz', '${id(2)}', '${id(2)}', 'Bruno Paz');
+    INSERT INTO quotes VALUES
+      ('${id(79)}', 1, 'P-PRIMER-CLIENTE', '${id(77)}', 'pendiente', '${id(1)}', '${id(1)}', NULL,
+        'Primer cliente con teléfono compartido', NULL, 75, 10, '2026-12-01 10:00-03', '2026-12-01 10:00-03', NULL),
+      ('${id(80)}', 1, 'P-SEGUNDO-CLIENTE', '${id(78)}', 'pendiente', '${id(2)}', '${id(2)}', NULL,
+        'Segundo cliente con teléfono compartido', NULL, 50, 10, '2026-12-01 10:00-03', '2026-12-01 10:00-03', NULL);
+    INSERT INTO crm_leads VALUES
+      ('${id(81)}', 1, 'Ana', 'Prospecto sin cliente inequívoco', '1133377777', NULL, 'nuevo', NULL, NULL,
+        '2026-10-01 10:00-03', '2026-10-01 10:00-03');
+  `);
+  try {
+    const all = await getSalesPipeline(admin, december);
+    assert.ok(document(all, 81));
+    const expected = all.opportunities.filter(({ responsibleId }) => responsibleId === ana.userId);
+    const selected = await getSalesPipeline(admin, { ...december, sellerId: ana.userId });
+    assert.ok(document(selected, 81));
+    assert.deepEqual(selected.opportunities, expected);
+    assert.equal(selected.metrics.openCount, expected.filter(({ stage }) => !["ganado", "perdido"].includes(stage)).length);
+    assert.equal(selected.metrics.openAmount, 75);
+  } finally {
+    await db.exec(`
+      DELETE FROM quotes WHERE id IN ('${id(79)}', '${id(80)}');
+      DELETE FROM clients WHERE id IN ('${id(77)}', '${id(78)}');
+      DELETE FROM crm_leads WHERE id = '${id(81)}';
+    `);
+  }
+});
+
+test("maintaining a customer cannot make a seller the historical commercial owner", async () => {
+  const { getSalesPipeline } = loadPipeline();
+  await db.exec(`
+    UPDATE clients SET origin_seller_id = NULL, seller_name = 'Alicia Ex Vendedora',
+      assigned_seller_id = '${id(2)}', assigned_seller = 'Bruno Paz' WHERE id = '${id(10)}';
+  `);
+  try {
+    const historical = document(await getSalesPipeline(admin, january), 40);
+    assert.equal(historical.responsibleName, "Alicia Ex Vendedora");
+    assert.equal(historical.responsibleId, null);
+    const selected = await getSalesPipeline(admin, { ...january, sellerId: bruno.userId });
+    assert.equal(document(selected, 40), undefined);
+    assert.equal(selected.metrics.wonAmount, 0);
+    await db.exec(`UPDATE clients SET seller_name = NULL WHERE id = '${id(10)}'`);
+    const unowned = document(await getSalesPipeline(admin, january), 40);
+    assert.equal(unowned.primary.clientOwnerId, null);
+    assert.equal(unowned.primary.clientOwnerName, null);
+    assert.equal(unowned.responsibleId, ana.userId);
+  } finally {
+    await db.exec(`
+      UPDATE clients SET origin_seller_id = '${id(2)}', seller_name = 'Bruno Paz',
+        assigned_seller_id = '${id(1)}', assigned_seller = 'Ana Ruiz' WHERE id = '${id(10)}';
+    `);
+  }
+});
+
+test("rescheduling an active lead preserves its last recorded commercial date or approximate creation age", async () => {
+  const { getSalesPipeline } = loadPipeline();
+  await db.exec(`
+    UPDATE crm_leads SET created_at = '2026-12-01 10:00-03',
+      updated_at = '2026-12-21 10:00-03', next_followup = '2027-01-07' WHERE id = '${id(20)}';
+    INSERT INTO crm_leads VALUES
+      ('${id(82)}', 1, 'Ana', 'Lead sin historial de contacto', NULL, NULL, 'interesado', '2027-01-08', NULL,
+        '2026-12-02 10:00-03', '2026-12-22 10:00-03');
+  `);
+  try {
+    const result = await getSalesPipeline(ana, december);
+    assert.equal(document(result, 20).primary.stageChangedAt, "2026-12-19");
+    assert.equal(document(result, 20).nextFollowupOn, "2027-01-07");
+    const legacy = document(result, 82);
+    assert.equal(legacy.primary.stageChangedAt, null);
+    assert.equal(legacy.approximateAge, true);
+    assert.equal(legacy.nextFollowupOn, "2027-01-08");
+  } finally {
+    await db.exec(`
+      DELETE FROM crm_leads WHERE id = '${id(82)}';
+      UPDATE crm_leads SET created_at = NULL, updated_at = NULL, next_followup = NULL WHERE id = '${id(20)}';
+    `);
+  }
+});
+
+test("pipeline source links resolve exact historical quotes and globally visible leads with their existing access", async () => {
+  const { getSalesPipeline, getSalesPipelineDocument } = loadPipeline();
+  const result = await getSalesPipeline(admin, december);
+  const rejected = document(result, 32).primary;
+  const lead = document(result, 33).related.find(({ documentId }) => documentId === id(21));
+  assert.equal(rejected.href, `/crm/oportunidades/quote/${id(32)}`);
+  assert.equal(lead.href, `/crm/oportunidades/lead/${id(21)}`);
+  const doc = await getSalesPipelineDocument(ana, "quote", id(32));
+  assert.equal(doc.stage, "rechazada");
+  assert.equal(doc.number, "P-RECHAZADO");
+  assert.equal(await getSalesPipelineDocument(ana, "quote", id(34)), null);
+  await assert.rejects(getSalesPipelineDocument({ ...admin, crmRead: false }, "quote", id(32)), { status: 403 });
+  assert.equal(await getSalesPipelineDocument(ana, "lead", id(21)), null);
+  assert.equal(await getSalesPipelineDocument(admin, "lead", id(24)), null);
+  assert.equal((await getSalesPipelineDocument(admin, "lead", id(21))).accountName, "Prospecto de Bruno");
+  assert.equal((await getSalesPipelineDocument(admin, "quote", id(31))).stage, "aceptada");
 });

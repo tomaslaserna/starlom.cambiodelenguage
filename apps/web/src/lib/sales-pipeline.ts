@@ -10,7 +10,10 @@ import { ACTIVE_LEAD_STAGES } from "@/lib/leads-domain";
 import { lastDayOfMonth, monthRange } from "@/lib/month-range";
 import { normalizedOrderStatusSql } from "@/lib/order-status";
 import { normalizeProspectText } from "@/lib/prospect-base-domain";
-import { CUSTOMERS_ALL_READ_PERMISSION, isFullAccessRole, sessionAllows, sessionCanUseCrm } from "@/lib/route-auth";
+import { uuidParam } from "@/lib/request-body";
+import {
+  CUSTOMERS_ALL_READ_PERMISSION, isFullAccessRole, SALES_READ_PERMISSION, sessionAllows, sessionCanUseCrm,
+} from "@/lib/route-auth";
 import {
   buildSalesPipeline,
   type SalesPipelineMetrics,
@@ -106,6 +109,18 @@ type PipelineRow = {
   reliable_stage_date: boolean;
 };
 
+const QUOTE_ACCESS_SQL = `($2::uuid[] IS NULL OR q.client_id = ANY($2)
+  OR q.seller_id = $3::uuid OR q.created_by_profile_id = $3::uuid)`;
+const LEAD_ACCESS_SQL = "($2::uuid[] IS NULL OR UPPER(BTRIM(l.assigned_seller)) = ANY($4::text[]))";
+const QUOTE_REJECTIONS_SQL = `
+  SELECT m.entity_id AS quote_id, MIN(m.completed_at) AS rejected_at
+    FROM sales_mission_completions m
+   WHERE m.empresa_id = $1 AND m.mission_kind = 'presupuesto' AND m.resolution = 'service_rejected'
+   GROUP BY m.entity_id
+`;
+const QUOTE_STATUS_SQL = `CASE WHEN q.status = 'pendiente' AND rejection.rejected_at IS NOT NULL
+  THEN 'rechazada' ELSE q.status::text END`;
+
 const PIPELINE_SQL = `
 WITH period AS (
   SELECT $5::date AS from_date, $6::date AS to_date,
@@ -129,23 +144,27 @@ profile_aliases AS (
    GROUP BY alias
   HAVING COUNT(DISTINCT id) = 1
 ),
+quote_rejections AS (
+  ${QUOTE_REJECTIONS_SQL}
+),
 visible_quotes AS NOT MATERIALIZED (
   SELECT q.id, q.client_id, q.seller_id, q.created_by_profile_id, q.converted_order_id,
-         q.status, q.quote_number, q.client_name, q.client_phone, q.validity_days, q.total_amount,
-         q.created_at, q.approved_at,
+         ${QUOTE_STATUS_SQL} AS status, q.quote_number, q.client_name, q.client_phone, q.validity_days, q.total_amount,
+         q.created_at, q.approved_at, rejection.rejected_at,
          CASE q.status
            WHEN 'aceptada' THEN q.approved_at
-           WHEN 'rechazada' THEN NULLIF(q.updated_at, q.created_at)
+           WHEN 'rechazada' THEN COALESCE(rejection.rejected_at, NULLIF(q.updated_at, q.created_at))
+           WHEN 'pendiente' THEN rejection.rejected_at
          END AS close_time
     FROM quotes q
-   WHERE q.empresa_id = $1
-     AND ($2::uuid[] IS NULL OR q.client_id = ANY($2) OR q.seller_id = $3::uuid OR q.created_by_profile_id = $3::uuid)
+    LEFT JOIN quote_rejections rejection ON rejection.quote_id = q.id
+   WHERE q.empresa_id = $1 AND ${QUOTE_ACCESS_SQL}
 ),
 visible_sales AS NOT MATERIALIZED (
   SELECT s.id, s.client_id, s.seller_id, s.seller_name, s.sale_number, s.client_name,
          s.total_amount, s.sale_date, s.created_at
     FROM sales s
-   WHERE s.empresa_id = $1
+   WHERE s.empresa_id = $1 AND $7::boolean
      AND ${canonicalSalesSourceSql("s")}
      AND ${normalizedOrderStatusSql("s")} <> 'cancelado'
      AND ($2::uuid[] IS NULL OR s.client_id = ANY($2) OR s.seller_id = $3::uuid
@@ -182,7 +201,7 @@ pipeline_leads AS (
   SELECT l.*
     FROM crm_leads l, period
    WHERE l.empresa_id = $1
-     AND ($2::uuid[] IS NULL OR UPPER(BTRIM(l.assigned_seller)) = ANY($4::text[]))
+     AND ${LEAD_ACCESS_SQL}
      AND (l.stage IN (${ACTIVE_LEAD_STAGES.map((stage) => `'${stage}'`).join(", ")})
           OR (l.stage IN ('convertido', 'descartado') AND l.updated_at >= period.from_time AND l.updated_at < period.end_time))
 ),
@@ -190,18 +209,20 @@ signals AS (
   SELECT 'lead' AS source, l.id, NULL::text AS document_number, NULL::uuid AS client_id,
          l.converted_client_id, NULL::uuid AS related_quote_id, l.name AS account_name, l.phone, l.email,
          l.stage::text AS lead_stage, NULL::text AS quote_status, NULL::date AS quote_expires_on, NULL::numeric AS amount,
-         l.created_at, CASE WHEN l.stage = 'nuevo' THEN l.created_at ELSE l.updated_at END AS stage_time,
+         l.created_at, CASE WHEN l.stage = 'nuevo' THEN l.created_at END AS stage_time,
          CASE WHEN l.stage IN ('convertido', 'descartado') THEN l.updated_at END AS close_time,
          NULL::date AS sale_date, l.next_followup AS stored_followup, l.updated_at,
          NULLIF(BTRIM(l.assigned_seller), '') AS lead_seller_name, NULL::uuid AS document_seller_id,
-         NULL::text AS document_seller_name, l.stage = 'nuevo' AND l.updated_at = l.created_at AS reliable_stage_date
+         NULL::text AS document_seller_name, l.stage = 'nuevo' AND l.created_at IS NOT NULL AS reliable_stage_date
     FROM pipeline_leads l
   UNION ALL
   SELECT 'quote', q.id, q.quote_number, q.client_id, NULL, NULL, q.client_name, q.client_phone, NULL,
          NULL, q.status::text, (q.created_at AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date + q.validity_days::integer, q.total_amount,
          q.created_at, COALESCE(q.close_time, q.created_at), q.close_time, NULL, NULL, NULL, NULL,
          COALESCE(q.seller_id, q.created_by_profile_id), NULL,
-         CASE WHEN q.status = 'pendiente' THEN q.created_at IS NOT NULL ELSE q.status = 'aceptada' AND q.close_time IS NOT NULL END
+         CASE WHEN q.status = 'pendiente' THEN q.created_at IS NOT NULL
+              ELSE q.close_time IS NOT NULL AND (q.status = 'aceptada' OR q.rejected_at IS NOT NULL)
+         END
     FROM pipeline_quotes q
   UNION ALL
   SELECT 'sale', s.id, s.sale_number, s.client_id, NULL, link.quote_id, s.client_name, NULL, NULL,
@@ -218,18 +239,28 @@ event_targets AS (
    WHERE COALESCE(client_id, converted_client_id) IS NOT NULL
      AND ($2::uuid[] IS NULL OR COALESCE(client_id, converted_client_id) = ANY($2))
 ),
-followup_events AS (
+contact_events AS (
   SELECT target.source, target.id AS entity_id, a.id AS event_id, a.occurred_at AS event_time, a.next_followup
     FROM crm_sales_activities a
     JOIN event_targets target ON (target.source = 'lead' AND target.id = a.lead_id)
                               OR (target.source = 'customer' AND target.id = a.customer_id)
    WHERE a.empresa_id = $1 AND ($2::uuid[] IS NULL OR a.seller_id = $3)
+),
+latest_lead_contact AS (
+  SELECT entity_id, MAX(event_time) AS contacted_at
+    FROM contact_events
+   WHERE source = 'lead'
+   GROUP BY entity_id
+),
+followup_events AS (
+  SELECT source, entity_id, event_id, event_time, next_followup FROM contact_events
   UNION ALL
   SELECT target.source, target.id, m.id, m.completed_at, m.next_followup_on
     FROM sales_mission_completions m
     JOIN event_targets target ON target.id = m.entity_id
      AND m.mission_kind = CASE target.source WHEN 'quote' THEN 'presupuesto' WHEN 'customer' THEN 'cliente' ELSE 'lead' END
    WHERE m.empresa_id = $1 AND ($2::uuid[] IS NULL OR m.seller_id = $3)
+     AND m.resolution <> 'service_rejected'
 ),
 latest_followup AS (
   SELECT DISTINCT ON (source, entity_id) source, entity_id, event_time, next_followup
@@ -240,11 +271,11 @@ latest_followup AS (
 SELECT s.source, s.id::text, s.document_number, s.client_id::text, s.converted_client_id::text,
        s.related_quote_id::text,
        COALESCE(NULLIF(BTRIM(s.account_name), ''), NULLIF(BTRIM(c.display_name), ''), c.legal_name) AS account_name,
-       COALESCE(NULLIF(BTRIM(s.phone), ''), c.phone) AS phone,
-       COALESCE(NULLIF(BTRIM(s.email), ''), c.email) AS email,
+       COALESCE(NULLIF(BTRIM(s.phone), ''), CASE WHEN $2::uuid[] IS NULL OR c.id = ANY($2) THEN c.phone END) AS phone,
+       COALESCE(NULLIF(BTRIM(s.email), ''), CASE WHEN $2::uuid[] IS NULL OR c.id = ANY($2) THEN c.email END) AS email,
        s.lead_stage, s.quote_status, s.quote_expires_on::text, s.amount::text,
        (s.created_at AT TIME ZONE '${BUSINESS_TIME_ZONE}')::text AS created_at,
-       COALESCE(s.sale_date, (COALESCE(s.stage_time, CASE WHEN s.source = 'lead' THEN entity_event.event_time END)
+       COALESCE(s.sale_date, (COALESCE(s.stage_time, CASE WHEN s.lead_stage IN ('contactado', 'interesado') THEN lead_contact.contacted_at END)
          AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date)::text AS stage_changed_at,
        COALESCE(s.sale_date, (s.close_time AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date)::text AS closed_at,
        (CASE
@@ -254,21 +285,22 @@ SELECT s.source, s.id::text, s.document_number, s.client_id::text, s.converted_c
            THEN COALESCE(entity_event.next_followup, s.stored_followup)
          ELSE customer_event.next_followup
        END)::text AS next_followup_on,
-       COALESCE(c.origin_seller_id, owner_alias.id, c.assigned_seller_id, assigned_alias.id)::text AS client_owner_id,
-       COALESCE(owner.name, NULLIF(BTRIM(c.seller_name), ''), NULLIF(BTRIM(c.assigned_seller), '')) AS client_owner_name,
+       COALESCE(c.origin_seller_id, owner_alias.id)::text AS client_owner_id,
+       COALESCE(owner.name, NULLIF(BTRIM(c.seller_name), '')) AS client_owner_name,
        lead_seller.id::text AS lead_seller_id, COALESCE(lead_seller.name, s.lead_seller_name) AS lead_seller_name,
        COALESCE(s.document_seller_id, document_alias.id)::text AS document_seller_id,
        COALESCE(document_seller.name, s.document_seller_name) AS document_seller_name,
-       COALESCE(s.reliable_stage_date, false) AS reliable_stage_date
+       (COALESCE(s.reliable_stage_date, false)
+        OR (s.lead_stage IS NOT NULL AND s.lead_stage IN ('contactado', 'interesado') AND lead_contact.contacted_at IS NOT NULL)) AS reliable_stage_date
   FROM signals s
   LEFT JOIN clients c ON c.id = COALESCE(s.client_id, s.converted_client_id) AND c.empresa_id = $1
   LEFT JOIN profile_aliases owner_alias ON owner_alias.alias = UPPER(BTRIM(c.seller_name))
-  LEFT JOIN profile_aliases assigned_alias ON assigned_alias.alias = UPPER(BTRIM(c.assigned_seller))
-  LEFT JOIN company_profiles owner ON owner.id = COALESCE(c.origin_seller_id, owner_alias.id, c.assigned_seller_id, assigned_alias.id)
+  LEFT JOIN company_profiles owner ON owner.id = COALESCE(c.origin_seller_id, owner_alias.id)
   LEFT JOIN profile_aliases lead_alias ON lead_alias.alias = UPPER(s.lead_seller_name)
   LEFT JOIN company_profiles lead_seller ON lead_seller.id = lead_alias.id
   LEFT JOIN profile_aliases document_alias ON document_alias.alias = UPPER(s.document_seller_name)
   LEFT JOIN company_profiles document_seller ON document_seller.id = COALESCE(s.document_seller_id, document_alias.id)
+  LEFT JOIN latest_lead_contact lead_contact ON s.source = 'lead' AND lead_contact.entity_id = s.id
   LEFT JOIN latest_followup entity_event ON entity_event.source = s.source AND entity_event.entity_id = s.id
   LEFT JOIN latest_followup customer_event ON customer_event.source = 'customer' AND customer_event.entity_id = s.client_id
 `;
@@ -276,11 +308,7 @@ SELECT s.source, s.id::text, s.document_number, s.client_id::text, s.converted_c
 function mapSignal(row: PipelineRow): SalesPipelineSignal {
   const id = encodeURIComponent(row.id);
   const number = row.document_number?.trim() || null;
-  const href = {
-    lead: `/crm/leads?lead=${id}`,
-    quote: `/crm/presupuestos?q=${encodeURIComponent(number ?? row.account_name ?? "")}`,
-    sale: `/sales/${id}`,
-  }[row.source];
+  const href = row.source === "sale" ? `/sales/${id}` : `/crm/oportunidades/${row.source}/${id}`;
   const amount = row.amount === null ? null : Number(row.amount);
   return {
     id: `${row.source}:${row.id}`,
@@ -312,29 +340,6 @@ function mapSignal(row: PipelineRow): SalesPipelineSignal {
   };
 }
 
-function sellerGroups(signals: SalesPipelineSignal[], today: string) {
-  // Group across the entire bounded read so a quote can inherit its linked sale's
-  // attribution even when its sale falls outside the report's Won window.
-  const quoteDays = new Map(signals.filter((signal) => signal.source === "quote")
-    .map((quote) => [quote.documentId, quote.closedAt]));
-  let from = today;
-  let to = today;
-  for (const signal of signals) {
-    for (const date of [signal.closedAt, signal.stageChangedAt, signal.createdAt]) {
-      const day = date?.slice(0, 10);
-      if (!day) continue;
-      if (day < from) from = day;
-      if (day > to) to = day;
-    }
-  }
-  const attributableSignals = signals.map((signal) => {
-    if (signal.source !== "sale" || !signal.relatedQuoteId || signal.closedAt) return signal;
-    // The fallback lets the domain group an undated sale for attribution only.
-    return { ...signal, closedAt: quoteDays.get(signal.relatedQuoteId) ?? null };
-  });
-  return buildSalesPipeline(attributableSignals, { from, to, today }).opportunities;
-}
-
 function matchesFilters(opportunity: SalesPipelineOpportunity, filters: SalesPipelineFilters, query: string) {
   if (filters.stage && opportunity.stage !== filters.stage) return false;
   const documents = [opportunity.primary, ...opportunity.related];
@@ -344,43 +349,79 @@ function matchesFilters(opportunity: SalesPipelineOpportunity, filters: SalesPip
       .some((field) => normalizeProspectText(field).includes(query)));
 }
 
-export async function getSalesPipeline(session: AuthSession, input: SalesPipelineFilters): Promise<SalesPipelineResult> {
+async function pipelineAccess(session: AuthSession) {
   if (!(await sessionCanUseCrm(session))) throw new ApiError(403, "Sin permiso para consultar el CRM");
-
-  const today = localDateIso();
-  const filters = normalizeSalesPipelineFilters(input, today);
   const global = isFullAccessRole(session.role) || await sessionAllows(session, [CUSTOMERS_ALL_READ_PERMISSION]);
   const portfolio = global ? null : (await customerAccessIds(session) ?? []);
+  return { global, params: [session.companyId, portfolio, session.userId, sellerCandidates(session)] };
+}
+
+export async function getSalesPipeline(session: AuthSession, input: SalesPipelineFilters): Promise<SalesPipelineResult> {
+  const { global, params } = await pipelineAccess(session);
+  const canReadSales = await sessionAllows(session, [SALES_READ_PERMISSION]);
+  const today = localDateIso();
+  const filters = normalizeSalesPipelineFilters(input, today);
   if (!global) delete filters.sellerId;
 
   const { rows } = await queryWithCompanyContext<PipelineRow>(
     session.companyId,
     PIPELINE_SQL,
-    [session.companyId, portfolio, session.userId, sellerCandidates(session), filters.from, filters.to],
+    [...params, filters.from, filters.to, canReadSales],
     { cache: false },
   );
-  let signals = rows.map(mapSignal);
-  const sellers = new Map<string, string>();
-  if (global) {
-    const groups = sellerGroups(signals, today);
-    const sellerSignals = new Set<string>();
-    for (const opportunity of groups) {
-      const { responsibleId, responsibleName, primary, related } = opportunity;
-      if (responsibleId) sellers.set(responsibleId, responsibleName);
-      if (responsibleId === filters.sellerId) {
-        sellerSignals.add(primary.id);
-        for (const signal of related) sellerSignals.add(signal.id);
-      }
-    }
-    if (filters.sellerId) signals = signals.filter(({ id }) => sellerSignals.has(id));
-  }
-
-  const result = buildSalesPipeline(signals, { from: filters.from, to: filters.to, today });
+  const { opportunities, metrics, sellers } = buildSalesPipeline(rows.map(mapSignal), {
+    from: filters.from, to: filters.to, today, sellerId: filters.sellerId,
+  });
   const query = normalizeProspectText(filters.query);
   return {
     filters,
-    opportunities: result.opportunities.filter((opportunity) => matchesFilters(opportunity, filters, query)),
-    metrics: result.metrics,
-    sellers: [...sellers].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, "es")),
+    opportunities: opportunities.filter((opportunity) => matchesFilters(opportunity, filters, query)),
+    metrics,
+    sellers: global ? sellers : [],
   };
+}
+
+type SourceDocumentRow = {
+  account_name: string;
+  document_number: string | null;
+  stage: string;
+  seller: string | null;
+  amount: string | null;
+};
+
+export async function getSalesPipelineDocument(session: AuthSession, source: string, id: string) {
+  if (source !== "quote" && source !== "lead") return null;
+  try {
+    uuidParam(id);
+  } catch {
+    return null;
+  }
+
+  const { params } = await pipelineAccess(session);
+  const { rows: [row] } = await queryWithCompanyContext<SourceDocumentRow>(
+    session.companyId,
+    `WITH quote_rejections AS (
+       ${QUOTE_REJECTIONS_SQL}
+     )
+     SELECT COALESCE(NULLIF(BTRIM(q.client_name), ''), c.display_name, c.legal_name, 'Sin nombre') AS account_name,
+            q.quote_number AS document_number, ${QUOTE_STATUS_SQL} AS stage, NULL::text AS seller, q.total_amount::text AS amount
+       FROM quotes q
+       LEFT JOIN quote_rejections rejection ON rejection.quote_id = q.id
+       LEFT JOIN clients c ON c.id = q.client_id AND c.empresa_id = q.empresa_id
+      WHERE $6 = 'quote' AND q.empresa_id = $1 AND q.id = $5::uuid AND ${QUOTE_ACCESS_SQL}
+      UNION ALL
+     SELECT l.name, NULL, l.stage::text, l.assigned_seller, NULL
+       FROM crm_leads l
+      WHERE $6 = 'lead' AND l.empresa_id = $1 AND l.id = $5::uuid AND ${LEAD_ACCESS_SQL}`,
+    [...params, id, source],
+    { cache: false },
+  );
+  return row ? {
+    source,
+    accountName: row.account_name,
+    number: row.document_number,
+    stage: row.stage,
+    seller: row.seller,
+    amount: row.amount === null ? null : Number(row.amount),
+  } : null;
 }

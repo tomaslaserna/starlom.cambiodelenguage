@@ -59,7 +59,7 @@ export type SalesPipelineMetrics = {
   leadConversion: number | null;
 };
 
-type PipelineOptions = { from: string; to: string; today: string };
+type PipelineOptions = { from: string; to: string; today: string; sellerId?: string };
 type ClosedStage = "ganado" | "perdido";
 type ClosedSignal = {
   signal: SalesPipelineSignal;
@@ -354,13 +354,17 @@ function consolidateClosed(closed: ClosedSignal[]): ClosedOpportunity[] {
     else opportunities.push({ primary: signal, stage, related: [], inPeriod });
   }
 
-  return opportunities.filter(({ inPeriod }) => inPeriod);
+  return opportunities;
 }
 
 export function buildSalesPipeline(
   signals: SalesPipelineSignal[],
   options: PipelineOptions,
-): { opportunities: SalesPipelineOpportunity[]; metrics: SalesPipelineMetrics } {
+): {
+  opportunities: SalesPipelineOpportunity[];
+  metrics: SalesPipelineMetrics;
+  sellers: Array<{ id: string; name: string }>;
+} {
   const today = calendarDay(options.today);
   const from = calendarDay(options.from);
   const to = calendarDay(options.to);
@@ -401,12 +405,31 @@ export function buildSalesPipeline(
     }
   }
 
-  closed.sort((a, b) => (b.day ?? -Infinity) - (a.day ?? -Infinity) || newestFirst(a.signal, b.signal));
-  for (const { primary, stage, related } of consolidateClosed(closed)) {
-    opportunities.push(makeOpportunity(`closed:${documentKey(primary)}`, stage, primary, related, today));
+  const sellers = new Map<string, string>();
+  for (const { responsibleId, responsibleName } of opportunities) {
+    if (responsibleId) sellers.set(responsibleId, responsibleName);
   }
 
-  const resolvedInPeriod = closed.filter(({ inPeriod }) => inPeriod);
+  // Resolve the entire roster once. A linked group can contribute a quote
+  // conversion even when the canonical sale date is outside the Won window.
+  const sellerClosedSignals = new Set<SalesPipelineSignal>();
+  closed.sort((a, b) => (b.day ?? -Infinity) - (a.day ?? -Infinity) || newestFirst(a.signal, b.signal));
+  for (const { primary, stage, related, inPeriod } of consolidateClosed(closed)) {
+    const opportunity = makeOpportunity(`closed:${documentKey(primary)}`, stage, primary, related, today);
+    const { responsibleId, responsibleName } = opportunity;
+    if (responsibleId) sellers.set(responsibleId, responsibleName);
+    if (inPeriod) opportunities.push(opportunity);
+    if (options.sellerId && responsibleId === options.sellerId) {
+      sellerClosedSignals.add(primary);
+      for (const signal of related) sellerClosedSignals.add(signal);
+    }
+  }
+
+  const selected = options.sellerId
+    ? opportunities.filter(({ responsibleId }) => responsibleId === options.sellerId)
+    : opportunities;
+  const resolvedInPeriod = closed.filter(({ signal, inPeriod }) =>
+    inPeriod && (!options.sellerId || sellerClosedSignals.has(signal)));
   const metrics: SalesPipelineMetrics = {
     openCount: 0,
     openAmount: 0,
@@ -423,7 +446,7 @@ export function buildSalesPipeline(
       resolvedInPeriod.filter(({ signal, stage }) => signal.source === "lead" && stage === "perdido").length,
     ),
   };
-  for (const { stage, value } of opportunities) {
+  for (const { stage, value } of selected) {
     if (stage === "ganado") {
       metrics.wonCount++;
       metrics.wonAmount += value ?? 0;
@@ -436,5 +459,9 @@ export function buildSalesPipeline(
     }
   }
 
-  return { opportunities, metrics };
+  return {
+    opportunities: selected,
+    metrics,
+    sellers: [...sellers].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, "es")),
+  };
 }

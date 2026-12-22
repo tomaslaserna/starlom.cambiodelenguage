@@ -180,10 +180,10 @@ export async function dismissQuoteRecontact(session: AuthSession, input: Dismiss
 
   await withCompanyContext(session.companyId, async (client) => {
     const quote = await client.query<{ customer_id: string | null }>(
-      `SELECT client_id::text AS customer_id
-         FROM quotes
+      `UPDATE quotes
+          SET status = 'rechazada', updated_at = NOW()
         WHERE id = $1::uuid AND empresa_id = $2 AND status = 'pendiente'
-        LIMIT 1`,
+        RETURNING client_id::text AS customer_id`,
       [input.quoteId, session.companyId],
     );
     if (!quote.rows[0]) throw new ApiError(404, "Presupuesto pendiente no encontrado");
