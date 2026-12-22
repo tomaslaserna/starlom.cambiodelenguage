@@ -39,7 +39,7 @@ import { requireStaffSession } from "@/lib/auth";
 import { requirePagePermission } from "@/lib/page-auth";
 import { CUSTOMERS_READ_PERMISSION, sessionAllows } from "@/lib/route-auth";
 import { getNavigationAuthorization } from "@/lib/navigation";
-import { getCustomerDatabaseActivity } from "@/lib/customer-database-stats";
+import { getCustomerDatabaseActivity, filterCustomerActivity, normalizeCustomerFilters } from "@/lib/customer-database-stats";
 import { CUSTOMER_COMMERCIAL_STATES, CUSTOMER_COMMERCIAL_LABELS, type CustomerCommercialState } from "@/lib/customer-rhythm";
 
 type CustomersPageProps = {
@@ -50,6 +50,8 @@ type CustomersPageProps = {
     new?: string;
     segment?: string;
     portfolio?: string;
+    enabled?: string;
+    commercial?: string;
   }>;
   crmMode?: boolean;
 };
@@ -74,20 +76,24 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
   const params = await searchParams;
   const portfolio = normalizeCustomerPortfolio(params.portfolio) ?? "mayorista";
   const basePath = crmMode ? "/crm/clientes/nuevo" : "/customers";
-  const [result, priceLists, canCreateCustomers, customerActivity] = await Promise.all([
-    listCustomers({
-      companyId: session.companyId,
-      customerIds: accessIds,
-      query: params.q,
-      page: params.page,
-      pageSize: "25",
-      businessSegment: params.segment,
-      portfolio,
-    }),
+  const filters = normalizeCustomerFilters(params.enabled, params.commercial);
+  const [priceLists, canCreateCustomers, scopedActivity] = await Promise.all([
     listPriceLists(session.companyId, true),
     sessionAllows(session, [{ resource: "clientes", action: "crear" }]),
     getCustomerDatabaseActivity(session.companyId, accessIds, undefined, { query: params.q, businessSegment: params.segment, portfolio }),
   ]);
+  const customerActivity = filterCustomerActivity(scopedActivity, filters.enabled, filters.commercial);
+  // Resolve the complete visible selection before SQL pagination, including an empty selection.
+  const result = await listCustomers({
+    companyId: session.companyId,
+    customerIds: Object.keys(customerActivity.byId),
+    portfolio,
+    query: params.q,
+    page: params.page,
+    pageSize: "25",
+    businessSegment: params.segment,
+  });
+  const hasFilters = Boolean(result.meta.query || params.segment || filters.enabled || filters.commercial);
   const activePriceLists = priceLists.filter((list) => list.active);
   const customerStats = customerActivity.stats;
   const reputations = await customerReputations(session.companyId, result.data.map((customer) => customer.id));
@@ -113,6 +119,8 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
             const query = new URLSearchParams({ portfolio: option.value });
             if (params.q) query.set("q", params.q);
             if (params.segment) query.set("segment", params.segment);
+            if (filters.enabled) query.set("enabled", filters.enabled);
+            if (filters.commercial) query.set("commercial", filters.commercial);
             return <Link key={option.value} href={`${basePath}?${query}`}
               aria-current={portfolio === option.value ? "page" : undefined}
               className={`inline-flex min-h-11 items-center rounded-full border px-5 text-sm font-bold ${portfolio === option.value ? "border-blue-600 bg-blue-600 text-white" : "border-slate-300 bg-white text-slate-700 hover:border-blue-600"}`}>
@@ -217,7 +225,7 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
           <form
             action={crmMode ? "/crm/clientes/nuevo" : "/customers"}
             aria-label="Busqueda"
-            className="grid w-full gap-3 lg:grid-cols-[minmax(240px,1fr)_240px_auto] lg:items-end"
+            className="grid w-full gap-3 md:grid-cols-2 xl:grid-cols-[minmax(200px,1fr)_180px_170px_190px_auto] xl:items-end"
           >
             <input name="portfolio" type="hidden" value={portfolio} />
             <Field htmlFor="customers-query" label="Buscar">
@@ -236,14 +244,30 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
                 {CUSTOMER_BUSINESS_SEGMENTS.map((segment) => <option key={segment} value={segment}>{segment}</option>)}
               </Select>
             </Field>
-            <Button className="w-full lg:w-auto" type="submit">Buscar</Button>
+            <Field htmlFor="customers-enabled" label="Habilitación">
+              <Select defaultValue={filters.enabled ?? ""} id="customers-enabled" name="enabled">
+                <option value="">Todas</option>
+                <option value="enabled">Habilitados</option>
+                <option value="disabled">Deshabilitados</option>
+              </Select>
+            </Field>
+            <Field htmlFor="customers-commercial" label="Estado comercial">
+              <Select defaultValue={filters.commercial ?? ""} id="customers-commercial" name="commercial">
+                <option value="">Todos los estados</option>
+                {CUSTOMER_COMMERCIAL_STATES.map(state => <option key={state} value={state}>{CUSTOMER_COMMERCIAL_LABELS[state]}</option>)}
+              </Select>
+            </Field>
+            <div className="flex items-center gap-3">
+              <Button type="submit">Filtrar</Button>
+              {hasFilters ? <Link className="text-sm text-[color:var(--accent)] hover:underline" href={`${basePath}?portfolio=${portfolio}`}>Limpiar</Link> : null}
+            </div>
           </form>
         </Toolbar>
 
         <div className="grid gap-3 md:grid-cols-3">
           <StatCard
             className="p-3"
-            detail="Fichas visibles según tu cartera, búsqueda y rubro"
+            detail="Fichas visibles según tu cartera y todos los filtros aplicados"
             label="Total de clientes"
             value={formatNumber(customerStats.total)}
           />
@@ -304,11 +328,11 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
                   <DataTableCell colSpan={11} data-mobile-empty>
                     <EmptyState
                       description={
-                        result.meta.query
-                          ? "Ajusta la busqueda para encontrar clientes por nombre, razon social, CUIT o telefono."
+                        hasFilters
+                          ? "Ajustá la búsqueda o los filtros de rubro, habilitación y estado comercial."
                           : "Cuando existan clientes cargados apareceran en este listado paginado."
                       }
-                      title={result.meta.query ? "No hay clientes para la busqueda actual" : "No hay clientes cargados"}
+                      title={hasFilters ? "No hay clientes para estos filtros" : "No hay clientes cargados"}
                     />
                   </DataTableCell>
                 </DataTableRow>
@@ -370,7 +394,7 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
           </DataTable>
           <PaginationLinks
             basePath={crmMode ? "/crm/clientes/nuevo" : "/customers"}
-            extraParams={{ segment: params.segment, portfolio }}
+            extraParams={{ segment: params.segment, portfolio, enabled: filters.enabled, commercial: filters.commercial }}
             page={result.meta.page}
             query={result.meta.query}
             totalPages={result.meta.totalPages}

@@ -149,6 +149,14 @@ test("tabla y contadores clasifican la misma cartera con habilitación independi
   assert.equal(result.byId.a.enabled, false);
   assert.equal(result.byId.b.state, "perdido");
   assert.equal(result.byId.b.enabled, true);
+  const lost = statsModule.filterCustomerActivity(result, "enabled", "perdido");
+  assert.deepEqual(Object.keys(lost.byId), ["b"]);
+  assert.deepEqual(lost.stats, expectedStats(1, 0, { perdido: 1 }));
+  assert.deepEqual(statsModule.filterCustomerActivity(result, "disabled", "perdido").stats, expectedStats(0, 0, {}));
+  assert.deepEqual(Object.keys(statsModule.filterCustomerActivity(result, "disabled").byId), ["a"]);
+  assert.deepEqual(statsModule.filterCustomerActivity(result, "invalid", "invalid"), result);
+  assert.deepEqual(statsModule.filterCustomerActivity(result, undefined, "sin_historial").stats, expectedStats(2, 0, { sin_historial: 2 }));
+  assert.equal(result.stats.total, 4, "filtrar no modifica el alcance original");
   assert.equal(Object.values(result.stats.commercial).reduce((sum, count) => sum + count, 0), result.stats.total);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].companyId, 7);
