@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import PDFDocument from "pdfkit/js/pdfkit.standalone.js";
-import { formatCurrency } from "../format";
+import { formatCurrency, formatDate, type DateValue } from "../format";
 
 type Align = "left" | "center" | "right";
 
@@ -121,12 +121,8 @@ export function pdfNumber(value: number, digits = 2) {
   }).format(Number.isFinite(value) ? value : 0);
 }
 
-export function pdfDate(value: string | null | undefined, fallback = "-") {
-  if (!value) return fallback;
-  const raw = value.includes("T") ? value : `${value}T00:00:00`;
-  const date = new Date(raw);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("es-AR").format(date);
+export function pdfDate(value: DateValue, fallback = "-") {
+  return formatDate(value, fallback);
 }
 
 export function safeFilename(value: string) {
