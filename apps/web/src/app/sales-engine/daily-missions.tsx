@@ -43,6 +43,7 @@ const INBOX_META: Array<{ key: SalesInboxKey; label: string; explanation: string
 
 type DailyMissionsProps = {
   missions: CrmMission[];
+  canRejectQuotes: boolean;
   defaultLane: SalesEngineLane;
   defaultNextFollowupOn: string;
   minFollowupOn: string;
@@ -51,7 +52,7 @@ type DailyMissionsProps = {
   prospectError?: string;
 };
 
-export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, minFollowupOn, monthSalesTotal, prospectBase, prospectError }: DailyMissionsProps) {
+export function DailyMissions({ missions, canRejectQuotes, defaultLane, defaultNextFollowupOn, minFollowupOn, monthSalesTotal, prospectBase, prospectError }: DailyMissionsProps) {
   const [activeLane, setActiveLane] = useState<SalesEngineLane>(defaultLane);
   const [activeInbox, setActiveInbox] = useState<SalesInboxKey | null>(null);
   const [viewMode, setViewMode] = useState<"today" | "backlog">("today");
@@ -68,6 +69,7 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
   const queue = splitDailyMissionQueue(visibleMissions, 12);
   const displayedMissions = viewMode === "today" ? queue.today : queue.backlog;
   const urgent = displayedMissions.filter((mission) => mission.urgency === "ahora").length;
+  const rejectingQuote = dismissMission?.kind === "presupuesto";
 
   async function submitRecontactDismissal(formData: FormData) {
     const result = dismissMission?.kind === "presupuesto"
@@ -191,7 +193,7 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
                           <div className="grid min-w-48 gap-1 rounded-xl border border-[#cbd8e8] bg-white p-2 shadow-lg" role="menu">
                             {mission.phone ? <ButtonLink href={`https://wa.me/${mission.phone}`} rel="noreferrer" role="menuitem" size="sm" target="_blank" variant="secondary">WhatsApp</ButtonLink> : null}
                             <ButtonLink href={mission.href} role="menuitem" size="sm" variant="secondary">{mission.kind === "cliente" ? "Ficha 360°" : mission.actionLabel}</ButtonLink>
-                            <Button
+                            {mission.kind === "cliente" || canRejectQuotes ? <Button
                               className="text-[#b42318]"
                               onClick={() => {
                                 setDismissError(null);
@@ -203,8 +205,8 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
                               type="button"
                               variant="secondary"
                             >
-                              Eliminar recontacto
-                            </Button>
+                              {mission.kind === "presupuesto" ? "Rechazar presupuesto" : "Eliminar recontacto"}
+                            </Button> : null}
                           </div>
                         ) : null}
                       </div>
@@ -239,20 +241,20 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
       </Card>}
       {dismissMission ? (
         <div aria-labelledby="dismiss-recontact-title" aria-modal="true" className="fixed inset-0 z-[90] grid place-items-center p-4" role="dialog">
-          <button aria-label="Cerrar eliminación de recontacto" className="absolute inset-0 bg-[#0f172a]/45" onClick={() => setDismissMission(null)} type="button" />
+          <button aria-label={rejectingQuote ? "Cerrar rechazo del presupuesto" : "Cerrar eliminación de recontacto"} className="absolute inset-0 bg-[#0f172a]/45" onClick={() => setDismissMission(null)} type="button" />
           <Card className="relative z-10 grid w-full max-w-lg gap-5 p-5 sm:p-6">
             <div>
-              <h2 className="text-xl font-black text-[#0f172a]" id="dismiss-recontact-title">Eliminar recontacto</h2>
-              <p className="mt-1 text-sm font-medium text-[#64748b]">{dismissMission.kind === "presupuesto" ? "Cerrá esta oportunidad para que deje de acumularse en la bandeja. El presupuesto y su historial se conservan." : `Indicá por qué ${dismissMission.title.toLocaleLowerCase("es")} ya no debe aparecer en este ciclo.`}</p>
+              <h2 className="text-xl font-black text-[#0f172a]" id="dismiss-recontact-title">{rejectingQuote ? "Rechazar presupuesto" : "Eliminar recontacto"}</h2>
+              <p className="mt-1 text-sm font-medium text-[#64748b]">{rejectingQuote ? "El presupuesto pasará a Rechazado de forma definitiva." : `Indicá por qué ${dismissMission.title.toLocaleLowerCase("es")} ya no debe aparecer en este ciclo.`}</p>
             </div>
             <form action={submitRecontactDismissal} className="grid gap-4">
               <input name="missionKey" type="hidden" value={dismissMission.id} />
               <input name="entityId" type="hidden" value={dismissMission.entityId} />
               <input name="customerId" type="hidden" value={dismissMission.entityId} />
-              {dismissMission.kind === "presupuesto" ? (
+              {rejectingQuote ? (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
                   <strong className="block">El cliente rechazó el presupuesto</strong>
-                  <span className="mt-1 block text-xs leading-relaxed">Se elimina únicamente el recontacto. El documento seguirá disponible en Presupuestos.</span>
+                  <span className="mt-1 block text-xs leading-relaxed">El documento y su historial seguirán disponibles en Presupuestos.</span>
                 </div>
               ) : <fieldset className="grid gap-2">
                 <legend className="mb-2 text-sm font-extrabold text-[#0f172a]">Motivo</legend>
@@ -268,7 +270,7 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
               {dismissError ? <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-800" role="alert">{dismissError}</p> : null}
               <div className="flex justify-end gap-2">
                 <Button onClick={() => setDismissMission(null)} type="button" variant="secondary">Cancelar</Button>
-                <Button type="submit">Confirmar eliminación</Button>
+                <Button type="submit">{rejectingQuote ? "Confirmar rechazo" : "Confirmar eliminación"}</Button>
               </div>
             </form>
           </Card>

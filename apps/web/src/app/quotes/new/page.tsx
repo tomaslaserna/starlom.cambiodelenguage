@@ -5,7 +5,7 @@ import { requireStaffSession } from "@/lib/auth";
 import { listVendors } from "@/lib/imports";
 import { getQuoteFormData } from "@/lib/orders";
 import { requirePagePermission } from "@/lib/page-auth";
-import { QUOTES_CREATE_PERMISSION } from "@/lib/route-auth";
+import { QUOTES_CREATE_PERMISSION, sessionCanUseCrm } from "@/lib/route-auth";
 import { createQuoteAction } from "@/app/quotes/actions";
 import { QuoteEntryFields } from "@/app/quotes/quote-entry-fields";
 import { QuoteEntryForm } from "@/app/quotes/quote-entry-form";
@@ -13,9 +13,15 @@ import { getSegmentGuide } from "@/lib/segment-guide";
 import { pricedSegmentBase } from "@/lib/segment-guide-domain";
 import { resolvePriceListName } from "@/lib/order-pricing";
 import { formatDate } from "@/lib/format";
+import { saleOrderDocument } from "@/lib/receipt-types";
+import { getSalesPipelineDocument } from "@/lib/sales-pipeline";
 import { notFound } from "next/navigation";
 
-export default async function NewQuotePage({ searchParams }: { searchParams: Promise<{base?: string}> }) {
+export default async function NewQuotePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ base?: string; customerId?: string; leadId?: string }>;
+}) {
   const session = await requireStaffSession();
   await requirePagePermission(session, [QUOTES_CREATE_PERMISSION]);
 
@@ -29,6 +35,21 @@ export default async function NewQuotePage({ searchParams }: { searchParams: Pro
   if (params.base && !base) notFound();
   const priceList = resolvePriceListName("", quoteFormData.priceLists);
   const selection = base ? pricedSegmentBase(base, quoteFormData.products, priceList) : null;
+  const clients = await filterCustomerAccess(session, quoteFormData.clients);
+  const customer = clients.find(({ id }) => id === params.customerId);
+  const lead = !customer && typeof params.leadId === "string" && await sessionCanUseCrm(session)
+    ? await getSalesPipelineDocument(session, "lead", params.leadId)
+    : null;
+  const initialValues = selection || customer || lead ? {
+    customerId: customer?.id ?? "",
+    customerName: lead?.accountName,
+    customerPhone: lead?.phone ?? undefined,
+    desiredDocument: customer ? saleOrderDocument(customer.receiptType) ?? "remito" : undefined,
+    validityDays: "15",
+    priceListOverride: selection ? priceList : "",
+    assignedSellerId: selection ? session.userId : undefined,
+    lines: selection?.lines ?? [],
+  } : undefined;
 
   return (
     <ModulePage active="sales" description="Carga ordenada de un nuevo presupuesto." session={session} title="Nuevo presupuesto">
@@ -50,14 +71,11 @@ export default async function NewQuotePage({ searchParams }: { searchParams: Pro
           <QuoteEntryForm action={createQuoteAction} className="grid gap-4 p-4">
             <input name="returnTo" type="hidden" value="/quotes?created=1" />
             <QuoteEntryFields
-              clients={await filterCustomerAccess(session, quoteFormData.clients)}
+              clients={clients}
               priceLists={quoteFormData.priceLists}
               products={quoteFormData.products}
               vendors={vendors}
-              initialValues={base && selection ? {
-                customerId: "", validityDays: "15", priceListOverride: priceList,
-                assignedSellerId: session.userId, lines: selection.lines,
-              } : undefined}
+              initialValues={initialValues}
             />
           </QuoteEntryForm>
         </Card>

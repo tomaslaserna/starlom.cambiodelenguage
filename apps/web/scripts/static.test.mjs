@@ -811,10 +811,10 @@ test("Cash flow exposes 7/15/30 horizons and a calendar view", () => {
 test("customer follow-up feeds recompra and reactivacion missions in Motor de ventas", () => {
   const messages = read("apps/web/src/lib/customer-follow-up.ts");
   assert.match(messages, /export async function getCustomerFollowUp/);
-  assert.match(messages, /customerId: customer\.id/);
+  assert.match(messages, /customerId: customer\.client_id/);
   assert.match(messages, /expectedNextPurchase/);
-  assert.match(messages, /groups\.riesgo/);
-  assert.match(messages, /groups\.perdido/);
+  assert.match(messages, /groups\[customer\.state\]/);
+  assert.match(messages, /\["contactar", "riesgo", "perdido"\]/);
 
   const followUpActions = read("apps/web/src/app/customers/follow-up/actions.ts");
   assert.match(followUpActions, /createCustomerFollowUpTaskAction/);

@@ -271,6 +271,22 @@ export async function findLeadDuplicatesWithClient(
   }));
 }
 
+async function recordLeadStageChange(
+  session: AuthSession,
+  lead: Lead,
+  nextStage: LeadStage,
+  client: PoolClient,
+) {
+  if (lead.stage === nextStage) return;
+  await client.query(
+    `INSERT INTO audit_log (empresa_id, actor_id, action, entity_table, entity_id, old_data, new_data, created_at)
+     SELECT $1, $2::uuid, 'crm.lead.stage_changed', 'crm_leads', id::text,
+            jsonb_build_object('stage', $4::text), jsonb_build_object('stage', $5::text), updated_at
+       FROM crm_leads WHERE empresa_id = $1 AND id = $3::uuid`,
+    [session.companyId, session.userId, lead.id, lead.stage, nextStage],
+  );
+}
+
 export async function moveLeadStage(
   session: AuthSession,
   id: string,
@@ -281,19 +297,45 @@ export async function moveLeadStage(
     stage === "descartado";
   if (!allowed) throw new ApiError(400, "Etapa inválida");
   await withCompanyContext(session.companyId, async (client) => {
-    await getScopedLead(session, id, client);
+    const lead = await getScopedLead(session, id, client);
+    if (lead.stage === stage) return;
     await client.query(
-      `UPDATE crm_leads SET stage = $1, updated_at = now() WHERE id = $2::uuid AND empresa_id = $3`,
+      `UPDATE crm_leads
+          SET stage = $1, updated_at = statement_timestamp(),
+              next_followup = CASE WHEN stage IN ('descartado', 'convertido') THEN NULL ELSE next_followup END
+        WHERE id = $2::uuid AND empresa_id = $3`,
       [stage, id, session.companyId],
     );
+    await recordLeadStageChange(session, lead, stage, client);
   });
 }
 
 export async function discardLead(
   session: AuthSession,
   id: string,
+  reason?: string,
 ): Promise<void> {
-  await moveLeadStage(session, id, "descartado");
+  if (reason === undefined) return moveLeadStage(session, id, "descartado");
+
+  await withCompanyContext(session.companyId, async (client) => {
+    const lead = await getScopedLead(session, id, client);
+    if (lead.stage === "descartado") return;
+    if (lead.stage === "convertido") throw new ApiError(409, "El prospecto ya fue convertido");
+
+    await client.query(
+      `UPDATE crm_leads
+          SET stage = 'descartado', next_followup = NULL, updated_at = statement_timestamp()
+        WHERE id = $1::uuid AND empresa_id = $2`,
+      [id, session.companyId],
+    );
+    await client.query(
+      `INSERT INTO crm_sales_activities
+         (empresa_id, seller_id, lead_id, activity_type, outcome, source_bucket, notes, occurred_at)
+       VALUES ($1, $2::uuid, $3::uuid, 'seguimiento', 'no_interesado', 'lead', $4, statement_timestamp())`,
+      [session.companyId, session.userId, id, reason],
+    );
+    await recordLeadStageChange(session, lead, "descartado", client);
+  });
 }
 
 export async function recordLeadContact(
@@ -312,13 +354,13 @@ export async function recordLeadContact(
           SET stage = $6,
               next_followup = $1::date,
               notes = CASE WHEN $2 = '' THEN notes ELSE CONCAT_WS(E'\\n', NULLIF(notes, ''), $2) END,
-              updated_at = now()
+              updated_at = statement_timestamp()
         WHERE id = $3::uuid AND empresa_id = $4
-        RETURNING id
+        RETURNING id, updated_at
      )
      INSERT INTO crm_sales_activities
-       (empresa_id, seller_id, lead_id, activity_type, outcome, source_bucket, notes, next_followup)
-     SELECT $4, $5::uuid, id, 'seguimiento', $7, 'lead', $2, $1::date
+       (empresa_id, seller_id, lead_id, activity_type, outcome, source_bucket, notes, next_followup, occurred_at)
+     SELECT $4, $5::uuid, id, 'seguimiento', $7, 'lead', $2, $1::date, updated_at
        FROM updated`,
       [
         nextFollowup,
@@ -330,6 +372,7 @@ export async function recordLeadContact(
         outcome,
       ],
     );
+    await recordLeadStageChange(session, lead, nextStage, client);
   });
 }
 
@@ -345,7 +388,8 @@ export async function scheduleLeadReminder(
       `UPDATE crm_leads
         SET next_followup = $1::date,
             notes = CASE WHEN $2 = '' THEN notes ELSE CONCAT_WS(E'\\n', NULLIF(notes, ''), $2) END,
-            updated_at = now()
+            -- Legacy closed leads rely on this timestamp for their approximate closing day.
+            updated_at = CASE WHEN stage IN ('convertido', 'descartado') THEN updated_at ELSE now() END
       WHERE id = $3::uuid AND empresa_id = $4`,
       [nextFollowup, notes, id, session.companyId],
     );
@@ -367,9 +411,10 @@ export async function convertLeadToClient(
       tx,
     );
     await tx.query(
-      `UPDATE crm_leads SET stage='convertido',converted_client_id=$1::uuid,updated_at=now() WHERE id=$2::uuid AND empresa_id=$3`,
+      `UPDATE crm_leads SET stage='convertido',converted_client_id=$1::uuid,updated_at=statement_timestamp() WHERE id=$2::uuid AND empresa_id=$3`,
       [customer.id, id, session.companyId],
     );
+    await recordLeadStageChange(session, lead, "convertido", tx);
     return { clientId: customer.id };
   });
 }

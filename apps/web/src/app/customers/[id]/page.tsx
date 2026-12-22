@@ -24,8 +24,7 @@ import { getCustomer } from "@/lib/catalog-management";
 import { listClientOptions } from "@/lib/catalog";
 import { getCustomerPurchaseHistory } from "@/lib/customer-detail";
 import { formatCurrency, formatDate } from "@/lib/format";
-import { getCustomerDatabaseActivity, customerActivityStatus } from "@/lib/customer-database-stats";
-import { CUSTOMER_COMMERCIAL_LABELS } from "@/lib/customer-rhythm";
+import { getCustomerDatabaseActivity, customerActivityStatus, CUSTOMER_ACTIVITY_LABELS } from "@/lib/customer-database-stats";
 import { listVendors } from "@/lib/imports";
 import { listPriceLists } from "@/lib/pricing";
 import { requirePagePermission } from "@/lib/page-auth";
@@ -163,8 +162,7 @@ export default async function CustomerDetailPage({ params, searchParams, crmMode
             <CardContent className="pt-2">
               {line("Lista de precios", customer.priceList)}
               {line("Cartera", customer.portfolio === "minorista" ? "Minoristas" : "Mayoristas")}
-              {line("Actividad automática", !activity || activity.state === "sin_historial" ? "Sin ritmo suficiente" : customerActivityStatus(activity.state) === "activo" ? "Activo" : "Inactivo")}
-              {line("Estado comercial automático", activity ? CUSTOMER_COMMERCIAL_LABELS[activity.state] : "Sin datos")}
+              {line("Estado", activity ? CUSTOMER_ACTIVITY_LABELS[customerActivityStatus(activity.state)] : "Sin datos")}
               {activity ? line("Última compra entregada", formatDate(activity.lastPurchase, "Sin compras")) : null}
               {activity?.averageDays != null ? line("Ritmo de compra", `Cada ${activity.averageDays} días`) : null}
               {activity?.delayDays != null ? line("Atraso de recompra", `${Math.max(0, activity.delayDays)} días`) : null}
