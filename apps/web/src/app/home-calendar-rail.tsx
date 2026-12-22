@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button, Card, Input, StatusBadge, cn } from "@/components/ui";
 import type { CalendarActivity, CalendarActivityView } from "@/lib/calendar-activities";
 
@@ -58,13 +58,6 @@ export function HomeCalendarRail({
   const [message, setMessage] = useState("");
   const [noteId, setNoteId] = useState<string | null>(null);
   const [completionNote, setCompletionNote] = useState("");
-
-  useEffect(() => {
-    setItems(activities);
-    setMessage("");
-    setNoteId(null);
-    setCompletionNote("");
-  }, [activities, view]);
 
   async function complete(activity: CalendarActivity, note?: string) {
     if (activity.requiresCompletionNote && !note?.trim()) {
