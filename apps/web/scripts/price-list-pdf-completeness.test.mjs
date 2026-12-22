@@ -32,7 +32,7 @@ function emittedText(buffer) {
   return parts.join("\n");
 }
 
-for (const sizes of [[6, 21, 1, 2, 3], [1], [120, 6]]) {
+for (const sizes of [[6, 21, 1, 2, 3], [1], [33], [120, 6]]) {
   test(`price-list PDF retains every product and matching amount across groups ${sizes}`, async () => {
     const expected = [];
     let index = 0;
@@ -46,7 +46,8 @@ for (const sizes of [[6, 21, 1, 2, 3], [1], [120, 6]]) {
           return [`CODE_${id}`, `PRODUCT_${id}`, `PACK_${id}`, `AMOUNT_${id}`];
         });
         pdf.catalogTable([{ label: "Codigo", width: 74 }, { label: "Producto", width: 208 },
-          { label: "Presentacion", width: 96 }, { label: "Precio", width: 126, align: "right" }], rows);
+          { label: "Presentacion", width: 96 }, { label: "Precio", width: 126, align: "right" }], rows,
+          { density: sizes.length === 1 && sizes[0] === 33 ? "compact" : "standard" });
       }
     });
     const text = emittedText(file.buffer);
