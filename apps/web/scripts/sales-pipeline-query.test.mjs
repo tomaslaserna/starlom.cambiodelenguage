@@ -55,7 +55,7 @@ function loadPipeline(entry = "sales-pipeline", actionSession = ana) {
       sessionCanUseCrm: async (session) => session.crmRead !== false,
     },
     // These imports aren't involved in the read or quote rejection paths.
-    "catalog-management": {},
+    "catalog-management": { createCustomerWithClient: async () => ({ id: id(11) }) },
     "prospect-base": {},
     "customer-accounts": {},
     "customer-follow-up": {},
@@ -554,6 +554,8 @@ test("a later reminder keeps an audited lead loss in its original Buenos Aires r
   try {
     await discardPipelineLead(bruno, { leadId: id(83), reason: "Cerró el local" });
     await db.query("UPDATE crm_sales_activities SET occurred_at = '2027-01-01 02:58Z' WHERE lead_id = $1", [id(83)]);
+    // Exercise the historical activity-only fallback even after stage auditing was introduced.
+    await db.query("DELETE FROM audit_log WHERE entity_id = $1", [id(83)]);
     await db.query("UPDATE crm_leads SET assigned_seller = 'Ana' WHERE id = $1", [id(83)]);
     await scheduleLeadReminder(ana, id(83), "2027-01-10", "Revisar datos de contacto");
     await db.query("UPDATE crm_leads SET updated_at = '2027-01-02 12:00Z' WHERE id = $1", [id(83)]);
@@ -596,8 +598,10 @@ test("a legacy CRM discard after reopening does not inherit the previous loss ac
     await discardPipelineLead(ana, { leadId: id(84), reason: "Primera pérdida" });
     await db.query("UPDATE crm_sales_activities SET occurred_at = '2027-01-01 02:58Z' WHERE lead_id = $1", [id(84)]);
     await moveLeadStage(ana, id(84), "interesado");
-    await db.query("UPDATE audit_log SET created_at = '2027-01-01 13:00Z' WHERE empresa_id = 1 AND entity_id = $1", [id(84)]);
+    await db.query("UPDATE audit_log SET created_at = '2027-01-01 13:00Z' WHERE empresa_id = 1 AND entity_id = $1 AND new_data->>'stage' = 'interesado'", [id(84)]);
     await discardLead(ana, id(84));
+    // A historical database retained the reopening, but had no audit on entry to discard.
+    await db.query("DELETE FROM audit_log WHERE entity_id = $1 AND new_data->>'stage' = 'descartado'", [id(84)]);
     await db.query("UPDATE crm_leads SET updated_at = '2027-01-02 12:00Z' WHERE id = $1", [id(84)]);
 
     const before = await getSalesPipeline(ana, december);
@@ -639,6 +643,7 @@ for (const [outcome, leadNumber] of [["interesado", 85], ["pedido_probable", 86]
       // Before stage changes were audited, CRM persisted only the contact activity.
       await db.query("DELETE FROM audit_log WHERE empresa_id = 1 AND entity_id = $1", [leadId]);
       await discardLead(ana, leadId);
+      await db.query("DELETE FROM audit_log WHERE empresa_id = 1 AND entity_id = $1", [leadId]);
       await db.query("UPDATE crm_leads SET updated_at = '2027-01-02 12:00Z' WHERE id = $1", [leadId]);
 
       const before = await getSalesPipeline(ana, december);
@@ -717,5 +722,185 @@ test("quote rejection action requires both CRM and quote cancellation permission
       DELETE FROM sales_mission_completions WHERE entity_id IN ('${id(83)}', '${id(84)}', '${id(85)}');
       DELETE FROM quotes WHERE id IN ('${id(83)}', '${id(84)}', '${id(85)}');
     `);
+  }
+});
+
+test("a direct sale replaces lead 22 only when the viewer can read the sale", async () => {
+  const { getSalesPipeline } = loadPipeline();
+  const before = await getSalesPipeline(ana, december);
+  await db.query(`INSERT INTO sales (id, empresa_id, client_id, seller_id, total_amount, sale_date, status, order_status)
+    VALUES ($1, 1, $2, $3, 321, '2026-12-20', 'entregado', 'entregado')`, [id(90), id(11), ana.userId]);
+  try {
+    const result = await getSalesPipeline(ana, december);
+    assert.equal(result.metrics.wonCount, before.metrics.wonCount);
+    assert.equal(result.metrics.wonAmount, before.metrics.wonAmount + 321);
+    assert.equal(document(result, 90).leadId, id(22));
+    assert.equal(document(result, 22), undefined);
+    assert.equal(result.metrics.leadConversion, 1);
+    assert.equal(result.conversionDetails.lead[0].primary.documentId, id(22));
+    const restricted = await getSalesPipeline({ ...ana, salesRead: false }, december);
+    assert.equal(document(restricted, 22).value, null);
+    assert.equal(document(restricted, 90), undefined);
+  } finally {
+    await db.query("DELETE FROM sales WHERE id = $1", [id(90)]);
+  }
+});
+
+test("P-CREADOR stays with Bruno after rejection for both sellers' loss and conversion metrics", async () => {
+  const { getSalesPipeline } = loadPipeline();
+  const read = (seller) => getSalesPipeline(admin, { ...december, sellerId: seller.userId });
+  const before = await read(bruno);
+  const creator = await read(ana);
+  assert.equal(document(before, 33).leadId, id(21));
+  await db.query("UPDATE quotes SET status = 'rechazada', updated_at = '2026-12-22 12:00-03' WHERE id = $1", [id(33)]);
+  try {
+    const after = await read(bruno);
+    assert.equal(document(after, 33)?.responsibleId, bruno.userId);
+    assert.equal(document(after, 21).stage, "sin_contactar");
+    assert.equal(after.metrics.openCount, before.metrics.openCount);
+    assert.equal(after.metrics.openAmount, before.metrics.openAmount - 50);
+    assert.equal(after.metrics.lostCount, before.metrics.lostCount + 1);
+    assert.equal(after.metrics.lostAmount, before.metrics.lostAmount + 50);
+    assert.equal(after.metrics.quoteConversion, 0.5);
+    assert.equal(after.conversionDetails.quote.find(({ primary }) => primary.documentId === id(33)).responsibleId, bruno.userId);
+    const other = await read(ana);
+    assert.deepEqual(other.metrics, creator.metrics);
+    assert.deepEqual(other.conversionDetails, creator.conversionDetails);
+    assert.equal(document(await getSalesPipeline(ana, december), 33).responsibleId, ana.userId);
+  } finally {
+    await db.query("UPDATE quotes SET status = 'pendiente', updated_at = created_at WHERE id = $1", [id(33)]);
+  }
+});
+
+test("old pending quotes need their own resumed follow-up without a subsequent purchase", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-22T15:00:00Z") });
+  const { getSalesPipeline } = loadPipeline();
+  const before = await getSalesPipeline(admin, december);
+  await db.exec(`
+    INSERT INTO quotes (id, empresa_id, client_name, client_id, total_amount, status, created_at, validity_days)
+    VALUES ('${id(91)}', 1, 'Prospecto legado', NULL, 1000, 'pendiente', '2026-09-01 10:00-03', 9),
+           ('${id(92)}', 1, 'Cliente de Ana', '${id(11)}', 500, 'pendiente', '2026-09-01 10:00-03', 9);
+    INSERT INTO sales_mission_completions (empresa_id, seller_id, entity_id, mission_kind, mission_key, completed_at, next_followup_on, resolution)
+    VALUES (1, '${id(1)}', '${id(11)}', 'cliente', 'client-${id(11)}', '2026-12-20', '2027-01-30', 'completed'),
+           (2, '${id(1)}', '${id(91)}', 'presupuesto', 'quote-${id(91)}', '2026-12-20', '2027-01-30', 'completed');
+  `);
+  try {
+    const archived = await getSalesPipeline(admin, december);
+    assert.equal(archived.metrics.openAmount, before.metrics.openAmount);
+    assert.equal(document(archived, 20).stage, "conversacion");
+    assert.equal(document(archived, 92), undefined);
+    await db.exec(`INSERT INTO sales_mission_completions (empresa_id, seller_id, customer_id, entity_id, mission_kind, mission_key, completed_at, next_followup_on, resolution)
+      VALUES (1, '${id(1)}', NULL, '${id(91)}', 'presupuesto', 'quote-${id(91)}', '2026-12-10', '2026-12-22', 'completed'),
+             (1, '${id(1)}', '${id(11)}', '${id(92)}', 'presupuesto', 'quote-${id(92)}', '2026-12-10', '2027-01-03', 'completed')`);
+    const resumed = await getSalesPipeline(admin, december);
+    assert.equal(resumed.metrics.openAmount, before.metrics.openAmount + 1500);
+    assert.equal(document(resumed, 91).leadId, id(20));
+    assert.equal(document(resumed, 92).nextFollowupOn, "2027-01-03");
+    await db.query(`INSERT INTO sales (id, empresa_id, client_id, seller_id, total_amount, sale_date, created_at, status, order_status)
+      VALUES ($1, 1, $2, $3, 321, '2026-12-20', '2026-12-20', 'entregado', 'entregado')`, [id(93), id(11), ana.userId]);
+    assert.equal(document(await getSalesPipeline(admin, december), 92), undefined);
+  } finally {
+    await db.exec(`DELETE FROM sales WHERE id = '${id(93)}';
+      DELETE FROM quotes WHERE id IN ('${id(91)}', '${id(92)}');
+      DELETE FROM sales_mission_completions WHERE entity_id IN ('${id(91)}', '${id(92)}', '${id(11)}');`);
+  }
+});
+
+test("a later customer mission cannot postpone quote 30's overdue follow-up", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-23T15:00:00Z") });
+  const { getSalesPipeline } = loadPipeline();
+  await db.query(`INSERT INTO sales_mission_completions (id, empresa_id, seller_id, entity_id, mission_kind, mission_key, completed_at, next_followup_on, resolution)
+    VALUES ($1, 1, $2, $3, 'cliente', $4, '2026-12-21', '2027-01-30', 'completed')`, [id(94), ana.userId, id(10), `client-${id(10)}`]);
+  try {
+    const quote = document(await getSalesPipeline(ana, december), 30);
+    assert.equal(quote.nextFollowupOn, "2026-12-22");
+    assert.equal(quote.overdue, true);
+  } finally {
+    await db.query("DELETE FROM sales_mission_completions WHERE id = $1", [id(94)]);
+  }
+});
+
+for (const [stage, n] of [["convertido", 95], ["descartado", 96]]) {
+  test(`a reminder after the CRM transition to ${stage} cannot move the closure into January`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-10T15:00:00Z") });
+    const { getSalesPipeline } = loadPipeline();
+    const { convertLeadToClient, discardLead, scheduleLeadReminder } = loadPipeline("leads");
+    const key = id(n);
+    await db.query(`INSERT INTO crm_leads (id, empresa_id, assigned_seller, name, stage, created_at)
+      VALUES ($1, 1, 'Ana', 'Nuevo cierre', 'contactado', '2026-12-01')`, [key]);
+    try {
+      const close = () => stage === "convertido" ? convertLeadToClient(ana, key, "A") : discardLead(ana, key);
+      await close();
+      await close();
+      const audit = await db.query(`UPDATE audit_log SET created_at = '2027-01-01 02:30Z'
+        WHERE empresa_id = 1 AND entity_id = $1 AND action = 'crm.lead.stage_changed'
+        RETURNING old_data->>'stage' AS previous, new_data->>'stage' AS current`, [key]);
+      await scheduleLeadReminder(ana, key, "2027-01-30", "Revisar");
+      await db.query("UPDATE crm_leads SET updated_at = '2027-01-05 12:00Z' WHERE id = $1", [key]);
+      const decemberClose = document(await getSalesPipeline(ana, december), n);
+      assert.equal(decemberClose?.primary.closedAt, "2026-12-31");
+      assert.equal(decemberClose.approximateAge, false);
+      assert.equal(decemberClose.ageDays, 10);
+      assert.equal(document(await getSalesPipeline(ana, january), n), undefined);
+      assert.deepEqual(audit.rows, [{ previous: "contactado", current: stage }]);
+    } finally {
+      await db.query("DELETE FROM audit_log WHERE entity_id = $1", [key]);
+      await db.query("DELETE FROM crm_leads WHERE id = $1", [key]);
+    }
+  });
+}
+
+test("reopening bounds contact age and reminders until a new contact is recorded", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-10T15:00:00Z") });
+  const { discardPipelineLead, getSalesPipeline } = loadPipeline();
+  const { moveLeadStage, recordLeadContact } = loadPipeline("leads");
+  const key = id(97);
+  await db.exec(`INSERT INTO crm_leads (id, empresa_id, assigned_seller, name, stage, created_at)
+    VALUES ('${key}', 1, 'Ana', 'Prospecto reabierto', 'contactado', '2026-12-01');
+    INSERT INTO crm_sales_activities (empresa_id, seller_id, lead_id, activity_type, outcome, occurred_at, next_followup, source_bucket)
+    VALUES (1, '${ana.userId}', '${key}', 'seguimiento', 'contactado', '2026-12-20', '2026-12-29', 'lead');
+    INSERT INTO sales_mission_completions (empresa_id, seller_id, entity_id, mission_kind, mission_key, completed_at, next_followup_on, resolution)
+    VALUES (1, '${ana.userId}', '${key}', 'lead', 'lead-${key}', '2026-12-21', '2026-12-29', 'completed');`);
+  try {
+    await discardPipelineLead(ana, { leadId: key, reason: "Pausa" });
+    await db.query("UPDATE crm_sales_activities SET occurred_at = '2026-12-22 12:00Z' WHERE lead_id = $1 AND outcome = 'no_interesado'", [key]);
+    await moveLeadStage(ana, key, "contactado");
+    await db.query(`UPDATE audit_log SET created_at = CASE WHEN new_data->>'stage' = 'descartado' THEN '2026-12-22 12:00Z'::timestamptz
+      ELSE '2027-01-05 12:00Z'::timestamptz END WHERE entity_id = $1`, [key]);
+    const reopened = document(await getSalesPipeline(ana, january), 97);
+    assert.equal(reopened.primary.stageChangedAt, "2027-01-05");
+    assert.equal(reopened.approximateAge, false);
+    assert.equal(reopened.ageDays, 5);
+    assert.equal(reopened.nextFollowupOn, null);
+    await recordLeadContact(ana, key, "2027-01-20", "Conversamos", "contactado");
+    await db.query("UPDATE crm_sales_activities SET occurred_at = '2027-01-07 12:00Z' WHERE lead_id = $1 AND notes = 'Conversamos'", [key]);
+    const contacted = document(await getSalesPipeline(ana, january), 97);
+    assert.equal(contacted.primary.stageChangedAt, "2027-01-07");
+    assert.equal(contacted.nextFollowupOn, "2027-01-20");
+  } finally {
+    await db.query("DELETE FROM audit_log WHERE entity_id = $1", [key]);
+    await db.query("DELETE FROM sales_mission_completions WHERE entity_id = $1", [key]);
+    await db.query("DELETE FROM crm_sales_activities WHERE lead_id = $1", [key]);
+    await db.query("DELETE FROM crm_leads WHERE id = $1", [key]);
+  }
+});
+
+test("a reminder preserves the approximate closing day of legacy converted lead 22 and discard 23", async () => {
+  const { getSalesPipeline } = loadPipeline();
+  const { scheduleLeadReminder } = loadPipeline("leads");
+  for (const [n, date] of [[22, "2026-12-20"], [23, "2026-11-30"]]) {
+    const key = id(n);
+    const original = await db.query("SELECT updated_at::text FROM crm_leads WHERE id = $1", [key]);
+    try {
+      await scheduleLeadReminder(ana, key, "2027-01-30", "Revisar datos");
+      const result = await getSalesPipeline(ana, { from: date, to: date });
+      const legacy = document(result, n);
+      assert.equal(legacy?.primary.closedAt, date);
+      assert.equal(legacy.approximateAge, true);
+      assert.deepEqual((await db.query("SELECT action FROM audit_log WHERE entity_id = $1", [key])).rows, []);
+    } finally {
+      await db.query("UPDATE crm_leads SET updated_at = $2, next_followup = NULL, notes = NULL WHERE id = $1",
+        [key, original.rows[0].updated_at]);
+    }
   }
 });

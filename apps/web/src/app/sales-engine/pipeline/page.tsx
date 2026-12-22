@@ -36,7 +36,7 @@ export default async function SalesPipelinePage({
       session={session}
       title="Embudo comercial"
     >
-      <SalesPipelineBoard data={data} detail={detail} permissions={{ canCreateQuote, canRejectQuote, canReadCustomer }} />
+      <SalesPipelineBoard data={data} detail={detail} page={params.page} permissions={{ canCreateQuote, canRejectQuote, canReadCustomer }} />
     </ModulePage>
   );
 }

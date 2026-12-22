@@ -4,6 +4,7 @@ import { reportRange } from "@/lib/administration-report-domain";
 import { ApiError } from "@/lib/api-response";
 import type { AuthSession } from "@/lib/auth";
 import { sellerCandidates } from "@/lib/crm";
+import { SALES_ENGINE_ROLLOUT_DATE } from "@/lib/crm-missions";
 import { customerAccessIds } from "@/lib/customer-access";
 import { queryWithCompanyContext } from "@/lib/db";
 import { discardLead } from "@/lib/leads";
@@ -134,6 +135,7 @@ type PipelineRow = {
   lead_stage: SalesPipelineSignal["leadStage"];
   quote_status: SalesPipelineSignal["quoteStatus"];
   quote_expires_on: string | null;
+  resumed_quote: boolean;
   amount: string | null;
   created_at: string | null;
   stage_changed_at: string | null;
@@ -188,9 +190,16 @@ profile_aliases AS (
 quote_rejections AS (
   ${QUOTE_REJECTIONS_SQL}
 ),
+visible_followups AS NOT MATERIALIZED (
+  SELECT m.id, m.entity_id, m.mission_kind, m.completed_at, m.next_followup_on
+    FROM sales_mission_completions m
+   WHERE m.empresa_id = $1 AND ($2::uuid[] IS NULL OR m.seller_id = $3)
+     AND m.resolution <> 'service_rejected' AND m.next_followup_on IS NOT NULL
+),
 visible_quotes AS NOT MATERIALIZED (
   SELECT q.id, q.client_id, q.seller_id, q.created_by_profile_id, q.converted_order_id,
-         ${QUOTE_STATUS_SQL} AS status, q.quote_number, q.client_name, q.client_phone, q.validity_days, q.total_amount,
+         ${QUOTE_STATUS_SQL} AS status, q.quote_number, q.client_name, q.client_phone, q.total_amount,
+         (q.created_at AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date + q.validity_days::integer AS expires_on,
          q.created_at, q.approved_at, rejection.rejected_at,
          CASE q.status
            WHEN 'aceptada' THEN q.approved_at
@@ -214,7 +223,11 @@ visible_sales AS NOT MATERIALIZED (
 period_quotes AS (
   SELECT q.id, q.status, q.converted_order_id
     FROM visible_quotes q, period
-   WHERE q.status = 'pendiente' OR (q.close_time >= period.from_time AND q.close_time < period.end_time)
+   WHERE (q.status = 'pendiente' AND (
+            q.expires_on IS NULL OR q.expires_on >= LEAST($8::date, '${SALES_ENGINE_ROLLOUT_DATE}'::date)
+            OR q.id IN (SELECT entity_id FROM visible_followups WHERE mission_kind = 'presupuesto')
+         ))
+      OR (q.close_time >= period.from_time AND q.close_time < period.end_time)
 ),
 period_sales AS (
   SELECT s.id FROM visible_sales s, period
@@ -238,40 +251,55 @@ quote_sale_links AS (
    WHERE q.status = 'aceptada' AND q.converted_order_id IS NOT NULL
    ORDER BY q.converted_order_id, q.approved_at DESC NULLS LAST, q.id
 ),
-lead_reopenings AS (
-  SELECT entity_id AS lead_id, MAX(created_at) AS reopened_at
+lead_transitions AS (
+  SELECT entity_id AS lead_id,
+         MAX(created_at) FILTER (WHERE new_data->>'stage' = 'convertido') AS converted_at,
+         MAX(created_at) FILTER (WHERE new_data->>'stage' = 'descartado') AS discarded_at,
+         MAX(created_at) FILTER (WHERE new_data->>'stage' IN ('nuevo', 'contactado', 'interesado')) AS activated_at,
+         MAX(created_at) FILTER (
+           WHERE old_data->>'stage' IN ('descartado', 'convertido')
+             AND new_data->>'stage' IN ('nuevo', 'contactado', 'interesado')
+         ) AS reopened_at
     FROM audit_log
    WHERE empresa_id = $1 AND entity_table = 'crm_leads' AND action = 'crm.lead.stage_changed'
-     AND old_data->>'stage' = 'descartado' AND new_data->>'stage' <> 'descartado'
+     AND old_data->>'stage' <> new_data->>'stage'
    GROUP BY entity_id
 ),
+legacy_lead_events AS (
+  -- Before stage auditing, a discard with a reason and contacts that reopened a
+  -- prospect were recorded only in CRM activities.
+  SELECT lead_id,
+         MAX(occurred_at) FILTER (
+           WHERE outcome = 'no_interesado' AND next_followup IS NULL AND NULLIF(BTRIM(notes), '') IS NOT NULL
+         ) AS discarded_at,
+         MAX(occurred_at) FILTER (WHERE outcome IN ('interesado', 'pedido_probable')) AS active_contact_at
+    FROM crm_sales_activities
+   WHERE empresa_id = $1 AND lead_id IS NOT NULL AND activity_type = 'seguimiento' AND source_bucket = 'lead'
+   GROUP BY lead_id
+),
 pipeline_leads AS (
-  SELECT l.*, loss.discarded_at, closure.close_time
+  SELECT l.*, event.stage_time, closure.close_time,
+         GREATEST(transition.reopened_at,
+           CASE WHEN legacy.active_contact_at > legacy.discarded_at THEN legacy.active_contact_at END
+         ) AS reopened_at
     FROM crm_leads l
     CROSS JOIN period
-    LEFT JOIN lead_reopenings reopening ON l.stage = 'descartado' AND reopening.lead_id = l.id::text
-    LEFT JOIN LATERAL (
-      -- Audited discards have a reason and leave no follow-up, unlike recorded contacts.
-      SELECT MAX(a.occurred_at) FILTER (
-               WHERE a.outcome = 'no_interesado' AND a.next_followup IS NULL AND NULLIF(BTRIM(a.notes), '') IS NOT NULL
-             ) AS discarded_at,
-             -- These contact outcomes set the lead to interesado even before stage changes were audited.
-             MAX(a.occurred_at) FILTER (WHERE a.outcome IN ('interesado', 'pedido_probable')) AS active_contact_at
-        FROM crm_sales_activities a
-       WHERE l.stage = 'descartado' AND a.empresa_id = l.empresa_id AND a.lead_id = l.id
-         AND a.activity_type = 'seguimiento' AND a.source_bucket = 'lead'
-    ) dates ON TRUE
+    LEFT JOIN lead_transitions transition ON transition.lead_id = l.id::text
+    LEFT JOIN legacy_lead_events legacy ON legacy.lead_id = l.id
+    CROSS JOIN LATERAL (
+      SELECT COALESCE(GREATEST(transition.activated_at, legacy.active_contact_at), '-infinity'::timestamptz) AS active_since
+    ) cycle
     CROSS JOIN LATERAL (
       SELECT CASE
-               WHEN dates.discarded_at > COALESCE(GREATEST(reopening.reopened_at, dates.active_contact_at), '-infinity'::timestamptz)
-               THEN dates.discarded_at
-             END AS discarded_at
-    ) loss
+               WHEN l.stage = 'convertido' AND transition.converted_at > cycle.active_since THEN transition.converted_at
+               WHEN l.stage = 'descartado' AND transition.discarded_at > cycle.active_since THEN transition.discarded_at
+               WHEN l.stage = 'descartado' AND legacy.discarded_at > cycle.active_since THEN legacy.discarded_at
+               WHEN l.stage = 'nuevo' THEN COALESCE(transition.activated_at, l.created_at)
+               WHEN l.stage IN ('contactado', 'interesado') THEN transition.activated_at
+             END AS stage_time
+    ) event
     CROSS JOIN LATERAL (
-      SELECT CASE l.stage
-               WHEN 'descartado' THEN COALESCE(loss.discarded_at, l.updated_at)
-               WHEN 'convertido' THEN l.updated_at
-             END AS close_time
+      SELECT CASE WHEN l.stage IN ('descartado', 'convertido') THEN COALESCE(event.stage_time, l.updated_at) END AS close_time
     ) closure
    WHERE l.empresa_id = $1
      AND ${LEAD_ACCESS_SQL}
@@ -282,33 +310,32 @@ signals AS (
   SELECT 'lead' AS source, l.id, NULL::text AS document_number, NULL::uuid AS client_id,
          l.converted_client_id, NULL::uuid AS related_quote_id, l.name AS account_name, l.phone, l.email,
          l.stage::text AS lead_stage, NULL::text AS quote_status, NULL::date AS quote_expires_on, NULL::numeric AS amount,
-         l.created_at, CASE WHEN l.stage = 'nuevo' THEN l.created_at ELSE l.discarded_at END AS stage_time,
-         l.close_time,
+         l.created_at, l.stage_time, l.close_time,
          NULL::date AS sale_date, l.next_followup AS stored_followup, l.updated_at,
          NULLIF(BTRIM(l.assigned_seller), '') AS lead_seller_name, NULL::uuid AS document_seller_id,
          NULL::text AS document_seller_name,
-         (l.stage = 'nuevo' AND l.created_at IS NOT NULL) OR l.discarded_at IS NOT NULL AS reliable_stage_date
+         l.stage_time IS NOT NULL AS reliable_stage_date, l.reopened_at
     FROM pipeline_leads l
   UNION ALL
   SELECT 'quote', q.id, q.quote_number, q.client_id, NULL, NULL, q.client_name, q.client_phone, NULL,
-         NULL, q.status::text, (q.created_at AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date + q.validity_days::integer, q.total_amount,
+         NULL, q.status::text, q.expires_on, q.total_amount,
          q.created_at, COALESCE(q.close_time, q.created_at), q.close_time, NULL, NULL, NULL, NULL,
          COALESCE(q.seller_id, q.created_by_profile_id), NULL,
          CASE WHEN q.status = 'pendiente' THEN q.created_at IS NOT NULL
               ELSE q.close_time IS NOT NULL AND (q.status = 'aceptada' OR q.rejected_at IS NOT NULL)
-         END
+         END, NULL
     FROM pipeline_quotes q
   UNION ALL
   SELECT 'sale', s.id, s.sale_number, s.client_id, NULL, link.quote_id, s.client_name, NULL, NULL,
          NULL, NULL, NULL, s.total_amount, s.created_at, NULL, NULL, s.sale_date, NULL, NULL, NULL,
-         s.seller_id, NULLIF(BTRIM(s.seller_name), ''), s.sale_date IS NOT NULL
+         s.seller_id, NULLIF(BTRIM(s.seller_name), ''), s.sale_date IS NOT NULL, NULL
     FROM pipeline_sales s
     LEFT JOIN quote_sale_links link ON link.sale_id = s.id
 ),
 event_targets AS (
-  SELECT source, id FROM signals WHERE source IN ('lead', 'quote')
+  SELECT source, id, reopened_at FROM signals WHERE source IN ('lead', 'quote')
   UNION
-  SELECT 'customer', COALESCE(client_id, converted_client_id)
+  SELECT 'customer', COALESCE(client_id, converted_client_id), NULL
     FROM signals
    WHERE COALESCE(client_id, converted_client_id) IS NOT NULL
      AND ($2::uuid[] IS NULL OR COALESCE(client_id, converted_client_id) = ANY($2))
@@ -319,6 +346,7 @@ contact_events AS (
     JOIN event_targets target ON (target.source = 'lead' AND target.id = a.lead_id)
                               OR (target.source = 'customer' AND target.id = a.customer_id)
    WHERE a.empresa_id = $1 AND ($2::uuid[] IS NULL OR a.seller_id = $3)
+     AND (target.reopened_at IS NULL OR a.occurred_at >= target.reopened_at)
 ),
 latest_lead_contact AS (
   SELECT entity_id, MAX(event_time) AS contacted_at
@@ -330,11 +358,10 @@ followup_events AS (
   SELECT source, entity_id, event_id, event_time, next_followup FROM contact_events
   UNION ALL
   SELECT target.source, target.id, m.id, m.completed_at, m.next_followup_on
-    FROM sales_mission_completions m
+    FROM visible_followups m
     JOIN event_targets target ON target.id = m.entity_id
      AND m.mission_kind = CASE target.source WHEN 'quote' THEN 'presupuesto' WHEN 'customer' THEN 'cliente' ELSE 'lead' END
-   WHERE m.empresa_id = $1 AND ($2::uuid[] IS NULL OR m.seller_id = $3)
-     AND m.resolution <> 'service_rejected'
+   WHERE target.reopened_at IS NULL OR m.completed_at >= target.reopened_at
 ),
 latest_followup AS (
   SELECT DISTINCT ON (source, entity_id) source, entity_id, event_time, next_followup
@@ -349,16 +376,19 @@ SELECT s.source, s.id::text, s.document_number, s.client_id::text, s.converted_c
        COALESCE(NULLIF(BTRIM(s.email), ''), CASE WHEN $2::uuid[] IS NULL OR c.id = ANY($2) THEN c.email END) AS email,
        s.lead_stage, s.quote_status, s.quote_expires_on::text, s.amount::text,
        (s.created_at AT TIME ZONE '${BUSINESS_TIME_ZONE}')::text AS created_at,
-       COALESCE(s.sale_date, (COALESCE(s.stage_time, CASE WHEN s.lead_stage IN ('contactado', 'interesado') THEN lead_contact.contacted_at END)
+       COALESCE(s.sale_date, (GREATEST(s.stage_time, CASE WHEN s.lead_stage IN ('contactado', 'interesado') THEN lead_contact.contacted_at END)
          AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date)::text AS stage_changed_at,
        COALESCE(s.sale_date, (s.close_time AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date)::text AS closed_at,
        (CASE
          WHEN s.stored_followup IS NOT NULL AND (entity_event.event_time IS NULL OR s.updated_at > entity_event.event_time)
            THEN s.stored_followup
-         WHEN s.source = 'lead' OR COALESCE(entity_event.event_time >= customer_event.event_time, customer_event.event_time IS NULL)
-           THEN COALESCE(entity_event.next_followup, s.stored_followup)
-         ELSE customer_event.next_followup
+         WHEN s.source = 'lead' THEN COALESCE(entity_event.next_followup, s.stored_followup)
+         ELSE COALESCE(entity_event.next_followup, customer_event.next_followup)
        END)::text AS next_followup_on,
+       s.source = 'quote' AND entity_event.next_followup IS NOT NULL AND NOT EXISTS (
+         SELECT 1 FROM visible_sales purchase
+          WHERE purchase.client_id = s.client_id AND purchase.created_at > entity_event.event_time
+       ) AS resumed_quote,
        COALESCE(c.origin_seller_id, owner_alias.id)::text AS client_owner_id,
        COALESCE(owner.name, NULLIF(BTRIM(c.seller_name), '')) AS client_owner_name,
        lead_seller.id::text AS lead_seller_id, COALESCE(lead_seller.name, s.lead_seller_name) AS lead_seller_name,
@@ -400,6 +430,7 @@ function mapSignal(row: PipelineRow): SalesPipelineSignal {
     leadStage: row.lead_stage,
     quoteStatus: row.quote_status,
     quoteExpiresOn: row.quote_expires_on,
+    resumedQuote: row.resumed_quote,
     amount: amount !== null && Number.isFinite(amount) ? amount : null,
     createdAt: row.created_at ?? "",
     stageChangedAt: row.stage_changed_at,
@@ -441,7 +472,7 @@ export async function getSalesPipeline(session: AuthSession, input: SalesPipelin
   const { rows } = await queryWithCompanyContext<PipelineRow>(
     session.companyId,
     PIPELINE_SQL,
-    [...params, filters.from, filters.to, canReadSales],
+    [...params, filters.from, filters.to, canReadSales, today],
     { cache: false },
   );
   const { opportunities, metrics, sellers, conversionDetails } = buildSalesPipeline(rows.map(mapSignal), {

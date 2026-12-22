@@ -3,8 +3,9 @@ import { AppIcon, Button, ButtonLink, Card, Field, Input, PageHeader, Select, St
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
 import type { SalesPipelineFilters, SalesPipelineResult } from "@/lib/sales-pipeline";
 import type { SalesPipelineOpportunity, SalesPipelineSource, SalesPipelineStage } from "@/lib/sales-pipeline-domain";
-import { SalesPipelineActionDialog } from "./sales-pipeline-action-dialog";
+import { SalesPipelineActionButton, SalesPipelineActions } from "./sales-pipeline-action-dialog";
 
+const PAGE_SIZE = 25;
 const PIPELINE_PATH = "/sales-engine/pipeline";
 const STAGES: Record<SalesPipelineStage, { label: string; tone: "info" | "accent" | "warning" | "success" | "neutral" | "danger" }> = {
   sin_contactar: { label: "Sin contactar", tone: "neutral" },
@@ -38,12 +39,13 @@ export function normalizePipelineDetail(raw: string | string[] | undefined): Pip
   return value && Object.hasOwn(DETAILS, value) ? value as PipelineDetail : undefined;
 }
 
-function detailHref(filters: SalesPipelineFilters, detail?: PipelineDetail) {
+function detailHref(filters: SalesPipelineFilters, detail?: PipelineDetail, page = 1) {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(filters)) {
     if (value) params.set(key, value);
   }
   if (detail) params.set("detail", detail);
+  if (page > 1) params.set("page", String(page));
   return `${PIPELINE_PATH}?${params}#pipeline-detail`;
 }
 
@@ -215,9 +217,9 @@ function OpportunityCard({ opportunity, permissions, canManageLead, canAccessCus
           {customerHref ? <ButtonLink href={customerHref} prefetch={false} size="sm" variant="outline">Abrir Ficha 360</ButtonLink> : null}
           {canFollowupLead ? <ButtonLink href={`/crm/leads?lead=${encodeURIComponent(documentId)}`} prefetch={false} size="sm" variant="outline">Contactar / reprogramar</ButtonLink> : null}
           {open && source === "lead" && permissions.canCreateQuote ? <ButtonLink href={`/quotes/new?${quoteCustomer}`} prefetch={false} size="sm" variant="outline">Presupuestar</ButtonLink> : null}
-          {canFollowupQuote ? <SalesPipelineActionDialog accountName={accountName} documentId={documentId} operation="reschedule" source="quote" /> : null}
+          {canFollowupQuote ? <SalesPipelineActionButton accountName={accountName} documentId={documentId} operation="reschedule" source="quote" /> : null}
           {canFollowupLead || (canFollowupQuote && permissions.canRejectQuote) ? (
-            <SalesPipelineActionDialog accountName={accountName} documentId={documentId} operation="lose" source={source === "quote" ? "quote" : "lead"} />
+            <SalesPipelineActionButton accountName={accountName} documentId={documentId} operation="lose" source={source === "quote" ? "quote" : "lead"} />
           ) : null}
         </div>
       </Card>
@@ -225,7 +227,8 @@ function OpportunityCard({ opportunity, permissions, canManageLead, canAccessCus
   );
 }
 
-export function SalesPipelineBoard({ data, detail, permissions }: {
+export function SalesPipelineBoard({ data, detail, permissions, page }: {
+  page?: string | string[];
   data: SalesPipelineResult;
   detail?: PipelineDetail;
   permissions: BoardPermissions;
@@ -238,6 +241,10 @@ export function SalesPipelineBoard({ data, detail, permissions }: {
   if (detail === "quote-conversion") visible = conversionDetails.quote;
   if (detail === "lead-conversion") visible = conversionDetails.lead;
 
+  const requestedPage = Number(Array.isArray(page) ? page[0] : page);
+  const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  const currentPage = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? Math.min(requestedPage, pages) : 1;
+  const pageItems = visible.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
   const leadIds = new Set(data.manageableLeadIds);
   const customerIds = new Set(data.accessibleCustomerIds);
   const title = detail ? DETAILS[detail] : filters.stage ? STAGES[filters.stage].label : "Oportunidades";
@@ -249,23 +256,30 @@ export function SalesPipelineBoard({ data, detail, permissions }: {
       <PipelineStages data={data} />
       <section aria-labelledby="pipeline-detail-title" className="grid min-w-0 scroll-mt-20 gap-3" id="pipeline-detail">
         <header className="flex flex-wrap items-center justify-between gap-2">
-          <div>
+          <div className="min-w-0 [overflow-wrap:anywhere]">
             <h2 className="erp-text-title-sm font-bold" id="pipeline-detail-title">{title}</h2>
             {conversion ? <p className="erp-text-body-sm text-[color:var(--muted)]">{formatNumber(visible.length)} documentos resueltos en el período</p>
-              : <p className="erp-text-body-sm text-[color:var(--muted)]">{countLabel(visible.length)}</p>}
+              : <p className="erp-text-body-sm text-[color:var(--muted)]">
+                  {countLabel(visible.length)}
+                  {!detail && filters.stage ? <span className="tabular-nums lg:hidden"> · {formatCurrency(data.stageTotals[filters.stage]?.amount ?? 0)}</span> : null}
+                </p>}
           </div>
           {detail || filters.stage ? <ButtonLink href={detailHref({ ...filters, stage: undefined })} prefetch={false} size="sm" variant="ghost">Todas las etapas</ButtonLink> : null}
         </header>
-        {visible.length ? visible.map((opportunity) => (
-          <OpportunityCard
-            canAccessCustomer={opportunity.customerId !== null && customerIds.has(opportunity.customerId)}
-            canManageLead={opportunity.leadId !== null && leadIds.has(opportunity.leadId)}
-            conversion={conversion}
-            key={opportunity.key}
-            opportunity={opportunity}
-            permissions={permissions}
-          />
-        )) : (
+        {pageItems.length ? (
+          <SalesPipelineActions key={detailHref(filters, detail, currentPage)}>
+            {pageItems.map((opportunity) => (
+              <OpportunityCard
+                canAccessCustomer={opportunity.customerId !== null && customerIds.has(opportunity.customerId)}
+                canManageLead={opportunity.leadId !== null && leadIds.has(opportunity.leadId)}
+                conversion={conversion}
+                key={opportunity.key}
+                opportunity={opportunity}
+                permissions={permissions}
+              />
+            ))}
+          </SalesPipelineActions>
+        ) : (
           <Card className="flex items-start gap-3 p-4 sm:p-5">
             <AppIcon aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-[color:var(--muted)]" name={conversion ? "chart" : "clock"} />
             <div>
@@ -276,6 +290,13 @@ export function SalesPipelineBoard({ data, detail, permissions }: {
             </div>
           </Card>
         )}
+        {pages > 1 ? (
+          <nav aria-label="Páginas del detalle" className="flex flex-wrap items-center justify-center gap-2">
+            {currentPage > 1 ? <ButtonLink href={detailHref(filters, detail, currentPage - 1)} prefetch={false} size="sm" variant="outline">Anterior</ButtonLink> : null}
+            <span className="erp-text-body-sm tabular-nums">Página {formatNumber(currentPage)} de {formatNumber(pages)}</span>
+            {currentPage < pages ? <ButtonLink href={detailHref(filters, detail, currentPage + 1)} prefetch={false} size="sm" variant="outline">Siguiente</ButtonLink> : null}
+          </nav>
+        ) : null}
       </section>
     </div>
   );

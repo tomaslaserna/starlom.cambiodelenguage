@@ -16,6 +16,7 @@ let session;
 
 function loadModule(entry, hooks = {}) {
   const compiled = new Map();
+  let transactionClient;
   const mocks = {
     auth: {
       currentSession: async () => session,
@@ -24,15 +25,24 @@ function loadModule(entry, hooks = {}) {
       sessionNeedsIdentityValidation: () => false,
     },
     db: {
-      queryWithCompanyContext: (_companyId, sql, params) => db.query(sql, params),
+      queryWithCompanyContext: (_companyId, sql, params) => (transactionClient ?? db).query(sql, params),
       async withCompanyContext(_companyId, callback) {
         await hooks.beforeTransaction?.();
-        return db.transaction((client) => callback({
-          query(sql, params) {
-            hooks.onTransactionQuery?.(sql, params);
-            return client.query(sql, params);
-          },
-        }));
+        return db.transaction(async (client) => {
+          // PGlite has a single connection. Simulate a committed change immediately before the quote read.
+          transactionClient = client;
+          try {
+            return await callback({
+              async query(sql, params) {
+                hooks.onTransactionQuery?.(sql, params);
+                if (/FROM quotes\b/i.test(sql)) await hooks.beforeQuoteRead?.(client);
+                return client.query(sql, params);
+              },
+            });
+          } finally {
+            transactionClient = undefined;
+          }
+        });
       },
     },
     "next/cache": { revalidatePath: (path) => revalidated.push(path) },
@@ -104,6 +114,10 @@ before(async () => {
     CREATE ROLE authenticated;
     CREATE ROLE service_role;
     CREATE TABLE empresas (id bigint PRIMARY KEY);
+    CREATE TABLE audit_log (
+      actor_id uuid, empresa_id bigint, action text, entity_table text, entity_id text,
+      old_data jsonb, new_data jsonb, created_at timestamptz DEFAULT NOW()
+    );
     CREATE TABLE profiles (id uuid PRIMARY KEY);
     CREATE TABLE clients (id uuid PRIMARY KEY, empresa_id bigint, assigned_seller text);
     CREATE TABLE quotes (
@@ -137,7 +151,7 @@ beforeEach(async () => {
   session = ana;
   revalidated.length = 0;
   await db.exec(`
-    TRUNCATE crm_leads, crm_sales_activities, quotes, sales_mission_completions;
+    TRUNCATE crm_leads, crm_sales_activities, quotes, sales_mission_completions, audit_log;
     UPDATE clients SET assigned_seller = 'ANA RUIZ' WHERE id = '${id(10)}';
     INSERT INTO crm_leads (id, empresa_id, assigned_seller, name, stage, next_followup, updated_at) VALUES
       ('${id(20)}', 1, ' Ana ', 'Prospecto Ana', 'contactado', '2026-12-27', '2026-11-01'),
@@ -344,4 +358,58 @@ test("server actions return inline failures without invalidating the pipeline", 
   assert.deepEqual(revalidated, []);
   assert.equal((await lead(id(20)))[0].stage, "contactado");
   assert.equal((await quote(id(31)))[0].status, "pendiente");
+});
+
+function reschedule(quoteId) {
+  return { kind: "presupuesto", entityId: quoteId, missionKey: `quote-${quoteId}`, nextFollowupOn: "2026-12-29" };
+}
+
+test("rescheduling locks the exact company quote then the current client before writing the completion", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-22T15:00:00Z") });
+  const queries = [];
+  const { completeSalesMission } = loadModule("sales-missions", {
+    onTransactionQuery: (sql, params) => queries.push({ sql, params }),
+  });
+  await completeSalesMission(ana, reschedule(id(30)));
+  const quoteLock = queries.findIndex(({ sql }) => /FROM quotes\b[\s\S]*FOR UPDATE/i.test(sql));
+  const clientLock = queries.findIndex(({ sql }) => /FROM clients\b[\s\S]*FOR SHARE/i.test(sql));
+  const write = queries.findIndex(({ sql }) => /INSERT INTO sales_mission_completions/i.test(sql));
+  assert.ok(quoteLock >= 0 && clientLock > quoteLock && write > clientLock);
+  assert.deepEqual(queries[quoteLock].params, [id(30), 1]);
+  assert.doesNotMatch(queries[quoteLock].sql, /quote_number/i);
+  assert.equal((await quoteAudit(id(30)))[0].customer_id, id(10));
+  for (const n of [31, 32]) {
+    await assert.rejects(completeSalesMission(ana, reschedule(id(n))), { status: 403 });
+    assert.deepEqual(await quoteAudit(id(n)), []);
+  }
+  for (const [actor, n] of [[admin, 31], [ana, 34], [bruno, 30]]) {
+    await completeSalesMission(actor, reschedule(id(n)));
+    assert.ok((await quoteAudit(id(n))).some(({ seller_id }) => seller_id === actor.userId));
+  }
+});
+
+for (const [change, sql, status] of [
+  ["client reassignment", "UPDATE clients SET assigned_seller = 'Bruno' WHERE id = $1", 403],
+  ["concurrent rejection", "UPDATE quotes SET status = 'rechazada' WHERE id = $1", 404],
+]) {
+  test(`rescheduling denied after ${change} before the quote lock leaves no completion`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-22T15:00:00Z") });
+    const { completeSalesMission } = loadModule("sales-missions", {
+      beforeQuoteRead: (client) => client.query(sql, [status === 403 ? id(10) : id(30)]),
+    });
+    await assert.rejects(completeSalesMission(ana, reschedule(id(30))), { status });
+    assert.deepEqual(await quoteAudit(id(30)), []);
+  });
+}
+
+test("a historical service rejection prevents new scheduling even while the document says pending", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-22T15:00:00Z") });
+  await db.query(`INSERT INTO sales_mission_completions
+    (empresa_id, seller_id, mission_key, mission_kind, entity_id, customer_id, next_followup_on, resolution, notes)
+    VALUES (1, $1, $2, 'presupuesto', $3, $4, '2026-12-01', 'service_rejected', 'Motivo previo')`,
+  [bruno.userId, `quote-${id(30)}`, id(30), id(10)]);
+  const before = await quoteAudit(id(30));
+  const { completeSalesMission } = loadModule("sales-missions");
+  await assert.rejects(completeSalesMission(ana, reschedule(id(30))), { status: 404 });
+  assert.deepEqual(await quoteAudit(id(30)), before);
 });

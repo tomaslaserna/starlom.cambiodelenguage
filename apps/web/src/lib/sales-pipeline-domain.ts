@@ -1,3 +1,4 @@
+import { eligibleExpiredQuote } from "./crm-missions";
 import { normalizeProspectPhone, normalizeProspectText } from "./prospect-base-domain";
 
 export type SalesPipelineStage = "sin_contactar" | "conversacion" | "presupuestado" | "por_definir" | "ganado" | "perdido";
@@ -17,6 +18,7 @@ export type SalesPipelineSignal = {
   leadStage: "nuevo" | "contactado" | "interesado" | "convertido" | "descartado" | null;
   quoteStatus: "pendiente" | "aceptada" | "rechazada" | null;
   quoteExpiresOn: string | null;
+  resumedQuote?: boolean;
   amount: number | null;
   createdAt: string;
   stageChangedAt: string | null;
@@ -250,6 +252,8 @@ function resolutionDay(signal: SalesPipelineSignal): number | null {
 function activeStage(signal: SalesPipelineSignal, today: number | null): SalesPipelineStage | null {
   if (signal.source === "quote" && signal.quoteStatus === "pendiente") {
     const dueDay = calendarDay(signal.quoteExpiresOn);
+    if (today !== null && dueDay !== null && dueDay < today
+      && !eligibleExpiredQuote(signal.quoteExpiresOn, Boolean(signal.resumedQuote))) return null;
     return today !== null && dueDay !== null && dueDay - today <= 3 ? "por_definir" : "presupuestado";
   }
   if (signal.source === "lead") {
@@ -279,11 +283,12 @@ function makeOpportunity(
   primary: SalesPipelineSignal,
   related: SalesPipelineSignal[],
   today: number | null,
+  assignedLead?: SalesPipelineSignal,
 ): SalesPipelineOpportunity {
   const documents = [primary, ...related];
   const quote = documents.find((signal) => signal.source === "quote");
   const lead = documents.find((signal) => signal.source === "lead");
-  const [responsibleId, responsibleName] = responsibleFor(documents);
+  const [responsibleId, responsibleName] = responsibleFor(assignedLead ? [...documents, assignedLead] : documents);
   const closed = stage === "ganado" || stage === "perdido";
   const stageDay = (closed ? calendarDay(primary.closedAt) : null) ?? calendarDay(primary.stageChangedAt);
   const reliable = stageDay !== null && primary.reliableStageDate;
@@ -315,6 +320,7 @@ function consolidateClosed(closed: ClosedSignal[]): ClosedOpportunity[] {
   const opportunities: ClosedOpportunity[] = [];
   const salesByQuote = new Map<string, ClosedOpportunity>();
   const wonByCustomer = new Map<string, ClosedOpportunity>();
+  const salesByCustomer = new Map<string, ClosedOpportunity>();
   const rejectedByAccount = new Map<string, ClosedOpportunity>();
   const lossKeys = accountKeys(closed.filter(({ stage, inPeriod }) => stage === "perdido" && inPeriod).map(({ signal }) => signal));
 
@@ -322,6 +328,10 @@ function consolidateClosed(closed: ClosedSignal[]): ClosedOpportunity[] {
     if (signal.source !== "sale") continue;
     const opportunity = { primary: signal, stage, related: [], inPeriod };
     opportunities.push(opportunity);
+    const customerId = customerIdOf(signal);
+    if (inPeriod && customerId && !salesByCustomer.has(customerId)) {
+      salesByCustomer.set(customerId, opportunity);
+    }
     if (signal.relatedQuoteId && !salesByQuote.has(signal.relatedQuoteId)) {
       salesByQuote.set(signal.relatedQuoteId, opportunity);
     }
@@ -349,7 +359,7 @@ function consolidateClosed(closed: ClosedSignal[]): ClosedOpportunity[] {
     if (signal.source !== "lead" || !inPeriod) continue;
     const customerId = customerIdOf(signal);
     const equivalent = stage === "ganado"
-      ? wonByCustomer.get(customerId ?? "")
+      ? wonByCustomer.get(customerId ?? "") ?? salesByCustomer.get(customerId ?? "")
       : rejectedByAccount.get(lossKeys.get(signal) ?? "");
     if (equivalent) equivalent.related.push(signal);
     else opportunities.push({ primary: signal, stage, related: [], inPeriod });
@@ -407,6 +417,19 @@ export function buildSalesPipeline(
     }
   }
 
+  // Use the same alias/ambiguity rules for attribution as for a pending quote.
+  // An active prospect supplies seller evidence only, never a second closed document.
+  const rejected = closed.filter(({ signal, stage, inPeriod }) =>
+    signal.source === "quote" && stage === "perdido" && inPeriod).map(({ signal }) => signal);
+  const attributionKeys = rejected.length ? accountKeys([...active, ...rejected]) : openKeys;
+  const assignedLeads = new Map<string, SalesPipelineSignal>();
+  for (const signal of active) {
+    const key = attributionKeys.get(signal);
+    if (key && signal.source === "lead" && (signal.leadSellerId || signal.leadSellerName) && !assignedLeads.has(key)) {
+      assignedLeads.set(key, signal);
+    }
+  }
+
   const sellers = new Map<string, string>();
   for (const { responsibleId, responsibleName } of opportunities) {
     if (responsibleId) sellers.set(responsibleId, responsibleName);
@@ -418,7 +441,8 @@ export function buildSalesPipeline(
   const closedByDocument = new Map<SalesPipelineSignal, SalesPipelineOpportunity>();
   closed.sort((a, b) => (b.day ?? -Infinity) - (a.day ?? -Infinity) || newestFirst(a.signal, b.signal));
   for (const { primary, stage, related, inPeriod } of consolidateClosed(closed)) {
-    const opportunity = makeOpportunity(`closed:${documentKey(primary)}`, stage, primary, related, today);
+    const key = attributionKeys.get(primary);
+    const opportunity = makeOpportunity(`closed:${documentKey(primary)}`, stage, primary, related, today, key ? assignedLeads.get(key) : undefined);
     const { responsibleId, responsibleName } = opportunity;
     if (responsibleId) sellers.set(responsibleId, responsibleName);
     if (inPeriod) opportunities.push(opportunity);

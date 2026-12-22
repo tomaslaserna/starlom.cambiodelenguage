@@ -107,7 +107,7 @@ test("los presupuestos permiten cerrar su recontacto sin borrar el documento", (
 });
 
 test("un administrador puede reprogramar cualquier presupuesto visible sin que la acción derribe la página", () => {
-  assert.match(source, /if \(input\.kind === "presupuesto"\)[\s\S]*assertQuoteAccess\(session, input\.entityId\)/);
+  assert.match(source, /if \(input\.kind === "presupuesto"\)[\s\S]*lockAccessibleQuote\(client, session, input\.entityId, accessNames\)/);
   assert.doesNotMatch(
     source,
     /if \(input\.kind === "presupuesto"\)[\s\S]*\(\$4::uuid\[\] IS NULL AND \(seller_id = \$3::uuid OR visible_to_all = true\)\)/,

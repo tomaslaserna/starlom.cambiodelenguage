@@ -22,6 +22,7 @@ function loadDomain(name, dependencies = {}) {
 
 const { buildSalesPipeline, normalizeOpportunityIdentity, pipelineConversion } = loadDomain("sales-pipeline-domain", {
   "./prospect-base-domain": loadDomain("prospect-base-domain"),
+  "./crm-missions": loadDomain("crm-missions"),
 });
 
 const period = { from: "2026-12-01", to: "2026-12-31", today: "2026-12-22" };
@@ -475,4 +476,49 @@ test("ignores a conflicting email match when a compatible client is unique", () 
   assert.deepEqual(firstAccount.related, [first]);
   assert.equal(opportunities.find(({ key }) => key === "client:second").primary, second);
   assert.equal(opportunities.find(({ key }) => key === "phone:5491187654321").primary, unrelated);
+});
+
+test("consolidates a converted lead with a direct sale in the period without swallowing other sales", () => {
+  const converted = signal("converted", { convertedClientId: "customer", leadStage: "convertido", closedAt: "2026-12-20" });
+  const sale = signal("sale", { source: "sale", clientId: "customer", amount: 321, closedAt: "2026-12-20" });
+  const other = { ...sale, documentId: "independent", amount: 20, closedAt: "2026-12-04" };
+  for (const sales of [[sale], [other, sale]]) {
+    const result = buildSalesPipeline([converted, ...sales], period);
+    assert.equal(result.metrics.wonCount, sales.length);
+    assert.equal(result.metrics.wonAmount, sales.reduce((sum, item) => sum + item.amount, 0));
+    assert.deepEqual(result.opportunities.find(({ primary }) => primary === sale).related, [converted]);
+    assert.equal(result.metrics.leadConversion, 1);
+    assert.deepEqual(result.conversionDetails.lead.map(({ primary }) => primary), [converted]);
+  }
+  for (const excluded of [{ ...sale, closedAt: "2027-01-01" }, { ...sale, clientId: "other" }]) {
+    assert.ok(buildSalesPipeline([converted, excluded], period).opportunities.some(({ primary }) => primary === converted));
+  }
+  const accepted = quote("accepted", { clientId: "customer", quoteStatus: "aceptada", closedAt: "2026-12-15" });
+  const linked = { ...other, relatedQuoteId: accepted.documentId };
+  const result = buildSalesPipeline([converted, linked, accepted, sale], period);
+  assert.equal(result.metrics.wonCount, 2);
+  assert.deepEqual(result.opportunities.find(({ primary }) => primary === linked).related, [accepted, converted]);
+});
+
+test("a rejected prospect quote uses unambiguous authorized lead evidence without closing the lead", () => {
+  const lead = signal("assigned", { phone: "1123456789", accountName: "Norte", leadSellerId: "assigned" });
+  const rejected = quote("rejected", { accountName: "Norte", documentSellerId: "creator", quoteStatus: "rechazada", closedAt: "2026-12-01" });
+  const loss = (...signals) => buildSalesPipeline(signals, period).opportunities.find(({ stage }) => stage === "perdido");
+  assert.equal(loss(lead, rejected).responsibleId, "assigned");
+  assert.deepEqual(loss(lead, rejected).related, []);
+  assert.equal(loss(lead, { ...rejected, clientId: "customer", clientOwnerId: "owner" }).responsibleId, "owner");
+  const other = signal("other", { accountName: "Norte", phone: "1198765432", leadSellerId: "other" });
+  assert.equal(loss(lead, other, rejected).responsibleId, "creator");
+  assert.equal(loss(lead, { ...rejected, phone: other.phone }).responsibleId, "creator");
+});
+
+test("archive eligibility precedes open account selection and preserves resumed future follow-ups", () => {
+  const active = signal("lead", { phone: "1123456789" });
+  const archive = quote("archive", { phone: active.phone, quoteExpiresOn: "2026-09-10", amount: 1000 });
+  const current = quote("current", { quoteExpiresOn: "2026-10-15", amount: 50 });
+  const result = buildSalesPipeline([active, archive, current], period);
+  assert.equal(result.metrics.openAmount, 50);
+  assert.deepEqual(result.opportunities.find(({ primary }) => primary === active).related, []);
+  const resumed = { ...archive, nextFollowupOn: "2027-01-08", resumedQuote: true };
+  assert.equal(buildSalesPipeline([resumed, active], period).opportunities[0].primary, resumed);
 });

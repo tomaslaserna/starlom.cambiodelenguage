@@ -73,14 +73,14 @@ function loader(mocks = {}) {
   return load;
 }
 
-function renderBoard(data = result, detail, allowed = permissions) {
+function renderBoard(data = result, detail, allowed = permissions, page) {
   const load = loader({
     "./actions": {},
     "../actions": {},
     "next/navigation": { useRouter: () => ({}) },
   });
   const { SalesPipelineBoard } = load("@/app/sales-engine/pipeline/sales-pipeline-board");
-  return renderToStaticMarkup(createElement(SalesPipelineBoard, { data, detail, permissions: allowed }));
+  return renderToStaticMarkup(createElement(SalesPipelineBoard, { data, detail, permissions: allowed, page }));
 }
 
 function hrefs(html) {
@@ -174,9 +174,8 @@ test("las tarjetas muestran hechos comerciales y acciones según documento y per
     signal.href, quote.href, `/crm/clientes/${accountId}`, `/crm/leads?lead=${leadId}`, `/quotes/new?leadId=${leadId}`,
   ]) assert.ok(links.includes(href), href);
   assert.match(html, /Reprogramar/);
-  assert.match(html, /<dialog/);
-  assert.match(html, /name="reason"[^>]*required/);
-  assert.match(html, /name="nextFollowupOn"/);
+  assert.equal((html.match(/aria-haspopup="dialog"/g) ?? []).length, 3);
+  assert.doesNotMatch(html, /<dialog/);
   assert.match(html, /Cerr(ar|á) como perdido/);
   assert.doesNotMatch(html, /Marcar ganado/);
   const readOnly = renderBoard({ ...result, manageableLeadIds: [] }, undefined, {});
@@ -266,4 +265,56 @@ test("el teléfono precargado vincula la cotización al prospecto homónimo sele
   assert.equal(pipeline.metrics.openCount, 2);
   assert.deepEqual(pipeline.opportunities.find(({ quoteId: id }) => id === quoteId)?.related.map(({ documentId }) => documentId), [secondLeadId]);
   assert.equal((await prefill({ leadId: blocked })).props.initialValues, undefined);
+});
+
+test("la etapa seleccionada muestra cantidad e importe en móvil, aun vacía", () => {
+  for (const [stage, opportunities, count, amount] of [
+    ["presupuestado", [activeQuote], "1 oportunidad", "$ 125,50"],
+    ["sin_contactar", [], "0 oportunidades", "$ 0,00"],
+  ]) {
+    const html = renderBoard({ ...result, opportunities, filters: { ...filters, stage } });
+    const heading = html.split('id="pipeline-detail-title"')[1].split("</header>")[0];
+    assert.ok(heading.includes(count) && heading.includes(amount), heading);
+  }
+});
+
+test("mil oportunidades usan páginas acotadas sin diálogos por tarjeta y conservan enlaces y totales", () => {
+  const opportunities = Array.from({ length: 1000 }, (_, index) => ({
+    ...activeQuote, key: `quote-${index}`, accountName: `Negocio ${index}`, related: [],
+  }));
+  const selected = { ...filters, query: "Negocio", sellerId: owner, source: "quote", stage: "presupuestado" };
+  const data = { ...result, filters: selected, opportunities, stageTotals: { presupuestado: { count: 1000, amount: 125500 } },
+    metrics: { ...result.metrics, openCount: 1000, openAmount: 125500 } };
+  const html = renderBoard(data);
+  assert.equal((html.match(/<dialog/g) ?? []).length, 0);
+  assert.equal((html.match(/<article/g) ?? []).length, 25);
+  assert.ok(Buffer.byteLength(html) < 250000);
+  assert.ok(html.includes("1.000 oportunidades") && html.includes("$ 125.500,00"));
+  const next = hrefs(html).find((url) => url.searchParams.get("page") === "2");
+  assert.deepEqual(Object.fromEntries(next.searchParams), { ...selected, page: "2" });
+  const last = renderBoard(data, undefined, permissions, "999");
+  assert.ok(last.includes("Negocio 999") && !last.includes("Negocio 0<"));
+  assert.ok(hrefs(last).some((url) => url.searchParams.get("page") === "39"));
+  const resolved = renderBoard({ ...data, filters, conversionDetails: { quote: opportunities, lead: [] } }, "quote-conversion");
+  assert.ok(resolved.includes("1.000 documentos resueltos"));
+  assert.equal((resolved.match(/<article/g) ?? []).length, 25);
+  assert.ok(hrefs(resolved).some((url) => url.searchParams.get("page") === "2" && url.searchParams.get("detail") === "quote-conversion"));
+});
+
+test("el diálogo bajo demanda muestra solo los campos de la operación seleccionada", () => {
+  const load = loader({ "./actions": {}, "../actions": {}, "next/navigation": { useRouter: () => ({}) } });
+  const { SalesPipelineActionDialog } = load("@/app/sales-engine/pipeline/sales-pipeline-action-dialog");
+  const render = (operation, source) => renderToStaticMarkup(createElement(SalesPipelineActionDialog, {
+    operation, source, documentId: source === "lead" ? leadId : quoteId, accountName: "Estación Norte",
+  }));
+  const loss = render("lose", "quote");
+  assert.match(loss, /<dialog/);
+  assert.match(loss, /Estación Norte/);
+  assert.match(loss, /pasará a Rechazado/);
+  assert.match(loss, /name="reason"[^>]*required/);
+  assert.doesNotMatch(loss, /name="nextFollowupOn"/);
+  assert.match(render("lose", "lead"), /pasará a Descartado/);
+  const reschedule = render("reschedule", "quote");
+  assert.match(reschedule, /name="nextFollowupOn"/);
+  assert.doesNotMatch(reschedule, /name="reason"/);
 });
