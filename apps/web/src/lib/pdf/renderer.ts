@@ -676,7 +676,6 @@ export class StarlimPdf {
     const headerHeight = 18;
     const horizontalPadding = 3;
     const bodyFontSize = 6.8;
-    const lineGap = rowHeight - bodyFontSize;
 
     const drawHeader = () => {
       this.ensureSpace(headerHeight + rowHeight);
@@ -718,18 +717,21 @@ export class StarlimPdf {
       const startY = this.doc.y;
       const capacity = Math.max(1, Math.floor((CONTENT_BOTTOM - startY) / rowHeight));
       const pageRows = rows.slice(offset, offset + capacity);
-      let x = PAGE.marginX;
       this.doc.font("Helvetica").fontSize(bodyFontSize).fillColor(COLORS.body);
-      columns.forEach((column, columnIndex) => {
-        const values = pageRows.map((row) => safeText(row[columnIndex])).join("\n");
-        this.doc.text(values, x + horizontalPadding, startY + 3, {
-          width: column.width - horizontalPadding * 2,
-          height: pageRows.length * rowHeight,
-          align: column.align ?? "left",
-          lineGap,
-          ellipsis: true,
+      // Each cell shares the row's explicit baseline. A multiline column uses
+      // PDFKit font leading in addition to lineGap and silently clips tail rows.
+      pageRows.forEach((row, rowIndex) => {
+        let x = PAGE.marginX;
+        columns.forEach((column, columnIndex) => {
+          this.doc.text(safeText(row[columnIndex]).replace(/\s+/g, " "), x + horizontalPadding, startY + rowIndex * rowHeight + 3, {
+            width: column.width - horizontalPadding * 2,
+            height: rowHeight - 3,
+            align: column.align ?? "left",
+            lineBreak: false,
+            ellipsis: true,
+          });
+          x += column.width;
         });
-        x += column.width;
       });
       const endY = startY + pageRows.length * rowHeight;
       this.doc.moveTo(PAGE.marginX, endY)

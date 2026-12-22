@@ -1460,7 +1460,7 @@ export async function buildPriceListPdf(companyId: number, options: PriceListPdf
       code: "LP",
       number: listName,
       date: pdfDate(vigencia),
-      extra: ["Precios netos · sin IVA", (categories.length ? categoryScopeLabel(categories) : selectedList.assortment_product_ids != null ? "Selección para el hogar" : categoryScopeLabel(categories)), `Productos: ${rows.length}`],
+      extra: ["Precios netos · sin IVA", `${categories.length ? categoryScopeLabel(categories) : selectedList.assortment_product_ids != null ? "Selección para el hogar" : categoryScopeLabel(categories)} · ${rows.length} artículos`],
       footerLeft: "Lista de precios",
       footerRight: listName,
       continuationSubject: listName,
@@ -1478,6 +1478,7 @@ export async function buildPriceListPdf(companyId: number, options: PriceListPdf
     }
 
     for (const [groupName, groupRows] of orderedGroups) {
+      pdf.ensureSpace(52);
       pdf.section(groupName);
       pdf.catalogTable(
         [
