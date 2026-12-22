@@ -1209,7 +1209,9 @@ test("Motor de ventas concentra misiones sin crear un segundo mundo de navegaci�
 
   assert.match(engine, /Motor de ventas/);
   assert.match(engine, /Cómo decide el motor/);
-  assert.match(missions, /Misiones de hoy/);
+  assert.match(missions, /Agenda de hoy/);
+  assert.match(missions, /Backlog comercial/);
+  assert.match(missions, /Seguimientos/);
   assert.match(missions, /Presupuestos/);
   assert.match(missions, /Recompra/);
   assert.match(missions, /Reactivación/);

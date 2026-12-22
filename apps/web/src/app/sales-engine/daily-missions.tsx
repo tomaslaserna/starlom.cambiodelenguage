@@ -5,7 +5,7 @@ import Link from "next/link";
 import { AppIcon, Button, ButtonLink, Card, cn } from "@/components/ui";
 import type { AppIconName } from "@/components/ui/app-icon";
 import { formatCurrency } from "@/lib/format";
-import { missionsForInbox, missionsForLane } from "@/lib/crm-missions";
+import { missionsForInbox, missionsForLane, splitDailyMissionQueue } from "@/lib/crm-missions";
 import type { CrmMission, CrmMissionKind, CrmMissionLane, CrmMissionUrgency, SalesInboxKey } from "@/lib/crm-missions";
 import type { SharedProspectBase } from "@/lib/prospect-base";
 import { completeSalesMissionAction, dismissCustomerRecontactAction, dismissQuoteRecontactAction } from "./actions";
@@ -27,7 +27,8 @@ const URGENCY_META: Record<CrmMissionUrgency, { label: string; classes: string }
 type SalesEngineLane = CrmMissionLane | "prospectos";
 
 const LANE_META: Array<{ lane: SalesEngineLane; label: string; explanation: string; icon: AppIconName }> = [
-  { lane: "presupuestos", label: "Presupuestos", explanation: "Presupuestos, prospectos y listas enviadas.", icon: "quote" },
+  { lane: "presupuestos", label: "Presupuestos", explanation: "Propuestas vigentes o vencidas que esperan una definición.", icon: "quote" },
+  { lane: "seguimientos", label: "Seguimientos", explanation: "Prospectos activos y listas enviadas que requieren contacto.", icon: "clock" },
   { lane: "prospectos", label: "Base prospectos", explanation: "Contactos compartidos sin compra o con más de 90 días.", icon: "user" },
   { lane: "recompra", label: "Recompra", explanation: "Clientes en fecha de reposición o con demora inicial.", icon: "clock" },
   { lane: "reactivacion", label: "Reactivación", explanation: "Clientes perdidos que se alejaron de su ritmo habitual.", icon: "trend" },
@@ -53,6 +54,7 @@ type DailyMissionsProps = {
 export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, minFollowupOn, monthSalesTotal, prospectBase, prospectError }: DailyMissionsProps) {
   const [activeLane, setActiveLane] = useState<SalesEngineLane>(defaultLane);
   const [activeInbox, setActiveInbox] = useState<SalesInboxKey | null>(null);
+  const [viewMode, setViewMode] = useState<"today" | "backlog">("today");
   const [openActionsFor, setOpenActionsFor] = useState<string | null>(null);
   const [dismissMission, setDismissMission] = useState<CrmMission | null>(null);
   const [dismissError, setDismissError] = useState<string | null>(null);
@@ -63,7 +65,9 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
   const activeMeta = activeInbox
     ? INBOX_META.find((item) => item.key === activeInbox) ?? INBOX_META[0]
     : LANE_META.find((item) => item.lane === activeLane) ?? LANE_META[0];
-  const urgent = visibleMissions.filter((mission) => mission.urgency === "ahora").length;
+  const queue = splitDailyMissionQueue(visibleMissions, 12);
+  const displayedMissions = viewMode === "today" ? queue.today : queue.backlog;
+  const urgent = displayedMissions.filter((mission) => mission.urgency === "ahora").length;
 
   async function submitRecontactDismissal(formData: FormData) {
     const result = dismissMission?.kind === "presupuesto"
@@ -108,7 +112,7 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
                 selected ? "border-[#075ac7] bg-[#edf5ff] shadow-[0_12px_28px_rgba(7,90,199,0.14)]" : count === 0 ? "border-[#b9e4d0] bg-[#f2fbf7] hover:border-[#68c89b]" : "border-[#dce3ec] bg-white hover:border-[#9fc4ef] hover:bg-[#f8fbff]",
               )}
               key={item.key}
-              onClick={() => setActiveInbox(item.key)}
+              onClick={() => { setActiveInbox(item.key); setViewMode("today"); }}
               type="button"
             >
               <div className="grid grid-cols-[48px_minmax(0,1fr)] items-center gap-3.5">
@@ -125,7 +129,7 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
           );
         })}
       </section>
-      <section aria-label="Tipos de misión comercial" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" role="tablist">
+      <section aria-label="Tipos de misión comercial" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" role="tablist">
         {LANE_META.map((item) => (
           <button
             aria-controls="sales-missions-panel"
@@ -137,7 +141,7 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
                 : "border-[#dce3ec] bg-white hover:border-[#9fc4ef] hover:bg-[#f8fbff]",
             )}
             key={item.lane}
-            onClick={() => { setActiveInbox(null); setActiveLane(item.lane); }}
+            onClick={() => { setActiveInbox(null); setActiveLane(item.lane); setViewMode("today"); }}
             role="tab"
             type="button"
           >
@@ -148,19 +152,26 @@ export function DailyMissions({ missions, defaultLane, defaultNextFollowupOn, mi
         ))}
       </section>
       {activeLane === "prospectos" && !activeInbox ? <ProspectBasePanel data={prospectBase} errorMessage={prospectError} /> : <Card className="overflow-hidden border-[#bcd8fa] shadow-[0_18px_44px_rgba(7,90,199,0.10)]" id="sales-missions-panel" role="tabpanel">
-        <div className="flex flex-col gap-4 border-b border-[#dce8f7] bg-[linear-gradient(120deg,#075ac7_0%,#0b70df_58%,#1687e8_100%)] px-5 py-5 text-white sm:flex-row sm:items-center sm:justify-between">
-          <div><div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.14em] text-blue-100"><span className="h-2 w-2 animate-pulse rounded-full bg-[#ffbf47]" />{activeInbox ? "Bandeja de control" : "Motor de ventas"}</div><h2 className="mt-2 text-2xl font-black tracking-[-0.025em]">{activeInbox ? activeMeta.label : "Misiones de hoy"}</h2><p className="mt-1 max-w-2xl text-sm font-medium text-blue-50">{activeInbox ? activeMeta.explanation : "Cada misión permanece hasta marcarla como realizada. Al cerrarla elegís cuándo debe volver a aparecer."}</p></div>
-          <div className="rounded-[14px] border border-white/25 bg-white/12 px-4 py-3 text-center backdrop-blur-sm"><div className="text-2xl font-black tabular-nums">{visibleMissions.length}</div><div className="text-xs font-bold text-blue-100">misiones · {urgent} urgentes</div></div>
+        <div className="grid gap-4 border-b border-[#dce8f7] bg-[linear-gradient(120deg,#075ac7_0%,#0b70df_58%,#1687e8_100%)] px-5 py-5 text-white lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
+          <div><div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.14em] text-blue-100"><span className="h-2 w-2 animate-pulse rounded-full bg-[#ffbf47]" />{activeInbox ? "Bandeja de control" : "Motor de ventas"}</div><h2 className="mt-2 text-2xl font-black tracking-[-0.025em]">{viewMode === "today" ? "Agenda de hoy" : "Backlog comercial"}</h2><p className="mt-1 max-w-2xl text-sm font-medium text-blue-50">{viewMode === "today" ? "El Motor elige 12 acciones como máximo, prioriza las oportunidades actuales y muestra una sola acción principal por cliente." : "Acá queda el resto de las oportunidades, sin perder documentos ni historial comercial."}</p></div>
+          <div className="grid gap-2 sm:grid-cols-[auto_auto_auto] sm:items-center">
+            <div className="inline-flex rounded-xl border border-white/25 bg-white/10 p-1" role="group" aria-label="Vista de misiones">
+              <button aria-pressed={viewMode === "today"} className={cn("rounded-lg px-3 py-2 text-xs font-extrabold transition", viewMode === "today" ? "bg-white text-[#075ac7]" : "text-white hover:bg-white/10")} onClick={() => setViewMode("today")} type="button">Agenda de hoy · {queue.today.length}</button>
+              <button aria-pressed={viewMode === "backlog"} className={cn("rounded-lg px-3 py-2 text-xs font-extrabold transition", viewMode === "backlog" ? "bg-white text-[#075ac7]" : "text-white hover:bg-white/10")} onClick={() => setViewMode("backlog")} type="button">Backlog · {queue.backlog.length}</button>
+            </div>
+            <div className="rounded-[14px] border border-white/25 bg-white/12 px-4 py-3 text-center backdrop-blur-sm"><div className="text-2xl font-black tabular-nums">{displayedMissions.length}</div><div className="text-xs font-bold text-blue-100">visibles · {urgent} urgentes</div></div>
+            <div className="rounded-[14px] border border-white/20 bg-[#083f91]/25 px-4 py-3 text-center"><div className="text-2xl font-black tabular-nums">{visibleMissions.length}</div><div className="text-xs font-bold text-blue-100">pendientes totales</div></div>
+          </div>
         </div>
-        {visibleMissions.length ? (
+        {displayedMissions.length ? (
           <ol className="divide-y divide-[#e4ebf4]">
-            {visibleMissions.map((mission, index) => {
+            {displayedMissions.map((mission, index) => {
               const kind = KIND_META[mission.kind];
               const urgency = URGENCY_META[mission.urgency];
               return (
                 <li className="grid gap-3 px-4 py-4 transition hover:bg-[#f8fbff] sm:grid-cols-[2.25rem_minmax(0,1fr)] sm:items-center sm:px-5 xl:grid-cols-[2.25rem_minmax(0,1fr)_minmax(22rem,auto)]" key={mission.id}>
                   <span className="grid h-9 w-9 place-items-center rounded-full bg-[#edf5ff] text-sm font-black text-[#075ac7]">{index + 1}</span>
-                  <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className={cn("rounded-full px-2 py-1 text-[11px] font-extrabold", urgency.classes)}>{urgency.label}</span><span className="inline-flex items-center gap-1 text-xs font-bold text-[#64748b]"><AppIcon className="h-3.5 w-3.5" name={kind.icon} />Origen: {kind.label}</span>{mission.completedBefore ? <span className="rounded-full bg-[#e8f8f0] px-2 py-1 text-[11px] font-extrabold text-[#087a55]">Seguimiento recurrente</span> : null}</div><h3 className="mt-2 text-base font-extrabold text-[#0f172a]">{mission.title}</h3><p className="mt-0.5 text-sm font-semibold text-[#475569]">{mission.reason}</p><p className="mt-0.5 text-xs font-medium text-[#7a8798]">{mission.detail}</p></div>
+                  <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className={cn("rounded-full px-2 py-1 text-[11px] font-extrabold", urgency.classes)}>{urgency.label}</span><span className="inline-flex items-center gap-1 text-xs font-bold text-[#64748b]"><AppIcon className="h-3.5 w-3.5" name={kind.icon} />Origen: {kind.label}</span>{mission.completedBefore ? <span className="rounded-full bg-[#e8f8f0] px-2 py-1 text-[11px] font-extrabold text-[#087a55]">Seguimiento recurrente</span> : null}{(mission.relatedCount ?? 1) > 1 ? <span className="rounded-full bg-[#eef2f7] px-2 py-1 text-[11px] font-extrabold text-[#475569]">{mission.relatedCount} acciones relacionadas</span> : null}</div><h3 className="mt-2 text-base font-extrabold text-[#0f172a]">{mission.title}</h3><p className="mt-0.5 text-sm font-semibold text-[#475569]">{mission.reason}</p><p className="mt-0.5 text-xs font-medium text-[#7a8798]">{mission.detail}</p></div>
                   <div className="grid gap-2 sm:col-start-2 xl:col-start-auto">
                     <div className="flex flex-wrap gap-2 xl:justify-end">
                     {mission.kind === "cliente" || mission.kind === "presupuesto" ? (

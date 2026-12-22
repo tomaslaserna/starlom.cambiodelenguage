@@ -110,9 +110,9 @@ test("cada misión pertenece a una sola pestaña comercial", () => {
   });
 
   const lanes = Object.fromEntries(missions.map((mission) => [mission.id, mission.lane]));
-  assert.equal(lanes["lead-lead-1"], "presupuestos");
+  assert.equal(lanes["lead-lead-1"], "seguimientos");
   assert.equal(lanes["quote-quote-new"], "presupuestos");
-  assert.equal(lanes["price-list-share-1"], "presupuestos");
+  assert.equal(lanes["price-list-share-1"], "seguimientos");
   assert.equal(lanes[`client-${recompraId}`], "recompra");
   assert.equal(lanes[`client-${riesgoId}`], "recompra");
   assert.equal(lanes[`client-${perdidoId}`], "reactivacion");
@@ -122,6 +122,7 @@ test("cada misión pertenece a una sola pestaña comercial", () => {
 test("una pestaña inválida cae en Presupuestos", () => {
   assert.equal(crmMissions.normalizeCrmMissionLane("recompra"), "recompra");
   assert.equal(crmMissions.normalizeCrmMissionLane("reactivacion"), "reactivacion");
+  assert.equal(crmMissions.normalizeCrmMissionLane("seguimientos"), "seguimientos");
   assert.equal(crmMissions.normalizeCrmMissionLane("cualquier-cosa"), "presupuestos");
   assert.equal(crmMissions.normalizeCrmMissionLane(undefined), "presupuestos");
 });

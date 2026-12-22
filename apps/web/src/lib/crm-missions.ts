@@ -6,11 +6,11 @@ import type { SalesMissionStateMap } from "@/lib/sales-missions";
 
 export type CrmMissionKind = "lead" | "cliente" | "presupuesto" | "lista";
 export type CrmMissionUrgency = "ahora" | "hoy" | "proximo";
-export type CrmMissionLane = "presupuestos" | "recompra" | "reactivacion";
+export type CrmMissionLane = "presupuestos" | "seguimientos" | "recompra" | "reactivacion";
 export type SalesInboxKey = "urgent" | "recontacts" | "quotes" | "portfolio";
 
 export function normalizeCrmMissionLane(value: unknown): CrmMissionLane {
-  return value === "recompra" || value === "reactivacion" ? value : "presupuestos";
+  return value === "seguimientos" || value === "recompra" || value === "reactivacion" ? value : "presupuestos";
 }
 
 const SALES_ENGINE_ROLLOUT_DATE = "2026-10-15";
@@ -40,8 +40,33 @@ export type CrmMission = {
   phone?: string;
   priceListSignalId?: string;
   completedBefore?: boolean;
+  accountKey?: string;
+  relatedCount?: number;
   sourceBucket?: "perdido" | "riesgo" | "contactar";
 };
+
+export function splitDailyMissionQueue(missions: CrmMission[], limit = 12) {
+  const sorted = [...missions].sort((a, b) => b.score - a.score || a.title.localeCompare(b.title));
+  const accountCounts = new Map<string, number>();
+  for (const mission of sorted) {
+    const key = mission.accountKey || mission.customerId || mission.id;
+    accountCounts.set(key, (accountCounts.get(key) ?? 0) + 1);
+  }
+
+  const selectedAccounts = new Set<string>();
+  const today: CrmMission[] = [];
+  const backlog: CrmMission[] = [];
+  for (const mission of sorted) {
+    const key = mission.accountKey || mission.customerId || mission.id;
+    if (today.length < limit && !selectedAccounts.has(key)) {
+      selectedAccounts.add(key);
+      today.push({ ...mission, relatedCount: accountCounts.get(key) ?? 1 });
+    } else {
+      backlog.push(mission);
+    }
+  }
+  return { today, backlog };
+}
 
 export function missionsForLane(missions: CrmMission[], lane: CrmMissionLane) {
   return missions.filter((mission) => mission.lane === lane);
@@ -79,6 +104,28 @@ function prospectIdentity(quote: VendorQuote) {
   return normalized || quote.id;
 }
 
+function normalizedIdentity(value: string) {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLocaleLowerCase("es")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+function missionAccountKey(customerId: string | null | undefined, name: string, fallback: string) {
+  if (customerId) return `customer:${customerId}`;
+  const identity = normalizedIdentity(name);
+  return identity ? `name:${identity}` : fallback;
+}
+
+function expiredQuotePriority(daysRemaining: number) {
+  const age = Math.abs(daysRemaining);
+  if (age <= 3) return { urgency: "ahora" as const, score: 95 - age, title: "Resolver presupuesto" };
+  if (age <= 14) return { urgency: "hoy" as const, score: 86 - age / 3, title: "Resolver presupuesto" };
+  return { urgency: "proximo" as const, score: Math.max(45, 70 - age / 2), title: "Resolver presupuesto" };
+}
+
 function latestProspectQuotes(
   quotes: Record<QuoteBucket, VendorQuote[]>,
   missionStates: SalesMissionStateMap,
@@ -106,7 +153,7 @@ export function buildCrmMissions({ clients, leads, quotes, priceListSignals = []
     missions.push({
       id: `lead-${lead.id}`,
       kind: "lead",
-      lane: "presupuestos",
+      lane: "seguimientos",
       urgency: "ahora",
       score: lead.nextFollowup ? 100 : 92,
       title: `Contactar a ${lead.name}`,
@@ -115,6 +162,7 @@ export function buildCrmMissions({ clients, leads, quotes, priceListSignals = []
       href: `/crm/leads?lead=${lead.id}`,
       actionLabel: "Abrir lead",
       entityId: lead.id,
+      accountKey: missionAccountKey(lead.convertedClientId, lead.name, `lead:${lead.id}`),
       phone: whatsappPhone(lead.phone),
     });
   }
@@ -123,13 +171,14 @@ export function buildCrmMissions({ clients, leads, quotes, priceListSignals = []
     const daysRemaining = quote.daysRemaining ?? 0;
     const expired = daysRemaining < 0;
     const expiring = !expired && daysRemaining <= 3;
+    const expiredPriority = expired ? expiredQuotePriority(daysRemaining) : null;
     missions.push({
       id: `quote-${quote.id}`,
       kind: "presupuesto",
       lane: "presupuestos",
-      urgency: expired ? "ahora" : expiring ? "hoy" : "proximo",
-      score: expired ? 96 + Math.min(3, Math.abs(daysRemaining)) : expiring ? 90 - Math.max(0, daysRemaining) : 74,
-      title: expired ? `Reactivar ${quote.quoteNumber}` : `Dar seguimiento a ${quote.quoteNumber}`,
+      urgency: expiredPriority?.urgency ?? (expiring ? "hoy" : "proximo"),
+      score: expiredPriority?.score ?? (expiring ? 90 - Math.max(0, daysRemaining) : 74),
+      title: expired ? `${expiredPriority?.title} ${quote.quoteNumber}` : `Dar seguimiento a ${quote.quoteNumber}`,
       reason: expired
         ? `Venció hace ${Math.abs(daysRemaining)} ${Math.abs(daysRemaining) === 1 ? "día" : "días"}`
         : expiring
@@ -139,6 +188,7 @@ export function buildCrmMissions({ clients, leads, quotes, priceListSignals = []
       href: `/crm/presupuestos?q=${encodeURIComponent(quote.quoteNumber)}`,
       actionLabel: expired ? "Revisar presupuesto" : "Ver oportunidad",
       entityId: quote.id,
+      accountKey: missionAccountKey(quote.clientId, quote.clientName, `quote:${quote.id}`),
     });
   }
 
@@ -150,19 +200,21 @@ export function buildCrmMissions({ clients, leads, quotes, priceListSignals = []
     const state = missionStates[`quote-${item.id}`];
     return Boolean(state && !state.purchaseAfterCompletion && state.nextFollowupOn <= today);
   })) {
+    const priority = expiredQuotePriority(quote.daysRemaining ?? 0);
     missions.push({
       id: `quote-${quote.id}`,
       kind: "presupuesto",
       lane: "presupuestos",
-      urgency: "ahora",
-      score: 96 + Math.min(3, Math.abs(quote.daysRemaining ?? 0)),
-      title: `Reactivar ${quote.quoteNumber}`,
+      urgency: priority.urgency,
+      score: priority.score,
+      title: `${priority.title} ${quote.quoteNumber}`,
       reason: `Venció hace ${Math.abs(quote.daysRemaining ?? 0)} ${Math.abs(quote.daysRemaining ?? 0) === 1 ? "día" : "días"}`,
       detail: `${quote.clientName || "Cliente sin identificar"} · ${new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 0 }).format(quote.total)}`,
       href: `/crm/presupuestos?q=${encodeURIComponent(quote.quoteNumber)}`,
       actionLabel: "Revisar presupuesto",
       entityId: quote.id,
       customerId: quote.clientId ?? undefined,
+      accountKey: missionAccountKey(quote.clientId, quote.clientName, `quote:${quote.id}`),
     });
   }
 
@@ -180,6 +232,7 @@ export function buildCrmMissions({ clients, leads, quotes, priceListSignals = []
       actionLabel: "Ver oportunidad",
       entityId: quote.id,
       customerId: quote.clientId ?? undefined,
+      accountKey: missionAccountKey(quote.clientId, quote.clientName, `quote:${quote.id}`),
     });
   }
 
@@ -187,7 +240,7 @@ export function buildCrmMissions({ clients, leads, quotes, priceListSignals = []
     missions.push({
       id: `price-list-${signal.id}`,
       kind: "lista",
-      lane: "presupuestos",
+      lane: "seguimientos",
       urgency: "hoy",
       score: signal.recipientType === "prospecto" ? 89 : 82,
       title: `Revisar la lista enviada a ${signal.recipientName}`,
@@ -197,6 +250,7 @@ export function buildCrmMissions({ clients, leads, quotes, priceListSignals = []
       actionLabel: "Ver lista",
       entityId: signal.id,
       customerId: signal.customerId ?? undefined,
+      accountKey: missionAccountKey(signal.customerId, signal.recipientName, `price-list:${signal.id}`),
       phone: whatsappPhone(signal.recipientPhone),
       priceListSignalId: signal.id,
     });
@@ -222,6 +276,7 @@ export function buildCrmMissions({ clients, leads, quotes, priceListSignals = []
         actionLabel: "Abrir ficha 360°",
         entityId: client.customerId,
         customerId: client.customerId,
+        accountKey: `customer:${client.customerId}`,
         phone: whatsappPhone(client.phone),
         sourceBucket: bucket.key as "perdido" | "riesgo" | "contactar",
       });
