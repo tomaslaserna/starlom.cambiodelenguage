@@ -39,7 +39,7 @@ import { requireStaffSession } from "@/lib/auth";
 import { requirePagePermission } from "@/lib/page-auth";
 import { CUSTOMERS_READ_PERMISSION, sessionAllows } from "@/lib/route-auth";
 import { getNavigationAuthorization } from "@/lib/navigation";
-import { getCustomerDatabaseActivity, filterCustomerActivity, normalizeCustomerFilters, customerActivityStatus, CUSTOMER_ACTIVITY_LABELS } from "@/lib/customer-database-stats";
+import { getCustomerDatabaseActivity, filterCustomerActivity, normalizeCustomerFilters, customerActivityStatus, customerStatusCounts, CUSTOMER_ACTIVITY_LABELS } from "@/lib/customer-database-stats";
 
 type CustomersPageProps = {
   searchParams: Promise<{
@@ -51,6 +51,7 @@ type CustomersPageProps = {
     portfolio?: string;
     status?: string;
     commercial?: string;
+    habitual?: string;
   }>;
   crmMode?: boolean;
 };
@@ -73,13 +74,14 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
   const portfolio = normalizeCustomerPortfolio(params.portfolio) ?? "mayorista";
   const basePath = crmMode ? "/crm/clientes/nuevo" : "/customers";
   const legacyState = normalizeCustomerFilters(undefined, params.commercial).commercial;
-  const filters = normalizeCustomerFilters(params.status ?? (legacyState ? customerActivityStatus(legacyState) : undefined));
+  const habitual = params.habitual === "1";
+  const filters = normalizeCustomerFilters(habitual ? "activo" : params.status ?? (legacyState ? customerActivityStatus(legacyState) : undefined));
   const [priceLists, canCreateCustomers, scopedActivity] = await Promise.all([
     listPriceLists(session.companyId, true),
     sessionAllows(session, [{ resource: "clientes", action: "crear" }]),
     getCustomerDatabaseActivity(session.companyId, accessIds, undefined, { query: params.q, businessSegment: params.segment, portfolio }),
   ]);
-  const customerActivity = filterCustomerActivity(scopedActivity, filters.status);
+  const customerActivity = filterCustomerActivity(scopedActivity, filters.status, undefined, habitual);
   // Resolve the complete visible selection before SQL pagination, including an empty selection.
   const result = await listCustomers({
     companyId: session.companyId,
@@ -90,15 +92,17 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
     pageSize: "25",
     businessSegment: params.segment,
   });
-  const hasFilters = Boolean(result.meta.query || params.segment || filters.status);
+  const hasFilters = Boolean(result.meta.query || params.segment || filters.status || habitual);
   const activePriceLists = priceLists.filter((list) => list.active);
   // Keep all category totals visible while selecting a status.
   const customerStats = scopedActivity.stats;
-  function statusHref(status?: string) {
+  const statusCounts = customerStatusCounts(scopedActivity);
+  function statusHref(status?: string, onlyHabitual = false) {
     const query = new URLSearchParams({ portfolio });
     if (params.q) query.set("q", params.q);
     if (params.segment) query.set("segment", params.segment);
     if (status) query.set("status", status);
+    if (onlyHabitual) query.set("habitual", "1");
     return `${basePath}?${query}`;
   }
   const reputations = await customerReputations(session.companyId, result.data.map((customer) => customer.id));
@@ -125,6 +129,7 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
             if (params.q) query.set("q", params.q);
             if (params.segment) query.set("segment", params.segment);
             if (filters.status) query.set("status", filters.status);
+            if (habitual) query.set("habitual", "1");
             return <Link key={option.value} href={`${basePath}?${query}`}
               aria-current={portfolio === option.value ? "page" : undefined}
               className={`inline-flex min-h-11 items-center rounded-full border px-5 text-sm font-bold ${portfolio === option.value ? "border-blue-600 bg-blue-600 text-white" : "border-slate-300 bg-white text-slate-700 hover:border-blue-600"}`}>
@@ -229,7 +234,7 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
           <form
             action={crmMode ? "/crm/clientes/nuevo" : "/customers"}
             aria-label="Busqueda"
-            className="grid w-full gap-3 md:grid-cols-2 xl:grid-cols-[minmax(200px,1fr)_200px_190px_auto] xl:items-end"
+            className="grid w-full gap-3 md:grid-cols-2 xl:grid-cols-[minmax(180px,1fr)_180px_150px_190px_auto] xl:items-end"
           >
             <input name="portfolio" type="hidden" value={portfolio} />
             <Field htmlFor="customers-query" label="Buscar">
@@ -249,13 +254,17 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
               </Select>
             </Field>
             <Field htmlFor="customers-status" label="Estado">
-              <Select defaultValue={filters.status ?? ""} id="customers-status" name="status">
+              <Select key={filters.status ?? "todos"} defaultValue={filters.status ?? ""} id="customers-status" name="status">
                 <option value="">Todos</option>
                 <option value="activo">Activos</option>
                 <option value="inactivo">Inactivos</option>
                 <option value="riesgo">En riesgo</option>
               </Select>
             </Field>
+            <label className="flex min-h-11 items-center gap-2 text-sm font-semibold" title="Activos con al menos una compra entregada en cada uno de los últimos 3 meses completos">
+              <input key={String(habitual)} defaultChecked={habitual} name="habitual" type="checkbox" value="1" />
+              Habituales (solo activos)
+            </label>
             <div className="flex items-center gap-3">
               <Button type="submit">Filtrar</Button>
               {hasFilters ? <Link className="text-sm text-[color:var(--accent)] hover:underline" href={`${basePath}?portfolio=${portfolio}`}>Limpiar</Link> : null}
@@ -263,17 +272,18 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
           </form>
         </Toolbar>
 
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
           {([
-            { status: undefined, label: "Total de clientes", value: customerStats.total, detail: "Ver todos los estados" },
-            { status: "activo", label: "Activos", value: customerStats.commercial.al_dia + customerStats.commercial.contactar + customerStats.commercial.sin_historial, detail: "Sin atraso significativo o todavía sin ritmo calculable" },
-            { status: "riesgo", label: "En riesgo", value: customerStats.commercial.riesgo, detail: "Superaron 1,25 veces su ciclo de compra" },
-            { status: "inactivo", label: "Inactivos", value: customerStats.commercial.perdido, detail: "Superaron dos veces su ciclo sin comprar" },
+            { status: undefined, habitual: false, label: "Total de clientes", value: customerStats.total, detail: "Ver todos los estados" },
+            { status: "activo", habitual: false, label: "Activos", value: statusCounts.activo, detail: "Con compras, dentro de su ritmo habitual" },
+            { status: "riesgo", habitual: false, label: "En riesgo", value: statusCounts.riesgo, detail: "Superaron 1,25 veces su ciclo de compra" },
+            { status: "inactivo", habitual: false, label: "Inactivos", value: statusCounts.inactivo, detail: "Sin compras o con compras demasiado antiguas" },
+            { status: "activo", habitual: true, label: "Habituales", value: statusCounts.habitual, detail: "Activos con compras en cada uno de los últimos 3 meses completos" },
           ] as const).map(card => (
-            <Link key={card.status ?? "todos"} href={statusHref(card.status === filters.status ? undefined : card.status)}
-              aria-current={card.status === filters.status ? "true" : undefined}
+            <Link key={card.label} href={statusHref(card.status === filters.status && card.habitual === habitual ? undefined : card.status, card.status === filters.status && card.habitual === habitual ? false : card.habitual)}
+              aria-current={card.status === filters.status && card.habitual === habitual ? "true" : undefined}
               aria-label={`${card.label}: ${card.value}. Filtrar clientes`}
-              className={`block rounded-[var(--radius-xl)] transition hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${card.status === filters.status ? "ring-2 ring-blue-600" : ""}`}>
+              className={`block rounded-[var(--radius-xl)] transition hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${card.status === filters.status && card.habitual === habitual ? "ring-2 ring-blue-600" : ""}`}>
               <StatCard className="h-full p-3" label={card.label} detail={card.detail} value={formatNumber(card.value)} />
             </Link>
           ))}
@@ -350,7 +360,8 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
                     <DataTableCell data-label="Comprobante">{customer.receiptType || "Sin configurar"}</DataTableCell>
                     <DataTableCell data-label="Estado">
                       {activity ? <div className="min-w-44 space-y-1">
-                        <StatusBadge tone={customerStatusTone(customerActivityStatus(activity.state))}>{CUSTOMER_ACTIVITY_LABELS[customerActivityStatus(activity.state)]}</StatusBadge>
+                        <StatusBadge tone={customerStatusTone(customerActivityStatus(activity.state, activity.purchases, activity.daysSinceLastPurchase))}>{CUSTOMER_ACTIVITY_LABELS[customerActivityStatus(activity.state, activity.purchases, activity.daysSinceLastPurchase)]}</StatusBadge>
+                        {activity.habitual ? <p className="text-xs font-semibold text-[color:var(--accent)]">Cliente habitual</p> : null}
                         <p className="text-xs text-[color:var(--muted)]">Última compra: {formatDate(activity.lastPurchase, "Sin compras")}</p>
                         {activity.averageDays !== null ? <p className="text-xs text-[color:var(--muted)]">
                           Ciclo: {activity.averageDays} días · {activity.delayDays! > 0 ? `${activity.delayDays} días de atraso` : "Sin atraso"}
@@ -368,7 +379,7 @@ export default async function CustomersPage({ searchParams, crmMode = false }: C
           </DataTable>
           <PaginationLinks
             basePath={crmMode ? "/crm/clientes/nuevo" : "/customers"}
-            extraParams={{ segment: params.segment, portfolio, status: filters.status }}
+            extraParams={{ segment: params.segment, portfolio, status: filters.status, habitual: habitual ? "1" : undefined }}
             page={result.meta.page}
             query={result.meta.query}
             totalPages={result.meta.totalPages}

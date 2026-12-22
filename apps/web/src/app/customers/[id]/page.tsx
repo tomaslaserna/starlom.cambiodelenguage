@@ -162,7 +162,8 @@ export default async function CustomerDetailPage({ params, searchParams, crmMode
             <CardContent className="pt-2">
               {line("Lista de precios", customer.priceList)}
               {line("Cartera", customer.portfolio === "minorista" ? "Minoristas" : "Mayoristas")}
-              {line("Estado", activity ? CUSTOMER_ACTIVITY_LABELS[customerActivityStatus(activity.state)] : "Sin datos")}
+              {line("Estado", activity ? CUSTOMER_ACTIVITY_LABELS[customerActivityStatus(activity.state, activity.purchases, activity.daysSinceLastPurchase)] : "Sin datos")}
+              {activity?.habitual ? line("Frecuencia", "Cliente habitual: compró en cada uno de los últimos 3 meses completos") : null}
               {activity ? line("Última compra entregada", formatDate(activity.lastPurchase, "Sin compras")) : null}
               {activity?.averageDays != null ? line("Ritmo de compra", `Cada ${activity.averageDays} días`) : null}
               {activity?.delayDays != null ? line("Atraso de recompra", `${Math.max(0, activity.delayDays)} días`) : null}
