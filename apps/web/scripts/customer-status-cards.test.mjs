@@ -29,6 +29,7 @@ test('status cards filter the scoped directory, preserve context, reset paginati
     { client_id: 'risk', enabled: true, dates: ['2026-12-01', '2026-12-09'] },
     { client_id: 'lost', enabled: true, dates: ['2026-10-01', '2026-10-08'] },
     { client_id: 'new', enabled: true, dates: [] },
+    { client_id: 'habitual', enabled: true, dates: ['2026-09-20', '2026-10-20', '2026-11-20', '2026-12-15'] },
   ], '2026-12-22');
   let selectedIds;
   const aliases = {
@@ -38,7 +39,7 @@ test('status cards filter the scoped directory, preserve context, reset paginati
     '@/components/module-page': { ModulePage: 'ModulePage' },
     '@/components/pagination-links': { PaginationLinks: 'PaginationLinks' },
     '@/app/customers/actions': {},
-    '@/lib/customer-access': { customerAccessIds: async () => ['active', 'risk', 'lost', 'new'] },
+    '@/lib/customer-access': { customerAccessIds: async () => ['active', 'risk', 'lost', 'new', 'habitual'] },
     '@/lib/customer-reputation': { customerReputations: async () => ({}) },
     '@/lib/catalog': { listCustomers: async input => {
       selectedIds = input.customerIds;
@@ -57,13 +58,13 @@ test('status cards filter the scoped directory, preserve context, reset paginati
     '@/lib/customer-database-stats': { ...stats, getCustomerDatabaseActivity: async () => activity },
   };
   const Page = load('../src/app/customers/page.tsx', aliases).default;
-  const render = async status => walk(await Page({ searchParams: Promise.resolve({ q: 'Casa', segment: 'Restaurante', portfolio: 'minorista', page: '8', status }) }));
+  const render = async (status, habitual) => walk(await Page({ searchParams: Promise.resolve({ q: 'Casa', segment: 'Restaurante', portfolio: 'minorista', page: '8', status, habitual }) }));
   const nodes = await render('riesgo');
   assert.deepEqual(selectedIds, ['risk']);
   const cards = nodes.filter(n => n.type === 'a' && n.props['aria-label']?.endsWith('Filtrar clientes'));
-  assert.equal(cards.length, 4);
+  assert.equal(cards.length, 5);
   const values = nodes.filter(n => n.type === 'StatCard').map(n => [n.props.label, n.props.value]);
-  assert.deepEqual(values, [['Total de clientes', '4'], ['Activos', '2'], ['En riesgo', '1'], ['Inactivos', '1']]);
+  assert.deepEqual(values, [['Total de clientes', '5'], ['Activos', '2'], ['En riesgo', '1'], ['Inactivos', '2'], ['Habituales', '1']]);
   for (const card of cards) {
     const url = new URL(card.props.href, 'https://example.test');
     assert.equal(url.searchParams.get('q'), 'Casa');
@@ -78,7 +79,20 @@ test('status cards filter the scoped directory, preserve context, reset paginati
   const active = cards.find(n => n.props['aria-label'].startsWith('Activos:'));
   assert.equal(new URL(active.props.href, 'https://example.test').searchParams.get('status'), 'activo');
   assert.equal(nodes.filter(n => n.type === 'Select' && n.props.name === 'commercial').length, 0);
-  await render('activo'); assert.deepEqual(selectedIds, ['active', 'new']);
-  await render('inactivo'); assert.deepEqual(selectedIds, ['lost']);
-  await render(undefined); assert.deepEqual(selectedIds, ['active', 'risk', 'lost', 'new']);
+  await render('activo'); assert.deepEqual(selectedIds, ['active', 'habitual']);
+  await render('inactivo'); assert.deepEqual(selectedIds, ['lost', 'new']);
+  const habitualNodes = await render('inactivo', '1');
+  assert.deepEqual(selectedIds, ['habitual'], 'habituales siempre es un subconjunto de activos');
+  const habitualCards = habitualNodes.filter(n => n.type === 'a' && n.props['aria-label']?.endsWith('Filtrar clientes'));
+  const habitualCard = habitualCards.find(n => n.props['aria-label'].startsWith('Habituales:'));
+  assert.equal(habitualCard.props['aria-current'], 'true');
+  assert.equal(new URL(habitualCard.props.href, 'https://example.test').searchParams.has('habitual'), false);
+  const lostCard = habitualCards.find(n => n.props['aria-label'].startsWith('Inactivos:'));
+  const lostUrl = new URL(lostCard.props.href, 'https://example.test');
+  assert.equal(lostUrl.searchParams.get('status'), 'inactivo');
+  assert.equal(lostUrl.searchParams.has('habitual'), false);
+  const pagination = habitualNodes.find(n => n.type === 'PaginationLinks');
+  assert.equal(pagination.props.extraParams.habitual, '1');
+  assert.equal(pagination.props.extraParams.status, 'activo');
+  await render(undefined); assert.deepEqual(selectedIds, ['active', 'risk', 'lost', 'new', 'habitual']);
 });
